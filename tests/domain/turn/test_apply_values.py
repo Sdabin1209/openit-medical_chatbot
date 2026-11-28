@@ -144,7 +144,7 @@ class _State(TypedDict, total=False):
 
 
 @pytest.mark.asyncio
-async def test_node_writes_only_the_updatedmake_session() -> None:
+async def test_node_writes_only_the_updated_session() -> None:
     session = make_session(MINI, "Q4")
     output = a_output(Action.NEXT, a_value("Q4.answer", True))
     final, events = await run_node(

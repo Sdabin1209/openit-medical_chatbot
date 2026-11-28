@@ -60,6 +60,11 @@ def choose_next_item(
             if state.current_item is None:
                 raise ValueError("a REDIRECT needs a current_item")
             return state.current_item
+    return first_open_item(state, questionnaire)
+
+
+def first_open_item(state: SessionState, questionnaire: Questionnaire) -> str:
+    """The first item in questionnaire order that applies (ENABLED) and is not closed, or END."""
     for item in questionnaire.items:
         if (
             item.id not in state.closed
