@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tools.extract_phrase_tables import build_from_dataset, write_tables
+from tools.extract_phrase_tables import build_from_dataset
 
 from openit.adapters.questionnaire import (
     DataPhraseBook,
     load_questionnaire,
     read_questionnaire_dir,
 )
-from openit.adapters.questionnaire.loader import TABLES_FILE, LoadedQuestionnaire
+from openit.adapters.questionnaire.loader import LoadedQuestionnaire
 from openit.domain.enablement import enablement
 from openit.domain.questionnaire import (
     EnableBehavior,
@@ -320,10 +320,17 @@ def test_training_codes_are_in_questionnaire(
 
 
 @pytest.mark.dataset
-def test_phrase_tables_up_to_date(dataset_dir: Path, tmp_path: Path) -> None:
-    out = tmp_path / TABLES_FILE
-    write_tables(out, URL, VERSION, build_from_dataset(dataset_dir))
-    assert out.read_bytes() == (DIRECTORY / TABLES_FILE).read_bytes()
+def test_extracted_tables_cover_the_body_items(
+    dataset_dir: Path, loaded: LoadedQuestionnaire
+) -> None:
+    """The tool seeds a topic and a label for exactly the body's items. Its strings
+    are not compared with phrase-tables.yaml: topic and label are editable data
+    (Q80, Q81; audit P12)."""
+    items = build_from_dataset(dataset_dir)
+    assert set(items) == {item.id for item in loaded.questionnaire.items}
+    for item_id, phrases in items.items():
+        assert phrases.topic.strip(), item_id
+        assert phrases.label.strip(), item_id
 
 
 @pytest.mark.dataset
