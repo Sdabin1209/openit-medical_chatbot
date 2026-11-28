@@ -161,3 +161,42 @@ async def test_inner_timeout_error_after_first_token_is_not_relabelled() -> None
         await _collect(TimedCounselor(inner, after_first_token_seconds=LIMIT * 100), chunks)
     assert info.value is error
     assert chunks == ["one"]
+
+
+class NonGeneratorStream:
+    """An async iterator that is not a generator but has aclose."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def __aiter__(self) -> "NonGeneratorStream":
+        return self
+
+    async def __anext__(self) -> str:
+        if not self.closed and not hasattr(self, "sent"):
+            self.sent = True
+            return "one"
+        await asyncio.sleep(LIMIT * 10)
+        return "late"
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class NonGeneratorCounselor:
+    def __init__(self) -> None:
+        self.stream_obj = NonGeneratorStream()
+
+    def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
+        return self.stream_obj
+
+
+@pytest.mark.asyncio
+async def test_closes_non_generator_inner_iterator_on_timeout() -> None:
+    inner = NonGeneratorCounselor()
+    chunks: list[str] = []
+    with pytest.raises(CounselorError) as info:
+        await _collect(TimedCounselor(inner, after_first_token_seconds=LIMIT), chunks)
+    assert info.value.kind is FailureKind.TIMEOUT_AFTER_FIRST_TOKEN
+    assert chunks == ["one"]
+    assert inner.stream_obj.closed

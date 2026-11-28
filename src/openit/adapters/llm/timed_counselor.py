@@ -43,5 +43,6 @@ class TimedCounselor:
                     deadline = loop.time() + self._after_first_token_seconds
                 yield chunk
         finally:
-            if isinstance(chunks, AsyncGenerator):
-                await chunks.aclose()
+            close = getattr(chunks, "aclose", None)
+            if close is not None:
+                await close()

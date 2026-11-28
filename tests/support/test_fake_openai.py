@@ -155,3 +155,24 @@ async def test_non_stream_body_override() -> None:
         server.queue(FakeReply(chunks=[], body=body))
         resp = await client.chat.completions.create(model="m", messages=MESSAGES)
     assert resp.choices == []
+
+
+@pytest.mark.asyncio
+async def test_non_stream_first_delay() -> None:
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=["x"], first_delay=0.2))
+        started = time.monotonic()
+        await client.chat.completions.create(model="m", messages=MESSAGES)
+        elapsed = time.monotonic() - started
+    assert elapsed >= 0.15
+
+
+@pytest.mark.asyncio
+async def test_status_error_first_delay() -> None:
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=[], status=500, first_delay=0.2))
+        started = time.monotonic()
+        with pytest.raises(openai.InternalServerError):
+            await client.chat.completions.create(model="m", messages=MESSAGES)
+        elapsed = time.monotonic() - started
+    assert elapsed >= 0.15

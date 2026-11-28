@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -181,6 +182,16 @@ def test_choice_phrase_for_a_code_the_field_does_not_offer_rejected() -> None:
     message = reject(with_phrases("      long: 김\n", "      long: 김\n      botle: 병\n"))
     assert "phrases.yaml: fields['*.period'].choices (Q4_1.period)" in message
     assert "botle" in message
+
+
+def test_choice_field_without_choices_is_rejected() -> None:
+    files = mini()
+    body = re.sub(
+        r',\s*"answerOption": \[.*?\n\s*\]', "", files.questionnaire_json, count=1, flags=re.S
+    )
+    assert body != files.questionnaire_json
+    message = reject(QuestionnaireFiles(body, files.phrases_yaml, files.phrase_tables_yaml))
+    assert message == "questionnaire.json: Q4_1.period: choice 칸에 answerOption이 없다"
 
 
 def test_missing_boolean_phrase_rejected_at_load() -> None:

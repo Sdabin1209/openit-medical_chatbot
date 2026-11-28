@@ -106,6 +106,11 @@ def test_choice_field_allows_only_its_codes_or_null() -> None:
     assert not validator.is_valid(out("Q4_1.years", "short"))
 
 
+def test_schema_is_valid_draft_2020_12() -> None:
+    for path in (MINI, REAL):
+        Draft202012Validator.check_schema(build_a_schema(_questionnaire(path)))
+
+
 def test_status_and_precision_are_plain_strings() -> None:
     for branch in _value_branches(build_a_schema(_questionnaire(MINI))).values():
         assert branch["properties"]["status"] == {"type": "string"}

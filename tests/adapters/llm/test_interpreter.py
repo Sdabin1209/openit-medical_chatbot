@@ -68,6 +68,13 @@ async def test_request_body() -> None:
         "json_schema": {"name": "a_output", "schema": SCHEMA},
     }
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert set(body) == {
+        "model",
+        "messages",
+        "max_tokens",
+        "response_format",
+        "chat_template_kwargs",
+    }
     for key in (
         "temperature",
         "top_p",
