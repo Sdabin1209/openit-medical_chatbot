@@ -196,6 +196,85 @@ def _note_at_depth_3(doc: Doc) -> None:
     node(doc, "Q4")["item"].append({"linkId": "note.x", "type": "display", "text": "x"})
 
 
+def _when(doc: Doc, item_id: str, **when: Any) -> None:
+    node(doc, item_id)["enableWhen"] = [when]
+
+
+def _bool_target_integer_value(doc: Doc) -> None:
+    _when(doc, "Q4_1", question="Q4.answer", operator="=", answerInteger=1)
+
+
+def _bool_target_coding_value(doc: Doc) -> None:
+    _when(doc, "Q4_1", question="Q4.answer", operator="=", answerCoding={"code": "yes"})
+
+
+def _integer_target_boolean_value(doc: Doc) -> None:
+    _when(doc, "Q7_1", question="Q4_1.years", operator="=", answerBoolean=True)
+
+
+def _integer_target_string_value(doc: Doc) -> None:
+    _when(doc, "Q7_1", question="Q4_1.years", operator="=", answerString="3")
+
+
+def _choice_target_unknown_code(doc: Doc) -> None:
+    _when(doc, "Q7_1", question="Q4_1.period", operator="=", answerCoding={"code": "medium"})
+
+
+def _choice_target_boolean_value(doc: Doc) -> None:
+    _when(doc, "Q7_1", question="Q4_1.period", operator="=", answerBoolean=True)
+
+
+def _gt_on_boolean(doc: Doc) -> None:
+    _when(doc, "Q4_1", question="Q4.answer", operator=">", answerBoolean=True)
+
+
+def _gt_on_choice(doc: Doc) -> None:
+    _when(doc, "Q7_1", question="Q4_1.period", operator=">", answerCoding={"code": "short"})
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_bool_target_integer_value, "boolean 칸에는 answerBoolean만"),
+        (_bool_target_coding_value, "boolean 칸에는 answerBoolean만"),
+        (_integer_target_boolean_value, "answerInteger나 answerDecimal만"),
+        (_integer_target_string_value, "answerInteger나 answerDecimal만"),
+        (_choice_target_unknown_code, "선택지에 없는 code"),
+        (_choice_target_boolean_value, "choice 칸에는 answerCoding만"),
+        (_gt_on_boolean, "'>'는 integer나 decimal 칸에만"),
+        (_gt_on_choice, "'>'는 integer나 decimal 칸에만"),
+    ],
+)
+def test_condition_value_must_fit_the_target_kind(
+    mutate: Callable[[Doc], None], expected: str
+) -> None:
+    doc = copy.deepcopy(load())
+    mutate(doc)
+
+    with pytest.raises(QuestionnaireContractError) as caught:
+        parse(doc)
+
+    assert any(expected in problem.message for problem in caught.value.problems), str(caught.value)
+
+
+def test_condition_values_fitting_the_target_kind_parse() -> None:
+    doc = copy.deepcopy(load())
+    node(doc, "Q7_1")["enableWhen"] = [
+        {"question": "Q4_1.years", "operator": ">", "answerDecimal": 0.5},
+        {"question": "Q4_1.years", "operator": "=", "answerInteger": 3},
+        {"question": "Q4_1.period", "operator": "=", "answerCoding": {"code": "long"}},
+    ]
+    node(doc, "Q7_1")["enableBehavior"] = "any"
+    node(doc, "Q7_2")["enableWhen"] = [
+        {"question": "Q7_1[soju].amount", "operator": "=", "answerInteger": 3}
+    ]
+
+    body = parse(doc)
+
+    assert [c.value for c in body.item("Q7_1").conditions] == [0.5, 3, "long"]
+    assert body.item("Q7_2").conditions[0].value == 3
+
+
 @pytest.mark.parametrize(
     ("mutate", "expected"),
     [

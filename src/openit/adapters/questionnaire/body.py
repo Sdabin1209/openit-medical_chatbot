@@ -38,6 +38,8 @@ class _Walker:
         self.problems: list[ContractProblem] = []
         self.items: list[Item] = []
         self._link_ids: set[str] = set()
+        # Parallel to items: the answer[x] element of each kept condition, in order.
+        self._answer_types: list[tuple[str, ...]] = []
 
     def problem(self, location: str, message: str) -> None:
         self.problems.append(ContractProblem(self.file, location, message))
@@ -107,7 +109,8 @@ class _Walker:
                 self._field(child, rf"{re.escape(item_id)}\.{_NAME}", fields)
         if not fields:
             self.problem(item_id, "문항에 칸이 없다")
-        conditions, behavior = self._conditions(node)
+        conditions, behavior, answer_types = self._conditions(node)
+        self._answer_types.append(answer_types)
         self.items.append(
             Item(
                 id=item_id,
@@ -171,8 +174,9 @@ class _Walker:
 
     def _conditions(
         self, node: QuestionnaireItem
-    ) -> tuple[tuple[EnableCondition, ...], EnableBehavior]:
+    ) -> tuple[tuple[EnableCondition, ...], EnableBehavior, tuple[str, ...]]:
         conditions: list[EnableCondition] = []
+        answer_types: list[str] = []
         for when in node.enableWhen or []:
             operator = _OPERATORS.get(when.operator or "")
             if operator is None:
@@ -180,10 +184,12 @@ class _Walker:
                     _link(node), f"허용되지 않는 연산자다: {when.operator} ('=', '>'만 쓴다)"
                 )
                 continue
-            value = _answer_value(when)
-            if value is None:
+            answer = _answer_value(when)
+            if answer is None:
                 self.problem(_link(node), f"enableWhen '{when.question}'에 비교할 값이 없다")
                 continue
+            answer_type, value = answer
+            answer_types.append(answer_type)
             conditions.append(
                 EnableCondition(field_key=when.question or "", operator=operator, value=value)
             )
@@ -192,13 +198,14 @@ class _Walker:
         behavior = (
             EnableBehavior(node.enableBehavior) if node.enableBehavior else EnableBehavior.ALL
         )
-        return tuple(conditions), behavior
+        return tuple(conditions), behavior, tuple(answer_types)
 
     def check_conditions(self) -> None:
         owner = {field.key: item.id for item in self.items for field in item.fields}
+        fields = {field.key: field for item in self.items for field in item.fields}
         position = {item.id: index for index, item in enumerate(self.items)}
-        for item in self.items:
-            for condition in item.conditions:
+        for item, answer_types in zip(self.items, self._answer_types, strict=True):
+            for condition, answer_type in zip(item.conditions, answer_types, strict=True):
                 target = condition.field_key
                 if target == item.id or owner.get(target) == item.id:
                     self.problem(item.id, f"자기 참조다: '{target}'")
@@ -206,6 +213,27 @@ class _Walker:
                     self.problem(item.id, f"enableWhen 대상 칸이 없다: '{target}'")
                 elif position[owner[target]] > position[item.id]:
                     self.problem(item.id, f"enableWhen 대상 '{target}'이 뒤에 있다")
+                else:
+                    self._check_condition_value(item.id, condition, answer_type, fields[target])
+
+    def _check_condition_value(
+        self, item_id: str, condition: EnableCondition, answer_type: str, target: Field
+    ) -> None:
+        """The compared value must be of the target field's kind (design §6)."""
+        where = f"enableWhen '{target.key}'"
+        if condition.operator is Operator.GT and target.kind not in _NUMERIC_KINDS:
+            self.problem(item_id, f"{where}: '>'는 integer나 decimal 칸에만 쓴다({target.kind})")
+            return
+        allowed = _ANSWER_TYPES[target.kind]
+        if answer_type not in allowed:
+            self.problem(
+                item_id,
+                f"{where}: {target.kind} 칸에는 {'나 '.join(allowed)}만 비교한다({answer_type})",
+            )
+        elif target.kind is ValueKind.CHOICE and condition.value not in {
+            choice.code for choice in target.choices
+        }:
+            self.problem(item_id, f"{where}: 선택지에 없는 code다: '{condition.value}'")
 
 
 def _link(node: QuestionnaireItem) -> str:
@@ -219,14 +247,25 @@ def _type(node: QuestionnaireItem) -> str:
 _OPERATORS = {operator.value: operator for operator in Operator}
 
 
-def _answer_value(when: Any) -> bool | int | float | str | None:
+_NUMERIC_KINDS = (ValueKind.INTEGER, ValueKind.DECIMAL)
+# The enableWhen answer[x] elements each target kind accepts.
+_ANSWER_TYPES: dict[ValueKind, tuple[str, ...]] = {
+    ValueKind.BOOLEAN: ("answerBoolean",),
+    ValueKind.INTEGER: ("answerInteger", "answerDecimal"),
+    ValueKind.DECIMAL: ("answerInteger", "answerDecimal"),
+    ValueKind.CHOICE: ("answerCoding",),
+}
+
+
+def _answer_value(when: Any) -> tuple[str, bool | int | float | str] | None:
+    """The answer[x] element name and its value, or None when there is none."""
     for attribute in ("answerBoolean", "answerInteger", "answerDecimal", "answerString"):
         value = getattr(when, attribute, None)
         if value is not None:
-            return float(value) if isinstance(value, Decimal) else value
+            return attribute, float(value) if isinstance(value, Decimal) else value
     coding = getattr(when, "answerCoding", None)
     if coding is not None and coding.code:
-        return str(coding.code)
+        return "answerCoding", str(coding.code)
     return None
 
 

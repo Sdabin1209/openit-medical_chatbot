@@ -113,3 +113,21 @@ def test_any_combination_order() -> None:
     assert enablement(b, q, {"p": True, "n": False}) is Enablement.ENABLED
     assert enablement(b, q, {"p": False, "n": False}) is Enablement.PARENT_UNANSWERED
     assert enablement(b, q, {"p": False, "n": False, "u": False}) is Enablement.NOT_APPLICABLE
+
+
+def test_eq_compares_int_and_float_numerically() -> None:
+    # A decimal field compared with answerInteger 3 must match a saved 3.0.
+    decimal = _item("A", "amount", kind=ValueKind.DECIMAL)
+    q = _questionnaire(decimal, _item("B", "b", (_eq("amount", 3),)))
+    assert _state(q, "B", {"amount": 3.0}) is Enablement.ENABLED
+    assert _state(q, "B", {"amount": 3}) is Enablement.ENABLED
+    assert _state(q, "B", {"amount": 3.5}) is Enablement.NOT_APPLICABLE
+    q = _questionnaire(decimal, _item("B", "b", (_eq("amount", 2.0),)))
+    assert _state(q, "B", {"amount": 2}) is Enablement.ENABLED
+
+
+def test_eq_keeps_bool_apart_from_numbers() -> None:
+    q = _questionnaire(_item("A", "a"), _item("B", "b", (_eq("a", True),)))
+    assert _state(q, "B", {"a": 1}) is Enablement.NOT_APPLICABLE
+    q = _questionnaire(_item("A", "n", kind=ValueKind.INTEGER), _item("B", "b", (_eq("n", 1),)))
+    assert _state(q, "B", {"n": True}) is Enablement.NOT_APPLICABLE

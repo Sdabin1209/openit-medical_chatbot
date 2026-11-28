@@ -1,6 +1,7 @@
 """Three-state evaluation of an item's enableWhen conditions."""
 
 from collections.abc import Mapping
+from typing import TypeGuard
 
 from openit.domain.questionnaire import (
     EnableBehavior,
@@ -46,12 +47,17 @@ def _condition_state(
     return Enablement.NOT_APPLICABLE
 
 
-def _holds(condition: EnableCondition, value: SavedValue) -> bool:
-    if condition.operator is Operator.EQ:
-        return type(value) is type(condition.value) and value == condition.value
+def _is_number(value: SavedValue) -> TypeGuard[int | float]:
     # bool is an int subclass but counts as a non-number.
-    if isinstance(value, bool) or isinstance(condition.value, bool):
-        return False
-    if isinstance(value, int | float) and isinstance(condition.value, int | float):
-        return value > condition.value
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _holds(condition: EnableCondition, value: SavedValue) -> bool:
+    expected = condition.value
+    if condition.operator is Operator.EQ:
+        if _is_number(value) and _is_number(expected):
+            return value == expected  # 3 == 3.0: integer and decimal compare by value
+        return type(value) is type(expected) and value == expected
+    if _is_number(value) and _is_number(expected):
+        return value > expected
     return False
