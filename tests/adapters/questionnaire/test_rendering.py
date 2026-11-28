@@ -1,3 +1,4 @@
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -100,7 +101,15 @@ def test_known_pair_from_saved(book: JinjaPhraseBook) -> None:
 
 def test_known_pair_not_from_saved_without_the_flag(book: JinjaPhraseBook) -> None:
     # Q7_2[*].amount has a pair but no pair_from_saved, so the saved unit is ignored.
-    assert book.known([out(MAX_SOJU, 2)], {MAX_SOJU_UNIT: "bottle"}) == "소주 2"
+    assert book.known([out(MAX_SOJU, 2)], {MAX_SOJU_UNIT: "bottle"}) == "소주 2 (단위는 아직 모름)"
+
+
+def test_known_template_places_the_approximate_mark_itself(book: JinjaPhraseBook) -> None:
+    # Q7_2[*].amount has no approximate_suffix flag; its template reads `approximate`.
+    assert book.known([out(MAX_SOJU, 3, approximate=True)], {}) == "소주 3쯤 (단위는 아직 모름)"
+    merged = [out(MAX_SOJU, 3, approximate=True), out(MAX_SOJU_UNIT, "bottle")]
+    assert book.known(merged, {}) == "소주 3병쯤"
+    assert book.known([out(MAX_SOJU, 3)], {}) == "소주 3 (단위는 아직 모름)"
 
 
 def test_known_pair_missing_half(book: JinjaPhraseBook) -> None:
@@ -160,6 +169,33 @@ def test_ask_inserts_this_turns_values(book: JinjaPhraseBook) -> None:
     assert book.ask("MISSING", [SOJU_UNIT], [out(SOJU, 3)], {}) == "소주 3이 어느 단위인지"
 
 
+def test_ask_none_when_the_template_cannot_render_this_turn(book: JinjaPhraseBook) -> None:
+    # The unit ask needs this turn's amount; without it the ask cannot be built.
+    assert book.ask("MISSING", [SOJU_UNIT], [], {}) is None
+
+
+def test_ask_values_offer_absent_fields_as_none(book: JinjaPhraseBook) -> None:
+    assert book.ask("VAGUE_QUANTITY", ["Q4_1.period"], [], {}) == "몇 년인지 모름"
+    assert book.ask("VAGUE_QUANTITY", ["Q4_1.period"], [out("Q4_1.years", 20)], {}) == "20년"
+
+
+def test_ask_unit_name_is_none_without_a_unit_code(book: JinjaPhraseBook) -> None:
+    assert book.ask("UNKNOWN_UNIT", [SOJU_UNIT], [], {}) == "소주 단위 모름"
+    assert book.ask("UNKNOWN_UNIT", [SOJU_UNIT], [out(SOJU_UNIT, "glass")], {}) == "소주 잔"
+
+
+def test_ask_does_not_swallow_a_sandbox_escape() -> None:
+    # The loader rejects such a template; build the book past it to probe ask() alone.
+    loaded = load_questionnaire(read_questionnaire_dir(MINI))
+    rule = loaded.phrases.fields["*.years"]
+    escaped = rule.model_copy(update={"ask": {"MISSING": "{{ ''.__class__.__mro__ }}"}})
+    fields = {**loaded.phrases.fields, "*.years": escaped}
+    phrases = loaded.phrases.model_copy(update={"fields": fields})
+    book = JinjaPhraseBook(dataclasses.replace(loaded, phrases=phrases))
+    with pytest.raises(SecurityError):
+        book.ask("MISSING", ["Q4_1.years"], [], {})
+
+
 def test_ask_none_when_unbuildable(book: JinjaPhraseBook) -> None:
     assert book.ask("OUT_OF_RANGE", ["Q4_1.years"], [], {}) is None
     # One target without a phrase for the reason makes the whole ask unbuildable.
@@ -204,6 +240,15 @@ def test_map_key_carries_star_segments() -> None:
     assert map_key("B[*].x", "A[*].x", "C[k].x") is None
     with pytest.raises(ValueError):
         map_key("B[*].x", "A.x", "B[k].x")
+
+
+def test_current_and_previous_never_mark_approximate(book: JinjaPhraseBook) -> None:
+    assert book.current([MAX_SOJU], [out(MAX_SOJU, 3, approximate=True)], {}) == (
+        "소주 3 (단위는 아직 모름)"
+    )
+    assert book.previous("CONFLICT_WITH_PREVIOUS", [MAX_SOJU], {MAX_SOJU: 3}) == (
+        "소주 3 (단위는 아직 모름)"
+    )
 
 
 def test_current_uses_saved_pair(book: JinjaPhraseBook) -> None:

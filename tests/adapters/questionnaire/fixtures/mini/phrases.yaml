@@ -29,6 +29,7 @@ fields:
     display: '{{ {"short": "짧음", "long": "김"}[value] }}'
     ask:
       UNCLEAR_TARGET: "기간이 짧은지 긴지"
+      VAGUE_QUANTITY: "{{ '몇 년인지 모름' if values.years is none else values.years ~ '년' }}"
   "Q7_1[*].amount":
     render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}{{ ' (단위는 아직 모름)' if pair is none else '' }}"
     display: "{{ beverage }} {{ n | num }}"
@@ -42,14 +43,15 @@ fields:
     display: "{{ unit_name }}"
     ask:
       MISSING: "{{ beverage }} {{ values.amount | num }}{{ values.amount | num_josa('이/가') }} 어느 단위인지"
+      UNKNOWN_UNIT: "{{ beverage }} {{ unit_name if unit_name is not none else '단위 모름' }}"
   "Q7_1.amount":
     render: "{{ value | num }}"
     display: "{{ value | num }}"
   "Q7_2[*].amount":
-    render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}"
+    # Places the approximate mark itself, before the missing-unit note.
+    render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}{{ '쯤' if approximate else '' }}{{ ' (단위는 아직 모름)' if pair is none else '' }}"
     display: "{{ beverage }} {{ n | num }}"
     pair: unit
-    approximate_suffix: true
   "Q7_2[*].unit":
     render: "{{ beverage }}, 단위 {{ unit_name }}"
     display: "{{ unit_name }}"

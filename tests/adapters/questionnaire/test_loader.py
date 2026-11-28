@@ -184,3 +184,22 @@ def test_unit_name_without_pair_guard_rejected() -> None:
     )
     assert "fields['Q7_1[*].amount'].render" in message
     assert "unit_name" in message
+
+
+def test_confirm_previous_star_count_mismatch_rejected() -> None:
+    message = reject(
+        with_phrases('"Q7_2[*].unit": "Q7_1[*].unit"', '"Q7_2[*].unit": "Q7_1.amount"')
+    )
+    assert "confirm_previous[0]" in message
+    assert "Q7_2[*].unit" in message
+
+
+def test_template_failing_only_when_approximate_rejected() -> None:
+    message = reject(
+        with_phrases(
+            'render: "{{ n | num }}년"',
+            "render: \"{{ n | num }}{{ nope if approximate else '' }}년\"",
+        )
+    )
+    assert "fields['*.years'].render" in message
+    assert "nope" in message

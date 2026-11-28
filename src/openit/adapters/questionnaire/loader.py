@@ -140,20 +140,29 @@ class _Checker:
         except TemplateError as error:
             self.problem(location, f"틀을 컴파일할 수 없다: {error}")
             return
-        # A paired field's template must also render when the partner is missing.
+        # A paired field's template must also render when the partner is missing,
+        # and both ways of `approximate` must render.
         for with_pair in (True, False):
-            context = sample_context(
-                field, item, self.questionnaire, self.phrases, self.tables, with_pair=with_pair
-            )
-            try:
-                template.render(context)
-            except Exception as error:
-                suffix = "" if with_pair else " (짝 없이)"
-                self.problem(
-                    location,
-                    f"견본 값으로 그릴 수 없다{suffix}: {type(error).__name__}: {error}",
+            for approximate in (False, True):
+                context = sample_context(
+                    field,
+                    item,
+                    self.questionnaire,
+                    self.phrases,
+                    self.tables,
+                    with_pair=with_pair,
+                    approximate=approximate,
                 )
-                return
+                try:
+                    template.render(context)
+                except Exception as error:
+                    suffix = "" if with_pair else " (짝 없이)"
+                    suffix += " (approximate)" if approximate else ""
+                    self.problem(
+                        location,
+                        f"견본 값으로 그릴 수 없다{suffix}: {type(error).__name__}: {error}",
+                    )
+                    return
 
     def check_templates(self) -> None:
         for pattern, rule in self.phrases.fields.items():
@@ -180,6 +189,11 @@ class _Checker:
                     self.check_template(f"{where}.text", override.text, *hits[0])
         for index, previous in enumerate(self.phrases.confirm_previous):
             for source, target in previous.source.items():
+                if source.count("*") != target.count("*"):
+                    self.problem(
+                        f"confirm_previous[{index}]",
+                        f"두 무늬의 '*' 개수가 다르다: {source} -> {target}",
+                    )
                 for pattern in (source, target):
                     if not self.matching_fields(pattern):
                         self.problem(f"confirm_previous[{index}]", f"맞는 칸이 없다: {pattern}")

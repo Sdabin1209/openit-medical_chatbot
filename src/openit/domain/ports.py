@@ -44,7 +44,13 @@ class PhraseBook(Protocol):
         """The ask phrase, or None when the phrase data cannot build one."""
         ...
 
-    def hold(self, targets: Sequence[str], *, limit_reached: bool) -> str: ...
+    def hold(self, targets: Sequence[str], *, limit_reached: bool) -> str:
+        """The hold phrase for the item of `targets[0]`.
+
+        `targets` must not be empty: the item is found from it. A caller with no
+        targets (for example LIMIT_REACHED) uses `label(item_id)` instead.
+        """
+        ...
 
     def previous(
         self, reason: str, targets: Sequence[str], saved: Mapping[str, SavedValue]

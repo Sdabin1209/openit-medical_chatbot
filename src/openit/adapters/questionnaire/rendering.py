@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jinja2 import StrictUndefined, Template
+from jinja2 import StrictUndefined, Template, UndefinedError
 from jinja2.sandbox import SandboxedEnvironment
 
 from openit.adapters.questionnaire.korean import hm, josa, num, num_josa
@@ -83,18 +83,21 @@ def _group(field_key: str) -> str:
     return field_key.rpartition(".")[0]
 
 
-def _other_values(field: Field, item: Item, others: Mapping[str, SavedValue]) -> dict[str, Any]:
-    """The item's other fields that have a value, under the full key and the last segment.
+def _other_values(
+    field: Field, item: Item, others: Mapping[str, SavedValue | None]
+) -> dict[str, Any]:
+    """Every other field of the item, under the full key and the last segment; None
+    where `others` has no value.
 
     The field's own group comes first, so `values.x` beside `A[k].y`
     is `A[k].x` even when other beverage groups are present.
     """
-    keys = [f.key for f in item.fields if f.key != field.key and f.key in others]
+    keys = [f.key for f in item.fields if f.key != field.key]
     keys.sort(key=lambda key: _group(key) != _group(field.key))
     result: dict[str, Any] = {}
     for key in keys:
-        result[key] = others[key]
-        result.setdefault(key.rpartition(".")[2], others[key])
+        result[key] = others.get(key)
+        result.setdefault(key.rpartition(".")[2], others.get(key))
     return result
 
 
@@ -106,14 +109,21 @@ def template_context(
     *,
     value: SavedValue | None,
     pair: SavedValue | None,
-    others: Mapping[str, SavedValue],
+    approximate: bool,
+    others: Mapping[str, SavedValue | None],
 ) -> dict[str, Any]:
     """Names a template may use.
 
-    Names that exist only for some fields are left out elsewhere, so a template using
-    them in the wrong place fails StrictUndefined: `n` for numeric fields, `beverage`
-    for fields keyed by a known beverage code, `unit_name` when the value or the pair
-    is a unit code. `values` holds the item's other fields from `others`.
+    Which names exist depends only on the field and on whether a pair is present, never
+    on whether this turn carries a value, so the load check sees the same names as a
+    runtime render. Names that exist only for some fields are left out elsewhere, so a
+    template using them in the wrong place fails StrictUndefined:
+    - `n` for numeric fields (the value, possibly None),
+    - `beverage` for fields keyed by a known beverage code,
+    - `unit_name` for fields with unit codes among their choices, and wherever the pair
+      is a unit code; None when neither value nor pair is a unit code.
+    `values` holds every other field of the item, None where it has no value.
+    `approximate` says whether the phrase should read as approximate.
     """
     entry = tables.items.get(item.id, ItemPhrases(topic="", question="", label=""))
     item_vars: dict[str, str] = {}
@@ -124,6 +134,7 @@ def template_context(
     context: dict[str, Any] = {
         "value": value,
         "pair": pair,
+        "approximate": approximate,
         "item": TemplateItem(label=entry.label, vars=item_vars),
         "values": _other_values(field, item, others),
     }
@@ -138,6 +149,8 @@ def template_context(
     )
     if unit_code is not None:
         context["unit_name"] = phrases.units[unit_code]
+    elif any(choice.code in phrases.units for choice in field.choices):
+        context["unit_name"] = None
     return context
 
 
@@ -149,6 +162,7 @@ def sample_context(
     tables: PhraseTables,
     *,
     with_pair: bool = True,
+    approximate: bool = False,
 ) -> dict[str, Any]:
     """The template context filled with kind-representative samples.
 
@@ -156,11 +170,16 @@ def sample_context(
     """
     partner = partner_key(field.key, field_rule(phrases, field.key), questionnaire)
     pair = sample_value(questionnaire.field(partner)) if partner and with_pair else None
-    others = {
-        other.key: value for other in item.fields if (value := sample_value(other)) is not None
-    }
+    others = {other.key: sample_value(other) for other in item.fields}
     return template_context(
-        field, item, phrases, tables, value=sample_value(field), pair=pair, others=others
+        field,
+        item,
+        phrases,
+        tables,
+        value=sample_value(field),
+        pair=pair,
+        approximate=approximate,
+        others=others,
     )
 
 
@@ -222,8 +241,9 @@ class JinjaPhraseBook:
                 pair = this_turn.get(partner)
                 if pair is None and rule.pair_from_saved:
                     pair = saved.get(partner)
-            phrase = self._field_phrase(key, this_turn[key], pair, this_turn)
             merged = [turn[key]] + ([turn[partner]] if partner in turn else [])
+            approximate = any(v.approximate for v in merged)
+            phrase = self._field_phrase(key, this_turn[key], pair, approximate, this_turn)
             if any(v.approximate and self._rules[v.key].approximate_suffix for v in merged):
                 phrase = self._extended(phrase, suffix=self._phrases.approximate_suffix)
             item_id = self._questionnaire.item_of(key).id
@@ -243,10 +263,11 @@ class JinjaPhraseBook:
         if not targets:
             return None
         this_turn = {v.key: v.value for v in values if v.value is not None}
+        approximate = {v.key for v in values if v.approximate}
         for ask_set in self._phrases.ask_sets:
             if reason in ask_set.reasons and _same_fields(ask_set.fields, targets):
-                context = self._ask_context(targets[0], this_turn, saved)
-                return self._render(ask_set.text, context)
+                context = self._ask_context(targets[0], this_turn, approximate, saved)
+                return self._render_ask(ask_set.text, context)
         phrases: list[_Phrase] = []
         for target in targets:
             text = next(
@@ -259,8 +280,11 @@ class JinjaPhraseBook:
             )
             if text is None:
                 return None
-            context = self._ask_context(target, this_turn, saved)
-            phrases.append(_Phrase(target, self._render(text, context), context))
+            context = self._ask_context(target, this_turn, approximate, saved)
+            rendered = self._render_ask(text, context)
+            if rendered is None:
+                return None
+            phrases.append(_Phrase(target, rendered, context))
         return self._joined(phrases)
 
     def hold(self, targets: Sequence[str], *, limit_reached: bool) -> str:
@@ -270,7 +294,7 @@ class JinjaPhraseBook:
         if not limit_reached:
             for override in self._phrases.hold_overrides.get(item_id, ()):
                 if _same_fields(override.fields, targets):
-                    context = self._context(targets[0], None, None, {})
+                    context = self._context(targets[0], None, None, False, {})
                     return self._render(override.text, context)
         return self.label(item_id)
 
@@ -292,7 +316,7 @@ class JinjaPhraseBook:
         phrases: list[_Phrase] = []
         for key, partner in self._merged(drawn):
             pair = saved.get(partner) if partner is not None else None
-            phrase = self._field_phrase(key, saved[key], pair, saved)
+            phrase = self._field_phrase(key, saved[key], pair, False, saved)
             if confirm is not None and key in mapped:
                 phrase = self._extended(phrase, prefix=confirm.prefix)
             phrases.append(phrase)
@@ -311,11 +335,11 @@ class JinjaPhraseBook:
             pair: SavedValue | None = None
             if partner is not None:
                 pair = this_turn.get(partner, saved.get(partner))
-            phrases.append(self._field_phrase(key, this_turn[key], pair, this_turn))
+            phrases.append(self._field_phrase(key, this_turn[key], pair, False, this_turn))
         return self._joined(phrases)
 
     def display(self, field_key: str, value: SavedValue) -> str:
-        context = self._context(field_key, value, None, {})
+        context = self._context(field_key, value, None, False, {})
         return self._render(self._rules[field_key].display, context)
 
     # --- helpers --------------------------------------------------------------------
@@ -336,16 +360,28 @@ class JinjaPhraseBook:
         field_key: str,
         value: SavedValue | None,
         pair: SavedValue | None,
+        approximate: bool,
         others: Mapping[str, SavedValue],
     ) -> dict[str, Any]:
         field = self._questionnaire.field(field_key)
         item = self._questionnaire.item_of(field_key)
         return template_context(
-            field, item, self._phrases, self._tables, value=value, pair=pair, others=others
+            field,
+            item,
+            self._phrases,
+            self._tables,
+            value=value,
+            pair=pair,
+            approximate=approximate,
+            others=others,
         )
 
     def _ask_context(
-        self, target: str, this_turn: Mapping[str, SavedValue], saved: Mapping[str, SavedValue]
+        self,
+        target: str,
+        this_turn: Mapping[str, SavedValue],
+        approximate: set[str],
+        saved: Mapping[str, SavedValue],
     ) -> dict[str, Any]:
         partner = self._partners[target]
         pair: SavedValue | None = None
@@ -353,16 +389,17 @@ class JinjaPhraseBook:
             pair = this_turn.get(partner)
             if pair is None and self._rules[target].pair_from_saved:
                 pair = saved.get(partner)
-        return self._context(target, this_turn.get(target), pair, this_turn)
+        return self._context(target, this_turn.get(target), pair, target in approximate, this_turn)
 
     def _field_phrase(
         self,
         key: str,
         value: SavedValue,
         pair: SavedValue | None,
+        approximate: bool,
         others: Mapping[str, SavedValue],
     ) -> _Phrase:
-        context = self._context(key, value, pair, others)
+        context = self._context(key, value, pair, approximate, others)
         return _Phrase(key, self._render(self._rules[key].render, context), context)
 
     def _extended(self, phrase: _Phrase, *, prefix: str = "", suffix: str = "") -> _Phrase:
@@ -381,6 +418,17 @@ class JinjaPhraseBook:
             parts.append(self._render(self._phrases.join, phrase.context))
             parts.append(phrase.text)
         return "".join(parts)
+
+    def _render_ask(self, text: str, context: Mapping[str, Any]) -> str | None:
+        """An ask template rendered, or None when this turn's data cannot fill it.
+
+        Q64: an ask the phrase data cannot build is the caller's logged error, not a
+        crash. SecurityError is not caught: a sandbox escape is never "unbuildable".
+        """
+        try:
+            return self._render(text, context)
+        except (UndefinedError, TypeError, ValueError):
+            return None
 
     def _render(self, text: str, context: Mapping[str, Any]) -> str:
         template = self._templates.get(text)
