@@ -149,7 +149,7 @@ class _Checker:
 
     def check_value_phrases(self, pattern: str, field: Field) -> None:
         """The pattern's phrases have a value phrase for every value the field can take,
-        and none meant for another kind of field."""
+        and none meant for another kind of field or for a code the field does not offer."""
         phrases = self.phrases.fields[pattern]
         where = f"fields['{pattern}']"
         numeric = field.kind in (ValueKind.INTEGER, ValueKind.DECIMAL)
@@ -176,10 +176,17 @@ class _Checker:
                     f"{where}.{name} ({field.key})", f"{field.kind} 칸에 {name} 문구가 없다"
                 )
         if field.kind is ValueKind.CHOICE:
+            offered = {c.code for c in field.choices}
             missing = [c.code for c in field.choices if c.code not in phrases.choices]
             if missing:
                 self.problem(
                     f"{where}.choices ({field.key})", f"선택지 문구가 없다: {', '.join(missing)}"
+                )
+            unknown = [code for code in phrases.choices if code not in offered]
+            if unknown:
+                self.problem(
+                    f"{where}.choices ({field.key})",
+                    f"칸에 없는 선택지의 문구다: {', '.join(unknown)}",
                 )
 
     def check_placeholders(self) -> None:

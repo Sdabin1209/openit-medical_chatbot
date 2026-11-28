@@ -177,6 +177,12 @@ def test_missing_choice_phrase_rejected_at_load() -> None:
     assert "long" in message
 
 
+def test_choice_phrase_for_a_code_the_field_does_not_offer_rejected() -> None:
+    message = reject(with_phrases("      long: 김\n", "      long: 김\n      botle: 병\n"))
+    assert "phrases.yaml: fields['*.period'].choices (Q4_1.period)" in message
+    assert "botle" in message
+
+
 def test_missing_boolean_phrase_rejected_at_load() -> None:
     message = reject(with_phrases('    "false": 안 피움\n', ""))
     assert "phrases.yaml: fields['*.answer'].false (Q4.answer)" in message
