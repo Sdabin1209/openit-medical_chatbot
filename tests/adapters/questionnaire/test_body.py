@@ -56,12 +56,12 @@ def test_mini_fixture_parses() -> None:
     assert body.url == "https://openit.local/fhir/Questionnaire/mini"
     assert body.version == "1.0.0"
     assert body.title == "미니 문진표"
-    assert [item.id for item in body.items] == ["Q4", "Q4_1", "Q7_1"]
-    assert [item.prefix for item in body.items] == ["4", "4-1", "7-1"]
+    assert [item.id for item in body.items] == ["Q4", "Q4_1", "Q7_1", "Q7_2"]
+    assert [item.prefix for item in body.items] == ["4", "4-1", "7-1", "7-2"]
     assert body.items[0].text == "현재 담배를 피우십니까?"
     assert {item.section for item in body.items} == {"section.habit"}
 
-    q4, q4_1, q7_1 = body.items
+    q4, q4_1, q7_1, _q7_2 = body.items
     assert [(f.key, f.kind, f.text) for f in q4.fields] == [
         ("Q4.answer", ValueKind.BOOLEAN, "흡연 여부")
     ]

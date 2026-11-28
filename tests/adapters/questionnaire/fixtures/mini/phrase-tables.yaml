@@ -14,3 +14,7 @@ items:
     topic: 음주량
     question: 술 종류별로 한 번에 얼마나 드십니까?
     label: 한 번 음주량
+  Q7_2:
+    topic: 최대 음주량
+    question: 가장 많이 마신 날 얼마나 드셨습니까?
+    label: 가장 많이 마신 날의 양

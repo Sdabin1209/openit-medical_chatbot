@@ -66,6 +66,31 @@
             },
             {"linkId": "Q7_1.amount", "type": "decimal", "text": "술 종류 모름"}
           ]
+        },
+        {
+          "linkId": "Q7_2",
+          "type": "group",
+          "prefix": "7-2",
+          "text": "가장 많이 마신 날의 양",
+          "item": [
+            {
+              "linkId": "Q7_2[soju]",
+              "type": "group",
+              "text": "소주",
+              "item": [
+                {"linkId": "Q7_2[soju].amount", "type": "decimal", "text": "양"},
+                {
+                  "linkId": "Q7_2[soju].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit", "code": "glass", "display": "잔"}},
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit", "code": "bottle", "display": "병"}}
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }
