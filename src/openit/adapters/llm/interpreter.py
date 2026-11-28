@@ -8,12 +8,12 @@ import openai
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 
+from openit.adapters.llm.client_policy import apply_client_policy
 from openit.adapters.llm.serialization import dump_model_input
 from openit.domain.ports import InterpreterError
 from openit.domain.types import AInput, AOutput, FailureKind
 
 _LOGGER = logging.getLogger(__name__)
-_TIMEOUT = openai.Timeout(60.0, connect=5.0)
 
 
 class VllmInterpreter:
@@ -26,7 +26,7 @@ class VllmInterpreter:
         max_tokens: int = 800,
         prompt_token_warning: int = 4320,
     ) -> None:
-        self._client = client.with_options(max_retries=0, timeout=_TIMEOUT)
+        self._client = apply_client_policy(client)
         self._model = model
         self._schema = dict(schema)
         self._system_prompt = system_prompt

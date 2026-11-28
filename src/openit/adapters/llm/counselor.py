@@ -6,12 +6,12 @@ from collections.abc import AsyncGenerator, Mapping
 import openai
 from openai import AsyncOpenAI
 
+from openit.adapters.llm.client_policy import apply_client_policy
 from openit.adapters.llm.serialization import dump_model_input
 from openit.domain.ports import CounselorError
 from openit.domain.types import FailureKind
 
 _LOGGER = logging.getLogger(__name__)
-_TIMEOUT = openai.Timeout(60.0, connect=5.0)
 
 
 class VllmCounselor:
@@ -23,7 +23,7 @@ class VllmCounselor:
         max_tokens: int = 152,
         prompt_token_warning: int = 3944,
     ) -> None:
-        self._client = client.with_options(max_retries=0, timeout=_TIMEOUT)
+        self._client = apply_client_policy(client)
         self._model = model
         self._system_prompt = system_prompt
         self._max_tokens = max_tokens

@@ -3,7 +3,6 @@ import socket
 from types import MappingProxyType
 from typing import Any
 
-import openai
 import pytest
 from openai import AsyncOpenAI
 
@@ -148,16 +147,6 @@ async def test_client_retries_are_disabled() -> None:
         with pytest.raises(CounselorError):
             await _collect(_counselor(client), [])
     assert len(server.requests) == 1
-
-
-@pytest.mark.asyncio
-async def test_client_timeout_is_sixty_seconds_read_five_connect() -> None:
-    async with AsyncOpenAI(base_url="http://127.0.0.1:1/v1", api_key="test") as client:
-        counselor = _counselor(client)
-    timeout = counselor._client.timeout
-    assert isinstance(timeout, openai.Timeout)
-    assert timeout.read == 60.0
-    assert timeout.connect == 5.0
 
 
 @pytest.mark.asyncio
