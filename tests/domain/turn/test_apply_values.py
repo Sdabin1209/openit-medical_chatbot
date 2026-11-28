@@ -161,3 +161,21 @@ async def test_node_writes_only_the_updated_session() -> None:
         "updated_session": apply_values(session, output, MINI),
     }
     assert events == []
+
+
+def test_unknown_hold_target_is_not_stored() -> None:
+    """A key the questionnaire lacks raises KeyError, which the graph turns into
+    UNBUILDABLE (Q64), instead of being stored as a blank reason."""
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True})
+    output = a_output(Action.HOLD, targets=("Q4_1.period", "Q9.unknown"), reason="UNCERTAIN")
+    with pytest.raises(KeyError) as caught:
+        apply_values(session, output, MINI)
+    assert caught.value.args == ("Q9.unknown",)
+
+
+def test_unknown_saved_key_is_not_stored() -> None:
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True})
+    output = a_output(Action.NEXT, a_value("Q4_1.years", 10), a_value("Q9.unknown", 1))
+    with pytest.raises(KeyError) as caught:
+        apply_values(session, output, MINI)
+    assert caught.value.args == ("Q9.unknown",)

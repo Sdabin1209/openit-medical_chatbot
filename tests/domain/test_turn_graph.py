@@ -266,11 +266,9 @@ async def test_timeout_after_first_token_counted() -> None:
 @pytest.mark.parametrize(
     "output",
     [
-        # counselor_input: the phrase book has no such field (PhraseRenderError)
+        # apply_values looks up every key of A's output; none of these is in the data.
         a_output(Action.NEXT, a_value("Q9.unknown", 1)),
-        # apply_values: a CORRECT of a field the questionnaire does not have (KeyError)
         a_output(Action.CORRECT, a_value("Q9.unknown", 1)),
-        # count_reasks: a re-ask of a field the questionnaire does not have (KeyError)
         a_output(
             Action.REASK,
             a_value("Q9.unknown", None, save=False, status="MISSING"),
@@ -278,7 +276,7 @@ async def test_timeout_after_first_token_counted() -> None:
             reason="MISSING",
         ),
     ],
-    ids=["counselor_input", "apply_values", "count_reasks"],
+    ids=["next_saved_key", "correct_saved_key", "reask_target"],
 )
 async def test_unbuildable_counted_no_retry(output: AOutput) -> None:
     start = _q4_session()
@@ -297,11 +295,44 @@ async def test_unbuildable_counted_no_retry(output: AOutput) -> None:
     assert events == [model_error_event(record)]
 
 
+@pytest.mark.asyncio
+async def test_unknown_second_hold_target_is_unbuildable() -> None:
+    """Only the first target picks the topic, so an unknown second target would otherwise
+    pass through and be stored as a blank reason (Q64)."""
+    start = make_session(MINI, "Q4_1", {SMOKES: True}, closed=frozenset({"Q4"}))
+    output = a_output(Action.HOLD, targets=(YEARS, "Q9.unknown"), reason="UNCERTAIN")
+    result, _, counselor, _ = await _turn(start, ((output, RAW),), (["모름"],))
+
+    _failed(result, start, FailureKind.UNBUILDABLE)
+    assert counselor.calls == []
+    assert [record.kind for record in result.model_errors] == [FailureKind.UNBUILDABLE]
+
+
 class _NoTopicBook(DataPhraseBook):
     """A phrase book whose data lacks every item's topic."""
 
     def topic(self, item_id: str) -> str:
         raise PhraseRenderError(item_id)
+
+
+@pytest.mark.asyncio
+async def test_unbuildable_phrase_data_counted() -> None:
+    """counselor_input: the phrase data lacks a phrase B's input needs (PhraseRenderError)."""
+    start = _q4_session()
+    interpreter = FakeInterpreter(_next_no())
+    counselor = FakeCounselor()
+    ports = replace(make_ports(LOADED, interpreter, counselor), phrase_book=_NoTopicBook(LOADED))
+    result = await run_turn(start, UTTERANCE, ports)
+
+    _failed(result, start, FailureKind.UNBUILDABLE)
+    assert counselor.calls == []
+    assert result.model_errors == (
+        ModelErrorRecord(
+            kind=FailureKind.UNBUILDABLE,
+            raw_output=RAW,
+            model_input=interpreter.calls[0].model_dump(mode="json"),
+        ),
+    )
 
 
 @pytest.mark.asyncio

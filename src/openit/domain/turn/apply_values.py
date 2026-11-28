@@ -47,7 +47,12 @@ def apply_values(
     The current item is closed by NEXT, HOLD and SKIP, and by CORRECT when a value of
     it was saved. Last, every applicable item whose fields are all saved is closed,
     which keeps a reopened item closed when its answers are all still saved (Q82).
+
+    Every key of A's values and targets is looked up first: a key the questionnaire
+    does not have raises KeyError (Q64) and nothing of A's output is applied.
     """
+    for key in (*(value.key for value in output.values), *(output.targets or ())):
+        questionnaire.item_of(key)
     to_save = values_to_save(output)
     saved = dict(state.saved)
     blank_reasons = dict(state.blank_reasons)
