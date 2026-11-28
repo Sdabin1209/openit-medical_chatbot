@@ -5,8 +5,9 @@ Each training sample is one turn, so a session snapshot is made from A's input (
 MISSING and UNCLEAR fields with their status, `closed` every item before `question_id`
 and `reask_count` 0. A's output goes through the engine's functions, and the B input
 they build is compared with the training B input by key set, the kind of content under
-each key (into nested objects such as `next`), `action`, `reason` and `next.type`. A differing row must fall in one of the
-two categories design 10.3 allows; anything else fails with counts and examples. The
+each key (into nested objects such as `next`), `action`, `reason` and `next.type`. A
+differing row must fall in one of the two categories design 10.3 allows; anything else
+fails with counts and examples. The
 A input the engine builds from the same snapshot is compared with the training A input
 by key set, state key set and state entry form (`status` code, `value` kind); the one
 allowed difference is a state key missing because the sample lacks the branch parent.
