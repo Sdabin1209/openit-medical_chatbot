@@ -298,3 +298,28 @@ async def test_startup_refusal_logs_the_operator_message(
     assert {"level": "error", "event": message} in [
         {"level": line["level"], "event": line["event"]} for line in lines
     ]
+
+
+@pytest.mark.asyncio
+async def test_other_startup_failure_logs_its_class_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def unreachable(database_url: str) -> bool:
+        raise ConnectionRefusedError(f"cannot reach {database_url}")
+
+    monkeypatch.setattr(app_module, "is_at_head", unreachable)
+    app = create_app(_offline_settings())
+
+    with pytest.raises(ConnectionRefusedError):
+        async with app.router.lifespan_context(app):
+            pass
+
+    text = capsys.readouterr().err
+    assert "SECRET-PW" not in text
+    assert "cannot reach" not in text
+    lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    assert {
+        "level": "error",
+        "event": "startup failed",
+        "error_kind": "startup:ConnectionRefusedError",
+    } in [{key: line.get(key) for key in ("level", "event", "error_kind")} for line in lines]

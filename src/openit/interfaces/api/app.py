@@ -259,6 +259,13 @@ def create_app(
                 # text; this line tells the operator why (ruling R19).
                 _log.error(str(refusal), extra={"error_kind": "startup_refused"})
                 raise
+            except Exception as error:
+                # Anything else, such as an unreachable database: the class name only,
+                # since a message can carry the database URL (design §15.16).
+                _log.error(
+                    "startup failed", extra={"error_kind": f"startup:{type(error).__name__}"}
+                )
+                raise
             yield
 
     return create_api(patient_dependency=patient_dependency, lifespan=lifespan)
