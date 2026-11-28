@@ -1,0 +1,47 @@
+"""The FastAPI app factory."""
+
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from typing import cast
+
+from fastapi import FastAPI, Request
+
+from openit.application.sessions import SessionService
+from openit.application.turns import TurnService
+from openit.domain.types import PatientId
+from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.health import router as health_router
+from openit.interfaces.api.problems import register_problem_handlers
+from openit.interfaces.api.request_id import RequestIdMiddleware
+
+Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+
+@dataclass(frozen=True)
+class Services:
+    sessions: SessionService
+    turns: TurnService
+    readiness: Callable[[], Awaitable[dict[str, bool]]]
+
+
+def get_services(request: Request) -> Services:
+    return cast(Services, request.app.state.services)
+
+
+def create_api(
+    services: Services | None = None,
+    *,
+    patient_dependency: Callable[..., Awaitable[PatientId]] | None = None,
+    lifespan: Lifespan | None = None,
+) -> FastAPI:
+    """Build the app. Without `services`, the lifespan must set `app.state.services`."""
+    app = FastAPI(lifespan=lifespan)
+    if services is not None:
+        app.state.services = services
+    if patient_dependency is not None:
+        app.dependency_overrides[current_patient] = patient_dependency
+    app.add_middleware(RequestIdMiddleware)
+    register_problem_handlers(app)
+    app.include_router(health_router)
+    return app
