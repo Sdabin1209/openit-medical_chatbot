@@ -10,7 +10,7 @@ The project is a self-hosted 문진 (medical intake questionnaire) service. Two 
 - **A (interpreter):** takes one patient utterance plus state and returns JSON (`values[]`, `action`, `next_item`, `targets`, ...).
 - **B (counselor):** takes A's decided action and values and streams the reply text.
 
-Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model I/O comes from the training data. Neither is reinterpreted.
+Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model input and output are defined by their shape (the keys and the kind of content under each key), and the training data is the authority on that shape. Neither is reinterpreted, and neither is copied string for string.
 
 ## Commands
 
@@ -35,11 +35,13 @@ uv run lint-imports                             # layer dependency direction
 These come from requirements §0, §5, and §11. Each one constrains several modules at once:
 
 - **The framework never checks or rewrites model logic.** The vLLM structured output enforces A's schema, which contains only allowed lists: question IDs plus `END`, field names, value kinds, and choices. A's output is parsed into Pydantic types and nothing more. The only format violation is a parse failure, which gets exactly one retry.
+- **The framework does no interpretation or language processing.** Model input follows the shape of the training data and never its strings (Q80). The framework moves model output along, looks up phrases in the data, and applies only the data's own rules (order, branching). No grammar, particles, or number reading, and no Korean phrase strings, in `src/` (error messages excepted).
+- **The official form is the authority for the questionnaire (Q81).** Items, question sentences, fields, choices, and branching come from `docs/research/national-screening-form-2026.md`. Field keys and value codes follow the training data, but where the form is wider than the training data, the form wins.
 - **The framework, not model A, decides the next item.** A's `next_item` is a model-building mistake: it stays in A's schema (to keep the trained output shape) but the service ignores it. The next item follows the questionnaire data's order and enable conditions (requirements §4 "다음 문항"). All questionnaire-specific rules (order, branching, wording) live in the questionnaire data file; none are hard-coded in the framework. The training data stays untouched.
 - **Call the models under training conditions:** `enable_thinking=false`, generation settings from the model folder's `generation_config.json`, the chat template from `chat_template.jinja`, and output caps of A = 800 tokens and B = 1.5 × the maximum output length measured in the training data.
-- **One domain module = one file = one LangGraph node function.** Each module has its own input and output schemas, sees only its own input, and has one reason to change. External systems (DB, model server) sit behind ports, and adapters live in the outer layer. Persistence and commit happen once, outside the graph, after it finishes. Types used by two or more modules live in a single shared-types file. Before relying on LangGraph's per-node input schema filtering, verify it against the installed version.
+- **One domain module = one file = one LangGraph node function.** Each module has its own input and output schemas, sees only its own input, and has one reason to change. External systems (DB, model server) sit behind ports, and adapters live in the outer layer. Pure functions that several modules share (such as `enablement`) may live in one shared module (design §9.4, requirements §11 supplement). Persistence and commit happen once, outside the graph, after it finishes. Types used by two or more modules live in a single shared-types file. Before relying on LangGraph's per-node input schema filtering, verify it against the installed version.
 - **Layer direction is enforced by `lint-imports`:** `interfaces` → (`application` | `adapters`) → `domain`, and `application`/`adapters` never import each other. When a phase adds an external I/O library (fastapi, sqlalchemy, openai, httpx, authlib, jinja2, ...), add it in the same commit to an import-linter `forbidden` contract for `openit.domain` (create that contract with the first such library).
-- **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice.
+- **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice. `jinja2` was removed from the dependencies with the phrase layer; it returns in phase 6 for the server-rendered web (ADR 0002).
 
 ## Testing
 
@@ -51,6 +53,11 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 ## Working process
 
 Follow the superpowers flow: judge → design → review → execute (§13). Take the recommended option without asking the user (requirements §13; reconfirmed by the user on 2026-11-28) and report results and the calls you made. Ask only for decisions that are truly the user's: spending money, opening external accounts or servers, irreversible or outward-facing actions.
+
+- Give each reviewer `NoneCommit/requirements.md` and the user's decisions, and have them check that every decision traces to a requirement or a user decision.
+- Never rewrite existing commits (no rebase, amend, or force-push). Fix mistakes with a new commit.
+- Every commit must pass the test suite (`uv run pytest -q`) on its own.
+- Run subagents in the background.
 
 ## Agent skills
 

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 국가건강검진 문진표를 FHIR Questionnaire와 문구 파일로 만든다. 그것을 검증하며 도메인 타입으로 불러오고, 분기를 평가하고, B 입력 문구를 그리는 코드를 만든다. 완료 조건은 학습 데이터 짝 전부에서 문구가 재현되는 것이다.
+**Goal:** 국가건강검진 문진표를 FHIR Questionnaire와 문구 파일로 만든다. 그것을 검증하며 도메인 타입으로 불러오고, 분기를 평가하고, B 입력 문구를 그리는 코드를 만든다. 완료 조건은 학습 데이터 짝 전부에서 문구가 재현되는 것이다. (2026-11-29 폐기됨: 이 기준은 틀린 전제였다. 완료 조건은 모양 시험이다. `docs/superpowers/specs/2026-11-29-model-input-correction-design.md` 참고.)
 
 **Architecture:** 도메인에는 순수 타입(`openit.domain.questionnaire`), 분기 평가(`openit.domain.enablement`), `PhraseBook` 포트(`openit.domain.ports`)만 둔다. 파일 읽기, FHIR 파싱, YAML, Jinja2 샌드박스 렌더링은 `openit.adapters.questionnaire` 패키지가 맡는다. 학습 데이터에서 문항별 구절을 뽑는 도구는 `tools/`에 둔다.
 
