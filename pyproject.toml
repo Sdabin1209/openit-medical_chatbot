@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fhir-resources>=8.3.0",
     "langgraph>=1.2,<2",
-    "openai>=3.60.0",
+    "openai>=3.60.0,<4",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
 ]
@@ -80,8 +80,18 @@ name = "Domain knows no I/O or file-format libraries"
 type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
-# openai, starlette, uvicorn and httpx are the model-server client and its test server.
-forbidden_modules = ["fhir", "fhir_core", "yaml", "openai", "starlette", "uvicorn", "httpx"]
+# openai, starlette and uvicorn are the model-server client and its test server.
+# openai 3.x imports its HTTP client as httpx2; httpx is installed too, so both are listed.
+forbidden_modules = [
+    "fhir",
+    "fhir_core",
+    "yaml",
+    "openai",
+    "starlette",
+    "uvicorn",
+    "httpx",
+    "httpx2",
+]
 
 [[tool.importlinter.contracts]]
 # Domain modules meet only through their input and output schemas (requirements §11).

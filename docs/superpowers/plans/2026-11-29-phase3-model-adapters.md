@@ -36,7 +36,7 @@ system 문장은 `src/` 밖 `model-prompts/`에 둔다. 가짜 서버는 `tests/
 
   `finish_reason == "length"`여도 A가 읽히면 성공이다.
 - **스키마:** A 스키마에는 문진표 허용 목록(문항 ID+END, 칸 키, 칸별 값 종류·선택지)과 `action` 열거만 넣는다. `status`, `precision`, `reason`, `note`는 문자열이다. 속성은 사전순이다(§5, 설계 11.5).
-- **코드 위치:** `src/`에 한국어 문구를 두지 않는다. `openai`, `starlette`, `uvicorn`, `httpx`를 domain 금지 계약에 더한다.
+- **코드 위치:** `src/`에 한국어 문구를 두지 않는다. `openai`, `starlette`, `uvicorn`, `httpx`, `httpx2`(openai 3.x가 가져오는 이름)를 domain 금지 계약에 더한다.
 - **커밋:** 커밋을 고쳐 쓰지 않는다. 커밋마다 `uv run pytest -q`가 통과해야 한다. 메시지 끝에 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`을 붙인다. 브랜치는 `phase3-model-adapters`다.
 - **학습 데이터:** `OPENIT_DATASET_DIR`로 받는다. 데이터 시험은 `@pytest.mark.dataset`을 붙이고 split마다 노드 ID로 하나씩 돌린다. 실제 모델 시험은 `@pytest.mark.e2e`를 붙이고 `OPENIT_VLLM_A_URL`·`OPENIT_VLLM_B_URL`이 없으면 건너뛴다.
 
