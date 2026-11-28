@@ -47,7 +47,7 @@
 
 | 방식 | 내용 | 결과 |
 |---|---|---|
-| **(가) 서버 렌더링 화면** | FastAPI가 Jinja2 템플릿으로 HTML을 만든다. 상담원 말 스트리밍과 문진표 페이지 갱신은 htmx(SSE 확장 포함)로 한다. 로그인은 OIDC 인가 코드 흐름(confidential client)이고, 토큰은 서버 쪽 세션 저장소에만 둔다. | **선택 [설계 판단].** ASVS 10.1.1을 구조적으로 만족한다. Python 하나로 끝나고, 기본 HTML이라 WCAG 2.2 AA를 맞추기 쉽다. 화면이 대화 창과 읽기 전용 문진표 페이지뿐이라 표현력의 한계가 문제되지 않는다. |
+| **(가) 서버 렌더링 화면** | FastAPI가 Jinja2 템플릿으로 HTML을 만든다. 공개 API는 턴의 상담원 말을 POST 응답의 SSE로 흘려보내고, 웹 화면이 그것을 어떻게 받을지는 6단계가 정한다(4단계 설계 §3.2). 로그인은 OIDC 인가 코드 흐름(confidential client)이고, 토큰은 서버 쪽 세션 저장소에만 둔다. | **선택 [설계 판단].** ASVS 10.1.1을 구조적으로 만족한다. Python 하나로 끝나고, 기본 HTML이라 WCAG 2.2 AA를 맞추기 쉽다. 화면이 대화 창과 읽기 전용 문진표 페이지뿐이라 표현력의 한계가 문제되지 않는다. |
 | (나) React SPA + BFF | 화면은 따로 빌드한 React 앱이고, 서버에 토큰을 대신 들고 있는 BFF 층을 둔다. | 버림. Node 빌드 도구, 화면 시험 도구, BFF 층이 더 들어간다. 이 화면 규모에서는 그 비용을 정당화하지 못한다. |
 | (다) SPA + PKCE(토큰을 브라우저가 가짐) | 브라우저가 Keycloak에서 직접 토큰을 받는다. | 버림. ASVS 5.0 10.1.1(L2)과 부딪힌다. |
 
@@ -230,9 +230,9 @@ interfaces (web, api)  ──▶  application  ──▶  domain
 │   ├── domain/                   도메인 모듈, 공용 타입, 포트, 턴 그래프
 │   ├── application/              유스케이스, 트랜잭션, 잠금, 대기열
 │   ├── adapters/                 db, llm, identity, questionnaire
+│   │   └── db/migrations/        Alembic(패키지와 함께 설치, 4단계 설계 15.10)
 │   └── interfaces/               web(templates, static), api, ops
 ├── tools/                        학습 데이터에서 topic·label 첫 값만 채우는 도구(문진표는 공식 양식에서 온다, Q81)
-├── migrations/                   Alembic
 ├── deploy/                       compose.yaml, Caddyfile, keycloak realm, 설정 견본
 └── tests/                        unit, integration, e2e
 ```

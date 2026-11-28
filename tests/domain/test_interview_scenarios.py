@@ -16,12 +16,18 @@ from tests.domain.turn.scripts import (
     REPLY,
     Turn,
     Walk,
+    all_yes,
     answered,
     blank_turn,
     conflicting,
     correct_turn,
     corrected,
+    drinker,
+    exerciser,
+    hepatitis,
+    history,
     next_turn,
+    non_smoker,
     replacing,
     scripted_saves,
     targeted_turn,
@@ -34,73 +40,7 @@ NATIONAL = LOADED.questionnaire
 ALL_ITEMS = frozenset(item.id for item in NATIONAL.items)
 
 
-# --- Sections of a plain walk -------------------------------------------------------------
-
-
-def _history(value: bool) -> list[Turn]:
-    """Q1 and Q2: every disease item, each of its fields (from the data) answered `value`."""
-    return [
-        next_turn(item.id, *(answered(field.key, value) for field in item.fields))
-        for item in NATIONAL.items
-        if item.id.startswith(("Q1.", "Q2."))
-    ]
-
-
-def _hepatitis(code: str) -> Turn:
-    return next_turn("Q3", answered("Q3.answer", code))
-
-
-def _smoker() -> list[Turn]:
-    return [
-        next_turn("Q4", answered("Q4.answer", True)),
-        next_turn(
-            "Q4_1",
-            answered("Q4_1.status", "current"),
-            answered("Q4_1.total_years", 10),
-            answered("Q4_1.daily_count", 10),
-        ),
-        next_turn("Q5", answered("Q5.answer", True)),
-        next_turn(
-            "Q5_1",
-            answered("Q5_1.status", "former"),
-            answered("Q5_1.total_years", 2),
-            answered("Q5_1.daily_count", 5),
-            answered("Q5_1.years_since_quit", 1),
-        ),
-        next_turn("Q6", answered("Q6.answer", True)),
-        next_turn("Q6_1", answered("Q6_1.use_pattern", "days_1_2")),
-    ]
-
-
-def _non_smoker() -> list[Turn]:
-    return [
-        next_turn("Q4", answered("Q4.answer", False)),
-        next_turn("Q5", answered("Q5.answer", False)),
-        next_turn("Q6", answered("Q6.answer", False)),
-    ]
-
-
-def _drinker() -> list[Turn]:
-    return [
-        next_turn(
-            "Q7",
-            answered("Q7.does_not_drink", False),
-            answered("Q7.frequency", 2),
-            answered("Q7.unit", "week"),
-        ),
-        next_turn("Q7_1", answered("Q7_1[soju].amount", 1), answered("Q7_1[soju].unit", "bottle")),
-        next_turn("Q7_2", answered("Q7_2[soju].amount", 2), answered("Q7_2[soju].unit", "bottle")),
-    ]
-
-
-def _exerciser() -> list[Turn]:
-    return [
-        next_turn("Q8_1", answered("Q8_1.days", 3)),
-        next_turn("Q8_2", answered("Q8_2.duration_minutes", 60)),
-        next_turn("Q9_1", answered("Q9_1.days", 2)),
-        next_turn("Q9_2", answered("Q9_2.duration_minutes", 30)),
-        next_turn("Q10", answered("Q10.days", 2)),
-    ]
+# --- Checks ------------------------------------------------------------------------------
 
 
 def _assert_walked(
@@ -124,7 +64,7 @@ def _assert_walked(
 
 @pytest.mark.asyncio
 async def test_all_yes_smoker_drinker() -> None:
-    script = [*_history(True), _hepatitis("yes"), *_smoker(), *_drinker(), *_exerciser()]
+    script = all_yes(NATIONAL)
     result = await walk(LOADED, script)
 
     # Every item applies, so the walk is the questionnaire order itself.
@@ -141,7 +81,7 @@ async def test_all_yes_smoker_drinker() -> None:
 
 @pytest.mark.asyncio
 async def test_non_smoker_skips_sub_items() -> None:
-    script = [*_history(False), _hepatitis("no"), *_non_smoker(), *_drinker(), *_exerciser()]
+    script = [*history(NATIONAL, False), hepatitis("no"), *non_smoker(), *drinker(), *exerciser()]
     result = await walk(LOADED, script)
 
     _assert_walked(result, script, closed=ALL_ITEMS - {"Q4_1", "Q5_1", "Q6_1"})
@@ -151,11 +91,11 @@ async def test_non_smoker_skips_sub_items() -> None:
 @pytest.mark.asyncio
 async def test_non_drinker_skips_7_1_and_7_2() -> None:
     script = [
-        *_history(False),
-        _hepatitis("no"),
-        *_non_smoker(),
+        *history(NATIONAL, False),
+        hepatitis("no"),
+        *non_smoker(),
         next_turn("Q7", answered("Q7.does_not_drink", True)),
-        *_exerciser(),
+        *exerciser(),
     ]
     result = await walk(LOADED, script)
 
@@ -166,10 +106,10 @@ async def test_non_drinker_skips_7_1_and_7_2() -> None:
 @pytest.mark.asyncio
 async def test_zero_exercise_days_skip_8_2_and_9_2() -> None:
     script = [
-        *_history(False),
-        _hepatitis("no"),
-        *_non_smoker(),
-        *_drinker(),
+        *history(NATIONAL, False),
+        hepatitis("no"),
+        *non_smoker(),
+        *drinker(),
         next_turn("Q8_1", answered("Q8_1.days", 0)),
         next_turn("Q9_1", answered("Q9_1.days", 0)),
         next_turn("Q10", answered("Q10.days", 1)),
@@ -184,10 +124,10 @@ async def test_zero_exercise_days_skip_8_2_and_9_2() -> None:
 async def test_one_answer_fills_several_items() -> None:
     # Q82: "no exercise at all" at 8-1 saves 8-1, 9-1 and 10; 9-1 and 10 are not asked.
     script = [
-        *_history(False),
-        _hepatitis("no"),
-        *_non_smoker(),
-        *_drinker(),
+        *history(NATIONAL, False),
+        hepatitis("no"),
+        *non_smoker(),
+        *drinker(),
         next_turn(
             "Q8_1",
             answered("Q8_1.days", 0),
@@ -208,8 +148,8 @@ async def test_correct_q4_reopens_4_1_then_returns() -> None:
     # At Q5 the patient says they did smoke after all: 4-1 now applies, is asked at once,
     # and then the engine returns to Q5, which the correction did not finish (Q79).
     script = [
-        *_history(False),
-        _hepatitis("no"),
+        *history(NATIONAL, False),
+        hepatitis("no"),
         next_turn("Q4", answered("Q4.answer", False)),
         correct_turn("Q5", corrected("Q4.answer", True)),
         next_turn(
@@ -220,8 +160,8 @@ async def test_correct_q4_reopens_4_1_then_returns() -> None:
         ),
         next_turn("Q5", answered("Q5.answer", False)),
         next_turn("Q6", answered("Q6.answer", False)),
-        *_drinker(),
-        *_exerciser(),
+        *drinker(),
+        *exerciser(),
     ]
     result = await walk(LOADED, script)
 
@@ -238,8 +178,8 @@ async def test_double_correction_reopens_held_subitem() -> None:
     # finished (requirements §4). Nothing of 4-1 is saved, so Q82 cannot keep it closed.
     q4_1_fields = ("Q4_1.status", "Q4_1.total_years", "Q4_1.daily_count")
     script = [
-        *_history(False),
-        _hepatitis("no"),
+        *history(NATIONAL, False),
+        hepatitis("no"),
         next_turn("Q4", answered("Q4.answer", True)),
         blank_turn("Q4_1", Action.HOLD, "UNCERTAIN", "UNKNOWN", *q4_1_fields),
         correct_turn("Q5", corrected("Q4.answer", False)),
@@ -252,8 +192,8 @@ async def test_double_correction_reopens_held_subitem() -> None:
             answered("Q4_1.daily_count", 10),
         ),
         next_turn("Q6", answered("Q6.answer", False)),
-        *_drinker(),
-        *_exerciser(),
+        *drinker(),
+        *exerciser(),
     ]
     result = await walk(LOADED, script)
 
@@ -270,14 +210,14 @@ async def test_double_correction_reopens_held_subitem() -> None:
 
 def test_replacing_rejects_an_item_no_turn_asks() -> None:
     with pytest.raises(ValueError, match="Q4_9"):
-        replacing(_non_smoker(), next_turn("Q4_9", answered("Q4.answer", True)))
+        replacing(non_smoker(), next_turn("Q4_9", answered("Q4.answer", True)))
 
 
 @pytest.mark.asyncio
 async def test_confirm_previous_item_then_returns() -> None:
     # At Q1.D02 the patient's words conflict with Q1.D01's saved answer: A asks to confirm
     # it, the engine asks Q1.D01 again, and after the correction returns to Q1.D02 (Q79).
-    history = _history(False)
+    plain = history(NATIONAL, False)
     script = [
         next_turn(
             "Q1.D01",
@@ -292,11 +232,11 @@ async def test_confirm_previous_item_then_returns() -> None:
             conflicting("Q1.D01.on_medication", True),
         ),
         correct_turn("Q1.D01", corrected("Q1.D01.on_medication", True)),
-        *history[1:],
-        _hepatitis("no"),
-        *_non_smoker(),
-        *_drinker(),
-        *_exerciser(),
+        *plain[1:],
+        hepatitis("no"),
+        *non_smoker(),
+        *drinker(),
+        *exerciser(),
     ]
     result = await walk(LOADED, script)
 
@@ -336,15 +276,15 @@ async def test_reask_limit_skips_and_records_reason() -> None:
         "Q10", Action.REASK, "MISSING", ("Q10.days",), unsaved("Q10.days", "MISSING")
     )
     script = [
-        *_history(False),
-        _hepatitis("no"),
-        *_non_smoker(),
+        *history(NATIONAL, False),
+        hepatitis("no"),
+        *non_smoker(),
         q7_reask,
         q7_reask,
         q7_reask,
         next_turn("Q7_1", answered("Q7_1[soju].amount", 1), answered("Q7_1[soju].unit", "bottle")),
         next_turn("Q7_2", answered("Q7_2[soju].amount", 2), answered("Q7_2[soju].unit", "bottle")),
-        *_exerciser()[:-1],
+        *exerciser()[:-1],
         q10_reask,
         q10_reask,
         q10_reask,
@@ -382,8 +322,8 @@ async def test_reask_limit_skips_and_records_reason() -> None:
 async def test_hold_and_skip_reasons_copied_from_a() -> None:
     # Design 10.7: the blank reason is A's own reason code. A SKIP of Q6 leaves 6-1's
     # condition field without a value, so 6-1 is not asked and gets no blank reason (Q78).
-    history = replacing(
-        _history(False),
+    plain = replacing(
+        history(NATIONAL, False),
         blank_turn(
             "Q1.D03",
             Action.HOLD,
@@ -395,13 +335,13 @@ async def test_hold_and_skip_reasons_copied_from_a() -> None:
         blank_turn("Q2.D01", Action.SKIP, "REQUEST_SKIP", "REJECTED", "Q2.D01.family_history"),
     )
     script = [
-        *history,
-        _hepatitis("no"),
+        *plain,
+        hepatitis("no"),
         next_turn("Q4", answered("Q4.answer", False)),
         next_turn("Q5", answered("Q5.answer", False)),
         blank_turn("Q6", Action.SKIP, "REFUSED", "REJECTED", "Q6.answer"),
-        *_drinker(),
-        *_exerciser(),
+        *drinker(),
+        *exerciser(),
     ]
     result = await walk(LOADED, script)
 

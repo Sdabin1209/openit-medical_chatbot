@@ -16,13 +16,17 @@ Definitions of action, status, field keys, and state come from the system prompt
 
 ```
 uv sync                                         # install dependencies
-uv run pytest                                   # all tests
+uv run pytest                                   # all tests except container tests
 uv run pytest tests/path/test_x.py::test_name   # one test
+uv run pytest -q -m integration <file>          # container tests (Docker), one file at a time
 OPENIT_VLLM_A_URL=… OPENIT_VLLM_B_URL=… uv run pytest -m e2e   # real-model tests (GPU server)
 #   optional OPENIT_VLLM_A_MODEL / OPENIT_VLLM_B_MODEL: served model names (default openit-a / openit-b)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                                     # src and tests, strict
 uv run lint-imports                             # layer dependency direction
+uv run openit-serve                             # run the app
+uv run openit-admin errors list                 # operator commands on the server
+uv run openit-admin db upgrade                  # apply migrations
 ```
 
 ## Data and path rules
