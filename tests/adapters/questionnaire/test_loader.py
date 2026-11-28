@@ -395,3 +395,17 @@ def test_confirm_prefix_rendered_with_the_compared_fields() -> None:
     # a beverage.
     files = with_phrases('prefix: "평소 "', 'prefix: "평소 {{ beverage }} "')
     assert load_questionnaire(files).phrases.confirm_previous[0].prefix == "평소 {{ beverage }} "
+
+
+def test_body_and_yaml_problems_reported_together() -> None:
+    files = mini()
+    bad = QuestionnaireFiles(
+        files.questionnaire_json.replace('"status": "active"', '"status": "draft"', 1),
+        files.phrases_yaml.replace("join:", "surprise: 1\njoin:", 1),
+        files.phrase_tables_yaml.replace("  Q4:\n", "  Q4:\n    extra: 1\n", 1),
+    )
+    with pytest.raises(QuestionnaireContractError) as caught:
+        load_questionnaire(bad)
+    files_with_problems = {problem.file for problem in caught.value.problems}
+    assert files_with_problems == {"questionnaire.json", "phrases.yaml", "phrase-tables.yaml"}
+    assert "surprise" in str(caught.value)

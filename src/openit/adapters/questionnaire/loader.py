@@ -344,19 +344,27 @@ def _is_name(node: nodes.Node, name: str) -> bool:
 
 
 def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
-    questionnaire = parse_body(files.questionnaire_json, file=BODY_FILE)
+    """Parse and check the three files; every problem found is raised together.
 
+    The cross-checks between the files need a valid body and valid YAML, so they are
+    skipped when any of those fails; the files' own problems are still all reported.
+    """
     problems: list[ContractProblem] = []
+    questionnaire: Questionnaire | None = None
+    try:
+        questionnaire = parse_body(files.questionnaire_json, file=BODY_FILE)
+    except QuestionnaireContractError as error:
+        problems.extend(error.problems)
     phrases = _parse_yaml(files.phrases_yaml, Phrases, PHRASES_FILE, problems)
     tables = _parse_yaml(files.phrase_tables_yaml, PhraseTables, TABLES_FILE, problems)
-    if phrases is not None and tables is not None:
+    if questionnaire is not None and phrases is not None and tables is not None:
         checker = _Checker(questionnaire, phrases, tables)
         checker.check_refs()
         checker.check_items()
         checker.check_field_patterns()
         checker.check_templates()
         problems.extend(checker.problems)
-    if problems or phrases is None or tables is None:
+    if problems or questionnaire is None or phrases is None or tables is None:
         raise QuestionnaireContractError(tuple(problems))
     return LoadedQuestionnaire(
         _with_references(questionnaire, phrases), phrases, tables, _content_hash(files)
