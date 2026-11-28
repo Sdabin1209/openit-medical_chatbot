@@ -86,6 +86,26 @@ async def test_length_is_truncated() -> None:
 
 
 @pytest.mark.asyncio
+async def test_abort_is_server_error_after_the_content() -> None:
+    chunks: list[str] = []
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=["partial ", "reply"], finish_reason="abort"))
+        with pytest.raises(CounselorError) as info:
+            await _collect(_counselor(client), chunks)
+    assert info.value.kind is FailureKind.SERVER_ERROR
+    assert chunks == ["partial ", "reply"]
+
+
+@pytest.mark.asyncio
+async def test_abort_without_content_is_server_error() -> None:
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=[], finish_reason="abort"))
+        with pytest.raises(CounselorError) as info:
+            await _collect(_counselor(client), [])
+    assert info.value.kind is FailureKind.SERVER_ERROR
+
+
+@pytest.mark.asyncio
 async def test_status_error_is_server_error() -> None:
     async with FakeOpenAIServer() as server, _client(server) as client:
         server.queue(FakeReply(chunks=[], status=500))
