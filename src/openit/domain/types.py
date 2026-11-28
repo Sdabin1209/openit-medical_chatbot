@@ -199,6 +199,12 @@ class FailureKind(StrEnum):
 COUNTED_FAILURES: Final[frozenset[FailureKind]] = frozenset(FailureKind) - {FailureKind.NO_RESPONSE}
 
 
+# Failures that get a model-error record: every model defect, not "no response" (design 10.8).
+RECORDED_FAILURES: Final[frozenset[FailureKind]] = frozenset(FailureKind) - {
+    FailureKind.NO_RESPONSE
+}
+
+
 class TurnFailure(_Frozen):
     kind: FailureKind
 

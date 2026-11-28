@@ -7,10 +7,15 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel, ConfigDict
 
 from openit.domain.ports import Interpreter, InterpreterError, Ports
-from openit.domain.types import AInput, AOutput, FailureKind, ModelErrorRecord, TurnFailure
-
-# A failure kind gets a record when it is a model defect; no response is not (design 10.8).
-_RECORDED = frozenset({FailureKind.FORMAT_VIOLATION, FailureKind.SERVER_ERROR})
+from openit.domain.turn.events import model_error_event
+from openit.domain.types import (
+    RECORDED_FAILURES,
+    AInput,
+    AOutput,
+    FailureKind,
+    ModelErrorRecord,
+    TurnFailure,
+)
 
 
 class InterpretIn(BaseModel):
@@ -48,7 +53,7 @@ async def interpret_with_retry(
         try:
             output, raw = await interpreter.interpret(a_input)
         except InterpreterError as error:
-            if error.kind in _RECORDED:
+            if error.kind in RECORDED_FAILURES:
                 record = ModelErrorRecord(
                     kind=error.kind,
                     raw_output=error.raw,
@@ -62,11 +67,6 @@ async def interpret_with_retry(
             raise InterpreterError(error.kind, error.raw, tuple(records)) from error
         return output, raw, records
     raise AssertionError("unreachable: the second attempt returns or raises")
-
-
-def model_error_event(record: ModelErrorRecord) -> dict[str, object]:
-    """The custom stream event for a record; `ModelErrorRecord.model_validate` reads it back."""
-    return {"type": "model_error", **record.model_dump(mode="json")}
 
 
 async def interpret_node(state: InterpretIn, runtime: Runtime[Ports]) -> InterpretOut:

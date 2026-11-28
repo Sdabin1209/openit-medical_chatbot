@@ -4,12 +4,8 @@ from typing import Annotated, TypedDict
 import pytest
 
 from openit.domain.ports import InterpreterError
-from openit.domain.turn.interpret import (
-    InterpretIn,
-    interpret_node,
-    interpret_with_retry,
-    model_error_event,
-)
+from openit.domain.turn.events import model_error_event
+from openit.domain.turn.interpret import InterpretIn, interpret_node, interpret_with_retry
 from openit.domain.types import (
     Action,
     AInput,
