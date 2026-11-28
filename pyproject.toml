@@ -38,6 +38,8 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "python-keycloak>=7.1.1",
+    "requests>=2.34.2",
     "ruff>=0.17.6",
     "starlette>=1.10.0",
     "testcontainers>=4.15.0",
@@ -50,6 +52,10 @@ testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config", "-ra", "-m", "not integration"]
+filterwarnings = [
+    # testcontainers 4.15.0's own Keycloak module still uses its deprecated wait helpers.
+    "ignore:The (wait_for_logs function|@wait_container_is_ready decorator) .*deprecated:DeprecationWarning:testcontainers.community.keycloak",
+]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",
     "integration: needs containers or other heavy external services",
