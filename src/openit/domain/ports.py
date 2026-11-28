@@ -35,6 +35,10 @@ class PhraseBook(Protocol):
 
     def label(self, item_id: str) -> str: ...
 
+    def closing(self) -> str:
+        """The data's fixed closing sentence, as written."""
+        ...
+
     def value_phrase(self, value: ValueOut) -> str:
         """The field's phrase for the value, with the data's approximate marker after
         it when the value is approximate."""

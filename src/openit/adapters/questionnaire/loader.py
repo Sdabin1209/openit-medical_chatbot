@@ -203,7 +203,7 @@ class _Checker:
                 self.check_slots(f"{where}.number", phrases.number, slots=1)
 
     def check_verbatim(self) -> None:
-        """Verbatim texts (topic, label, question, ask, ask_by_reason, join, marker)
+        """Verbatim texts (topic, label, question, ask, ask_by_reason, join, marker, closing)
         are never formatted, so a `{value}` in one would reach the model unreplaced.
         Other braces are plain text. None may be empty."""
         texts: list[tuple[str, str, str]] = [
@@ -214,6 +214,7 @@ class _Checker:
         texts += [
             (PHRASES_FILE, "join", self.phrases.join),
             (PHRASES_FILE, "approximate_marker", self.phrases.approximate_marker),
+            (PHRASES_FILE, "closing", self.phrases.closing),
         ]
         texts += [
             (PHRASES_FILE, f"questions.{item_id}", text)

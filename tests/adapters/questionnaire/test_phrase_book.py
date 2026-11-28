@@ -37,6 +37,10 @@ def test_item_phrases(book: DataPhraseBook) -> None:
     assert book.label("Q4_1") == "흡연 기간"
 
 
+def test_closing_is_verbatim(book: DataPhraseBook) -> None:
+    assert book.closing() == "문진이 끝났습니다."
+
+
 def test_value_phrase_boolean(book: DataPhraseBook) -> None:
     assert book.value_phrase(out("Q4.answer", True)) == "피움"
     assert book.value_phrase(out("Q4.answer", False)) == "안 피움"

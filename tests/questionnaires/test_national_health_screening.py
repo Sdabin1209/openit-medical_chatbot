@@ -37,7 +37,7 @@ from tests.questionnaires.expected_form import (
 
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SPLITS = ("train", "val", "test")
 
 
@@ -60,6 +60,10 @@ def test_identity(loaded: LoadedQuestionnaire) -> None:
     assert loaded.questionnaire.url == URL
     assert loaded.questionnaire.version == VERSION
     assert loaded.questionnaire.title == "건강검진 문진표"
+
+
+def test_closing_is_a_fixed_sentence(loaded: LoadedQuestionnaire) -> None:
+    assert DataPhraseBook(loaded).closing() == "문진이 모두 끝났습니다. 협조해 주셔서 감사합니다."
 
 
 def test_item_order(loaded: LoadedQuestionnaire) -> None:
