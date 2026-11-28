@@ -38,3 +38,15 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests"]
 mypy_path = "src"
+
+[tool.importlinter]
+root_package = "openit"
+
+[[tool.importlinter.contracts]]
+name = "Layers: interfaces -> (application | adapters) -> domain"
+type = "layers"
+layers = [
+    "openit.interfaces",
+    "openit.application | openit.adapters",
+    "openit.domain",
+]
