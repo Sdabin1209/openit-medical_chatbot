@@ -1,0 +1,224 @@
+"""Questionnaire types the framework reads. Questionnaire content lives in data, not here."""
+
+from enum import StrEnum
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict
+
+SavedValue = bool | int | float | str
+# A saved-value map is Mapping[str, SavedValue]: field key -> value.
+
+
+class ValueKind(StrEnum):
+    BOOLEAN = "boolean"
+    INTEGER = "integer"
+    DECIMAL = "decimal"
+    CHOICE = "choice"
+
+
+class Operator(StrEnum):
+    EQ = "="
+    NE = "!="
+    GT = ">"
+
+
+class EnableBehavior(StrEnum):
+    ALL = "all"
+    ANY = "any"
+
+
+class Enablement(StrEnum):
+    ENABLED = "enabled"
+    NOT_APPLICABLE = "not_applicable"
+    PARENT_UNANSWERED = "parent_unanswered"
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class Choice(_Frozen):
+    code: str
+    display: str
+
+
+class Field(_Frozen):
+    key: str
+    kind: ValueKind
+    text: str
+    choices: tuple[Choice, ...] = ()
+
+
+class EnableCondition(_Frozen):
+    field_key: str
+    operator: Operator
+    value: bool | int | float | str
+
+
+class Item(_Frozen):
+    id: str
+    prefix: str
+    text: str
+    section: str
+    fields: tuple[Field, ...]
+    conditions: tuple[EnableCondition, ...] = ()
+    behavior: EnableBehavior = EnableBehavior.ALL
+    # Items whose saved values A's state shows beside this item's (design §8).
+    references: tuple[str, ...] = ()
+
+
+class ValueOut(_Frozen):
+    """One value of A's output as the phrase book needs it."""
+
+    key: str
+    value: SavedValue | None
+    approximate: bool
+
+
+class Questionnaire(_Frozen):
+    url: str
+    version: str
+    title: str
+    items: tuple[Item, ...]
+
+    def item(self, item_id: str) -> Item:
+        for item in self.items:
+            if item.id == item_id:
+                return item
+        raise KeyError(item_id)
+
+    def field(self, field_key: str) -> Field:
+        for item in self.items:
+            for field in item.fields:
+                if field.key == field_key:
+                    return field
+        raise KeyError(field_key)
+
+    def item_of(self, field_key: str) -> Item:
+        for item in self.items:
+            if any(field.key == field_key for field in item.fields):
+                return item
+        raise KeyError(field_key)
+
+    def index(self, item_id: str) -> int:
+        for position, item in enumerate(self.items):
+            if item.id == item_id:
+                return position
+        raise KeyError(item_id)
+
+
+# --- Turn types: what the interpreter (A) takes and gives, and what a turn leaves behind ---
+
+
+class Action(StrEnum):
+    NEXT = "NEXT"
+    CORRECT = "CORRECT"
+    REASK = "REASK"
+    CONFIRM = "CONFIRM"
+    HOLD = "HOLD"
+    SKIP = "SKIP"
+    REDIRECT = "REDIRECT"
+
+
+class AValue(_Frozen):
+    key: str
+    value: SavedValue | None
+    precision: str
+    status: str
+    save: bool
+
+
+class AOutput(_Frozen):
+    values: tuple[AValue, ...]
+    action: Action
+    reason: str | None = None
+    targets: tuple[str, ...] | None = None
+    note: str | None = None
+    next_item: str
+
+
+class StateEntry(_Frozen):
+    status: str
+    value: SavedValue | None
+
+
+class AInput(_Frozen):
+    question_id: str
+    current_question: str
+    user_utterance: str
+    state: dict[str, StateEntry]
+
+
+# The only blank-reason code the service itself makes; every other code comes from A.
+REASK_LIMIT: Final = "REASK_LIMIT"
+
+
+class PendingReask(_Frozen):
+    item_id: str
+    fields: dict[str, str]  # target field -> the status A gave it
+    ask: str
+    previous: str | None = None
+    current: str | None = None
+
+
+class SessionStatus(StrEnum):
+    ACTIVE = "active"
+    ENDED = "ended"
+    ABORTED = "aborted"
+
+
+class SessionState(_Frozen):
+    questionnaire_url: str
+    questionnaire_version: str
+    saved: dict[str, SavedValue] = {}
+    blank_reasons: dict[str, str] = {}
+    closed: frozenset[str] = frozenset()
+    current_item: str | None = None
+    last_reply: str | None = None
+    reask_item: str | None = None
+    reask_count: int = 0
+    pending: PendingReask | None = None
+    failure_streak: int = 0
+    status: SessionStatus = SessionStatus.ACTIVE
+
+
+class FailureKind(StrEnum):
+    FORMAT_VIOLATION = "format_violation"
+    SERVER_ERROR = "server_error"
+    NO_RESPONSE = "no_response"
+    TIMEOUT_AFTER_FIRST_TOKEN = "timeout_after_first_token"
+    TRUNCATED = "truncated"
+    UNBUILDABLE = "unbuildable"
+
+
+# Failures that count toward the consecutive-failure abort (Q20, Q64).
+COUNTED_FAILURES: Final[frozenset[FailureKind]] = frozenset(FailureKind) - {FailureKind.NO_RESPONSE}
+
+
+class TurnFailure(_Frozen):
+    kind: FailureKind
+
+    @property
+    def counted(self) -> bool:
+        return self.kind in COUNTED_FAILURES
+
+
+class ModelErrorRecord(_Frozen):
+    kind: FailureKind
+    raw_output: str | None
+    model_input: dict[str, object]
+
+
+class TurnRecord(_Frozen):
+    a_input: AInput | None
+    a_output_raw: str | None
+    b_input: dict[str, object] | None
+    reply: str
+
+
+class TurnResult(_Frozen):
+    state: SessionState
+    reply: str | None
+    failure: TurnFailure | None
+    record: TurnRecord | None
+    model_errors: tuple[ModelErrorRecord, ...]

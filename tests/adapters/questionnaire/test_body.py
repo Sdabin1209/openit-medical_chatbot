@@ -8,7 +8,7 @@ import pytest
 
 from openit.adapters.questionnaire.body import parse_body
 from openit.adapters.questionnaire.errors import QuestionnaireContractError
-from openit.domain.questionnaire import (
+from openit.domain.types import (
     Choice,
     EnableBehavior,
     EnableCondition,

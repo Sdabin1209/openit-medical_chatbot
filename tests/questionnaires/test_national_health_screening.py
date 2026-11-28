@@ -20,7 +20,7 @@ from openit.adapters.questionnaire import (
 )
 from openit.adapters.questionnaire.loader import LoadedQuestionnaire
 from openit.domain.enablement import enablement
-from openit.domain.questionnaire import (
+from openit.domain.types import (
     EnableBehavior,
     EnableCondition,
     Enablement,

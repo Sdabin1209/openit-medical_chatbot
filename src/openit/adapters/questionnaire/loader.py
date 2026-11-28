@@ -18,7 +18,7 @@ from openit.adapters.questionnaire.phrase_models import (
     QuestionnaireRef,
     key_matches,
 )
-from openit.domain.questionnaire import Field, Questionnaire, ValueKind
+from openit.domain.types import Field, Questionnaire, ValueKind
 
 BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"

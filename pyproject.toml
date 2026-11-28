@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fhir-resources>=8.3.0",
+    "langgraph>=1.2,<2",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
 ]
@@ -22,12 +23,14 @@ dev = [
     "import-linter>=2.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
     "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "strict"
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",

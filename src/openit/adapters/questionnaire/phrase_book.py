@@ -15,7 +15,7 @@ from openit.adapters.questionnaire.phrase_models import (
     key_matches,
 )
 from openit.domain.ports import PhraseRenderError
-from openit.domain.questionnaire import Field, SavedValue, ValueKind, ValueOut
+from openit.domain.types import Field, SavedValue, ValueKind, ValueOut
 
 
 def _number_text(number: int | float) -> str:
