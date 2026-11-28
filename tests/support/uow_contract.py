@@ -34,10 +34,12 @@ __all__ = [
     "test_contract_list_active",
     "test_contract_list_for_owner_newest_first",
     "test_contract_model_error_filters_get_delete_purge",
+    "test_contract_overlapping_units_keep_both_commits",
     "test_contract_refresh_and_unlock_need_token",
     "test_contract_replace_state_ignores_lock",
     "test_contract_save_state_with_wrong_token_is_false",
     "test_contract_single_active_questionnaire",
+    "test_contract_status_follows_state_writes",
     "test_contract_try_lock_busy_then_stale_takeover",
     "test_contract_try_lock_refuses_other_owner_and_inactive",
     "test_contract_turns_ordered_and_seq_unique",
@@ -529,3 +531,68 @@ async def test_contract_uncommitted_changes_roll_back(uow_factory: UnitOfWorkFac
     async with uow_factory() as uow:
         assert await uow.sessions.try_lock(session.id, OWNER, uuid4(), T0, T0 - STALE)
     assert await _get(uow_factory, session.id) == session
+
+
+@pytest.mark.asyncio
+async def test_contract_status_follows_state_writes(uow_factory: UnitOfWorkFactory) -> None:
+    version_id = await _add_version(uow_factory)
+    aborted, ended, closed, active = (_session(version_id) for _ in range(4))
+    await _add_sessions(uow_factory, aborted, ended, closed, active)
+    tokens = {aborted.id: uuid4(), ended.id: uuid4()}
+    for session_id, token in tokens.items():
+        assert await _lock(uow_factory, session_id, token)
+    now = T0 + timedelta(minutes=1)
+
+    async with uow_factory() as uow:
+        for session, status in ((aborted, SessionStatus.ABORTED), (ended, SessionStatus.ENDED)):
+            assert await uow.sessions.save_state(
+                session.id, tokens[session.id], _state(status), 1, now
+            )
+        await uow.sessions.replace_state(closed.id, _state(SessionStatus.CLOSED), version_id, now)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert [session.id for session in await uow.sessions.list_active()] == [active.id]
+        expected = {
+            aborted.id: SessionStatus.ABORTED,
+            ended.id: SessionStatus.ENDED,
+            closed.id: SessionStatus.CLOSED,
+        }
+        for session_id, status in expected.items():
+            stored = await uow.sessions.get(session_id)
+            assert stored is not None
+            assert stored.state.status is status
+            # Stale before now: only the status can refuse the lock.
+            assert not await uow.sessions.try_lock(session_id, OWNER, uuid4(), now, now)
+
+
+@pytest.mark.asyncio
+async def test_contract_overlapping_units_keep_both_commits(
+    uow_factory: UnitOfWorkFactory,
+) -> None:
+    version_id = await _add_version(uow_factory)
+    first, second = _session(version_id), _session(version_id)
+    await _add_sessions(uow_factory, first, second)
+    token = uuid4()
+
+    async with uow_factory() as one, uow_factory() as two:
+        assert await one.sessions.try_lock(first.id, OWNER, token, T0, T0 - STALE)
+        await one.model_errors.add(_error(first.id, T0, "from one"))
+        await one.turns.add(_turn(first.id, 1))
+        await two.model_errors.add(_error(second.id, T0 + timedelta(seconds=1), "from two"))
+        await two.turns.add(_turn(second.id, 1))
+        new_version_id = await two.questionnaires.add(_version("2.0.0"))
+        await two.commit()
+        await one.commit()
+
+    async with uow_factory() as uow:
+        locked = await uow.sessions.get(first.id)
+        assert locked is not None
+        assert locked.processing_token == token
+        records = await uow.model_errors.list()
+        assert [record.detail for record in records] == ["from one", "from two"]
+        assert len({record.id for record in records}) == 2
+        assert [turn.seq for turn in await uow.turns.list_for(first.id)] == [1]
+        assert [turn.seq for turn in await uow.turns.list_for(second.id)] == [1]
+        assert await uow.questionnaires.get(version_id) is not None
+        assert await uow.questionnaires.get(new_version_id) is not None
