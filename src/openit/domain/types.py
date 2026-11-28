@@ -1,7 +1,7 @@
 """Questionnaire types the framework reads. Questionnaire content lives in data, not here."""
 
 from enum import StrEnum
-from typing import Final
+from typing import Final, NewType
 
 from pydantic import BaseModel, ConfigDict
 
@@ -168,10 +168,14 @@ class PendingReask(_Frozen):
     current: str | None = None
 
 
+PatientId = NewType("PatientId", str)
+
+
 class SessionStatus(StrEnum):
     ACTIVE = "active"
     ENDED = "ended"
     ABORTED = "aborted"
+    CLOSED = "closed"
 
 
 class SessionState(_Frozen):

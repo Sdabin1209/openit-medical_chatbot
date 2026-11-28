@@ -22,3 +22,17 @@ def first_open_item(state: SessionState, questionnaire: Questionnaire) -> str:
         ):
             return item.id
     return END_ITEM
+
+
+def close_filled_items(state: SessionState, questionnaire: Questionnaire) -> SessionState:
+    """`state` with every applicable (ENABLED) item whose fields are all saved closed (Q82).
+
+    Items already closed stay closed; nothing is ever reopened here.
+    """
+    filled = frozenset(
+        item.id
+        for item in questionnaire.items
+        if all(field.key in state.saved for field in item.fields)
+        and enablement(item, questionnaire, state.saved) is Enablement.ENABLED
+    )
+    return state.model_copy(update={"closed": state.closed | filled})

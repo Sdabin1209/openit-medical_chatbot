@@ -4,7 +4,7 @@ Source: the phase 3 final whole-branch review (merged to main at 09bbd4b). Read 
 
 ## Wiring the application must do
 
-- Compose `TimedCounselor(VllmCounselor(...), settings.after_first_token_seconds)`. Q73's 30 s comes from settings.
+- The composition root (interfaces) wraps the counselor, not the application (phase 4 design 15.11): `TimedCounselor(VllmCounselor(...), settings.after_first_token_seconds)`. Q73's 30 s comes from settings.
 - Run the 20 s first-token budget outside the graph (engine design 10.1). Nested asyncio timeouts are safe: `TimedCounselor` converts only its own deadline, and an outside cancel passes through as `CancelledError`.
 - Settings:
   - A and B base URLs

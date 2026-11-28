@@ -1,4 +1,4 @@
-from openit.domain.progress import first_open_item, values_to_save
+from openit.domain.progress import close_filled_items, first_open_item, values_to_save
 from openit.domain.types import END_ITEM, Action, SessionState
 from tests.domain.turn.fakes import a_output, a_value, load_mini, make_session
 
@@ -29,3 +29,19 @@ def test_first_open_item_is_end_when_every_item_is_done() -> None:
         MINI, "Q7_2", {"Q4.answer": False}, closed=frozenset(item.id for item in MINI.items)
     )
     assert first_open_item(done, MINI) == END_ITEM == "END"
+
+
+def test_close_filled_items_closes_enabled_items_with_all_fields_saved() -> None:
+    # Q82: Q4_1 applies once Q4 is yes, and both its fields are saved.
+    state = make_session(MINI, "Q4", {"Q4.answer": True, "Q4_1.years": 10, "Q4_1.period": "long"})
+    assert close_filled_items(state, MINI).closed == {"Q4", "Q4_1"}
+
+
+def test_close_filled_items_leaves_partly_answered_and_disabled_items() -> None:
+    partly = make_session(MINI, "Q4", {"Q4.answer": True, "Q4_1.years": 10})
+    assert close_filled_items(partly, MINI).closed == {"Q4"}
+    # Q4_1 does not apply to a non-smoker, even with its fields saved.
+    disabled = make_session(
+        MINI, "Q4", {"Q4.answer": False, "Q4_1.years": 10, "Q4_1.period": "long"}
+    )
+    assert close_filled_items(disabled, MINI).closed == {"Q4"}

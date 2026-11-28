@@ -132,6 +132,13 @@ async def test_ended_session_rejected() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_turn_refuses_closed_session() -> None:
+    closed = _q4_session().model_copy(update={"status": SessionStatus.CLOSED})
+    with pytest.raises(ValueError, match="active"):
+        await _turn(closed, (_next_no(),), (["다음"],))
+
+
+@pytest.mark.asyncio
 async def test_aborted_session_rejected() -> None:
     aborted = _q4_session(failure_streak=3).model_copy(update={"status": SessionStatus.ABORTED})
     with pytest.raises(ValueError, match="active"):
