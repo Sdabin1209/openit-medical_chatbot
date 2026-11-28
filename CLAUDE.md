@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Source of truth
+
+`NoneCommit/requirements.md` is the requirements baseline. Read it before any design or implementation. It is gitignored, so it exists only on this PC. `(Qn)` tags refer to the user's Q&A numbers. Section 15 lists superseded Qs; follow the section body, which already applies them.
+
+The project is a self-hosted 문진 (medical intake questionnaire) service. Two fine-tuned Qwen3 models served by vLLM act together as the 상담원:
+- **A (interpreter):** takes one patient utterance plus state and returns JSON (`values[]`, `action`, `next_item`, `targets`, ...).
+- **B (counselor):** takes A's decided action and values and streams the reply text.
+
+Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model I/O comes from the training data. Neither is reinterpreted.
+
+## Repository state
+
+There is no code yet, so there are no build, lint, or test commands. When the toolchain is chosen, add those commands here.
+
+## Data and path rules
+
+- Training data: `NoneCommit/openit-dataset1118/lora_{a,b}_{train,val,test}.jsonl`. These files are read-only and large (the A train file is about 137 MB). Stream them; never load a whole file at once. They are the only authoritative definition of model inputs and outputs.
+- Model weights on this PC: `/home/user/sdabin/models/merged_{A,B}_1118_w4a16`. In deployment, the weights come from the private HF repo `Sdabin1209/OpenitModel`, pinned by commit hash.
+- Code and tests take every external location (dataset, weights) from config or environment variables. Never write a path outside the repo into code, absolute or relative.
+- `NoneCommit/` is never committed. The questionnaire data file extracted from the training data is a service artifact and is committed.
+
+## Architectural invariants
+
+These come from requirements §0, §5, and §11. Each one constrains several modules at once:
+
+- **The framework never checks or rewrites model logic.** The vLLM structured output enforces A's schema, which contains only allowed lists: question IDs plus `END`, field names, value kinds, and choices. A's output is parsed into Pydantic types and nothing more. The only format violation is a parse failure, which gets exactly one retry.
+- **The framework, not model A, decides the next item.** A's `next_item` is a model-building mistake: it stays in A's schema (to keep the trained output shape) but the service ignores it. The next item follows the questionnaire data's order and enable conditions (requirements §4 "다음 문항"). All questionnaire-specific rules (order, branching, wording) live in the questionnaire data file; none are hard-coded in the framework. The training data stays untouched.
+- **Call the models under training conditions:** `enable_thinking=false`, generation settings from the model folder's `generation_config.json`, the chat template from `chat_template.jinja`, and output caps of A = 800 tokens and B = 1.5 × the maximum output length measured in the training data.
+- **One domain module = one file = one LangGraph node function.** Each module has its own input and output schemas, sees only its own input, and has one reason to change. External systems (DB, model server) sit behind ports, and adapters live in the outer layer. Persistence and commit happen once, outside the graph, after it finishes. Types used by two or more modules live in a single shared-types file. Before relying on LangGraph's per-node input schema filtering, verify it against the installed version.
+- **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice.
+
+## Testing
+
+- Write tests first (TDD). The TDD tests together form the E2E.
+- Model-free tests run on this PC (WSL2). Run heavy tests one at a time with CPU and memory limits.
+- Real-model tests run on a rented massedcompute GPU server, only after the non-model parts pass. Shut the server down as soon as the tests finish.
+
+## Working process
+
+Follow the superpowers flow: judge → design → review → execute (§13).
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are local markdown files under `.scratch/<feature>/` (no git remote). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default role strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
