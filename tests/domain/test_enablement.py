@@ -106,8 +106,10 @@ def _three_way(behavior: EnableBehavior) -> tuple[Questionnaire, Item]:
 
 
 def test_all_combination_order() -> None:
+    # Kleene AND: a definite false decides, whatever is still unanswered.
     q, b = _three_way(EnableBehavior.ALL)
-    assert enablement(b, q, {"p": True, "n": False}) is Enablement.PARENT_UNANSWERED
+    assert enablement(b, q, {"p": True, "n": False}) is Enablement.NOT_APPLICABLE
+    assert enablement(b, q, {"p": True, "n": True}) is Enablement.PARENT_UNANSWERED
     assert enablement(b, q, {"p": True, "n": False, "u": True}) is Enablement.NOT_APPLICABLE
     assert enablement(b, q, {"p": True, "n": True, "u": True}) is Enablement.ENABLED
 

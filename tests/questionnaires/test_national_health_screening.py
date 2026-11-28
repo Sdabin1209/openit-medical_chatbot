@@ -146,6 +146,9 @@ def test_drinking_condition(loaded: LoadedQuestionnaire) -> None:
         ({"Q7.frequency": 2, "Q7.does_not_drink": True}, Enablement.NOT_APPLICABLE),
         ({}, Enablement.PARENT_UNANSWERED),
         ({"Q7.frequency": 0}, Enablement.NOT_APPLICABLE),
+        # "Doesn't drink" decides even with no frequency (Kleene AND).
+        ({"Q7.does_not_drink": True}, Enablement.NOT_APPLICABLE),
+        ({"Q7.frequency": 0, "Q7.does_not_drink": True}, Enablement.NOT_APPLICABLE),
     ]
     for item_id in ("Q7_1", "Q7_2"):
         item = questionnaire.item(item_id)
@@ -175,6 +178,28 @@ def test_q6_1_offers_none(loaded: LoadedQuestionnaire) -> None:
         ("days_10_29", "월 10-29일"),
         ("daily", "매일"),
     ]
+
+
+def test_description_records_form_differences() -> None:
+    # Every difference from the form is written down: per-disease Q1/Q2 items, the
+    # beverage-unspecified fields, minute storage, and the two added branches.
+    description = json.loads((DIRECTORY / "questionnaire.json").read_text(encoding="utf-8"))[
+        "description"
+    ]
+    for mark in (
+        "**1번, 2번:**",
+        "`note.q1`",
+        "`note.q2`",
+        "`Q7_1.amount`",
+        "`Q7_1.unit`",
+        "`Q7_2.amount`",
+        "`Q7_2.unit`",
+        "**8-2번, 9-2번:**",
+        "`Q7.frequency` > 0",
+        "`Q7.does_not_drink` != true",
+        "8-1·9-1번이 0일이면",
+    ):
+        assert mark in description, mark
 
 
 def test_form_wording(loaded: LoadedQuestionnaire) -> None:

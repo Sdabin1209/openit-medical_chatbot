@@ -3,8 +3,10 @@
 Copied from docs/research/national-screening-form-2026.md ([별지 제1호 서식]).
 Q1 and Q2 are one numbered table each on the form; every disease row is its own
 item here, numbered with the table's number and named by the disease (design §6).
-The known differences from the form are in storage and branching, not in item
-numbers, sentences or choices (Q81), so these lists match the form exactly.
+The known differences from the form are in storage, branching and two added
+fields, not in item numbers, sentences or choices (Q81). EXPECTED_ITEMS matches
+the form exactly; EXPECTED_CHOICES does too, except for the two
+beverage-unspecified unit fields noted there.
 """
 
 Q1_DISEASES = (
@@ -76,8 +78,10 @@ EXPECTED_ITEMS: tuple[tuple[str, str, str], ...] = (
 )
 
 # Choice displays of every choice field, in the form's order. The form lists the
-# beverage units as a table, so every beverage, and the beverage-unspecified unit,
-# offers all four (Q81; correction design §9.2).
+# beverage units as a table, so every beverage offers all four (Q81; correction
+# design §9.2). Q7_1.unit and Q7_2.unit are not on the form: they are the
+# beverage-unspecified fields the model names when it asks which drink, and they
+# take the form's four units.
 BEVERAGES = ("soju", "beer", "spirits", "makgeolli", "wine")
 BEVERAGE_UNITS = ("잔", "병", "캔", "cc")
 _SMOKING_STATUS = ("현재 피움", "과거에는 피웠으나 현재 피우지 않음")

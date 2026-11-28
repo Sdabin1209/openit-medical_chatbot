@@ -20,8 +20,10 @@ def enablement(
     if not item.conditions:
         return Enablement.ENABLED
     states = [_condition_state(c, questionnaire, saved) for c in item.conditions]
+    # Kleene three-valued logic, with PARENT_UNANSWERED as unknown: in ALL a definite
+    # false (NOT_APPLICABLE) decides, in ANY a definite true (ENABLED) decides.
     if item.behavior is EnableBehavior.ALL:
-        for blocking in (Enablement.PARENT_UNANSWERED, Enablement.NOT_APPLICABLE):
+        for blocking in (Enablement.NOT_APPLICABLE, Enablement.PARENT_UNANSWERED):
             if blocking in states:
                 return blocking
         return Enablement.ENABLED
