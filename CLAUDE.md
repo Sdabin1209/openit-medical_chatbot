@@ -18,6 +18,7 @@ Definitions of action, status, field keys, and state come from the system prompt
 uv sync                                         # install dependencies
 uv run pytest                                   # all tests
 uv run pytest tests/path/test_x.py::test_name   # one test
+OPENIT_VLLM_A_URL=… OPENIT_VLLM_B_URL=… uv run pytest -m e2e   # real-model tests (GPU server)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                                     # src and tests, strict
 uv run lint-imports                             # layer dependency direction
