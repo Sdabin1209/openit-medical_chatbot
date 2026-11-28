@@ -1,0 +1,190 @@
+# 5단계 계정과 보안 설계
+
+- 날짜: 2026-11-29
+- 정본: `NoneCommit/requirements.md`(이하 §, Q)
+- 근거 자료:
+  - 전체 설계 `2026-11-28-architecture-design.md`(이하 "전체 설계") §5, §9
+  - ADR 0002(서버 렌더링, 토큰은 서버만), 0005(요청마다 회수 확인), 0006(운영자는 서버 접근)
+  - 4단계 설계 `2026-11-29-phase4-api-storage-design.md`(이하 "4단계 설계") §4, §15
+  - 4단계에서 넘긴 것: `.scratch/phase5-accounts-security/carryover.md`
+  - Keycloak 사실: `docs/research/keycloak-and-auth.md`(이하 "KC 노트", Keycloak 26.8.2로 실측)
+  - ASVS 항목: `docs/research/asvs-5-l2-checklist.md`(이하 "ASVS 표", 5.0.0 원문 253개)
+- 표기: [R] 요구사항, [U] 사용자 결정, [D] 설계 판단(근거를 함께 적음)
+
+## 1. 목적
+
+4단계의 "늘 401" 이음매를 실제 계정으로 바꾼다.
+- 승인된 환자만 문진하고, 승인을 회수하면 로그인과 API 키가 바로 막힌다 [R §2, §3, ADR 0005].
+- 웹 로그인은 Keycloak 표준 흐름을 쓰고, 토큰은 서버에만 둔다 [R §3, ADR 0002].
+- 환자가 API 키를 발급·조회·폐기한다 [R §3].
+- ASVS 5.0.0 L2 점검표를 확정하고, 6.3.3 예외의 근거와 보완 통제를 문서로 남긴다 [R §10, Q71].
+- 4단계에서 넘긴 수정 O1·N1·N2를 먼저 한다 [carryover, 판정 R22].
+
+## 2. 목표, 비목표, 반목표
+
+**목표**
+- Keycloak realm 설정을 데이터(realm JSON)로 둔다. 가입은 아이디와 비밀번호만, 비밀번호 정책, 로그인 잠금, 원하는 사람만 OTP, 세션 수명.
+- 웹 로그인: `/auth/login`, `/auth/callback`, `/auth/logout`. 서버 쪽 세션 표와 불투명 쿠키를 쓴다.
+- 요청마다 확인: 웹 세션이든 API 키든 "지금 승인된 환자"인지 본다.
+- API 키 유스케이스와 경로(발급, 목록, 폐기)
+- CSRF 방어(쿠키로 인증한 상태 변경 요청), 인증된 응답의 `Cache-Control: no-store`, 요청 속도 제한, `/docs` 끄기
+- ASVS L2 점검표 문서와 6.3.3 예외 문서(ADR)
+- 인증 시험: 경로 × {토큰 없음, 남의 환자, 회수된 환자, 승인 안 된 사용자}
+
+**비목표**
+- 화면(로그인 뒤 문진 화면, API 키 화면): 6단계. 이 단계는 경로와 JSON만 낸다.
+- Caddy, compose, 첫 관리자 만들기, 보안 머리글(HSTS 등): 7단계. 이 단계는 필요한 값을 정해 두기만 한다.
+- 관리자 화면: Keycloak 관리 화면을 그대로 쓴다 [R §2].
+
+**반목표**
+- 브라우저에 토큰이 감 [ADR 0002]
+- 토큰 수명만큼 늦게 막힘 [ADR 0005]
+- 관리자가 환자로 들어가 결과를 봄 [전체 설계 §9, 대리 로그인 없음]
+- 로그에 사용자 식별자나 내용이 들어감 [R §9, 4단계 판정 R13·R19]
+
+## 3. 접근 방식
+
+전체 설계가 이미 정했다: Keycloak, OIDC 인가 코드 + PKCE, app은 confidential client, 토큰은 서버 쪽 세션 저장소(DB), 라이브러리는 Authlib, 요청마다 토큰 검사(RFC 7662) [전체 설계 §9]. 이 단계에서 고를 것은 아래다.
+
+**3.1 요청마다 회수를 어떻게 확인하나 [D, KC 노트 §2 실측]**
+- **웹 세션:** introspection 한 번이다. 역할을 회수해도 `active`는 참이지만, 응답의 `realm_access.roles`는 지금 값이라 `patient`가 빠진다. 사용자 비활성화, 세션 로그아웃, 세션 만료는 `active: false`다.
+- **API 키:** introspection(`active`)에 더해, 키 주인 환자의 `enabled`와 지금 realm 역할(`role-mappings/realm/composite`)을 Admin REST로 본다. 키 토큰은 환자가 아니라 키의 서비스 계정을 나타내기 때문이다.
+- 이 동작은 문서에 명시되지 않았으므로 통합 시험으로 고정한다(KC 노트 권장).
+- 버린 방식: JWT만 검증한다(회수가 토큰 수명만큼 늦다, ADR 0005에 어긋남). userinfo로 확인한다(회수 뒤에도 200, KC 노트 §2.1).
+
+**3.2 Authlib의 state·nonce·PKCE 값을 어디에 두나 [D, KC 노트 §5]**
+
+| 안 | 내용 | 판단 |
+|---|---|---|
+| (가) 서버 쪽 캐시 | `OAuth(cache=…)`에 프로세스 안 TTL 캐시를 준다. 쿠키에는 표시만 남는다. | **선택.** 앱은 프로세스 하나다(ADR 0004). 재시작하면 진행 중인 로그인만 처음부터 다시 하면 된다. |
+| (나) 서명 쿠키 | Authlib 기본. `SessionMiddleware` 쿠키에 값이 들어간다. | 버림. 읽을 수 있는 쿠키에 nonce와 code_verifier가 든다. |
+
+- Authlib는 어느 쪽이든 `request.session`을 요구하므로 `SessionMiddleware`는 둔다. 비밀 키는 설정(`session_secret`)이다. 이 쿠키는 로그인 중에만 쓰이고, 로그인 세션 쿠키와 다르다.
+
+**3.3 API 키 관리를 누가 부를 수 있나 [D]**
+- 웹 세션으로만 부른다. API 키로는 API 키를 만들거나 지울 수 없다. 새는 키 하나가 키를 늘리지 못하게 하기 위해서다 [R §3 "환자가 웹에서 발급"].
+
+## 4. Keycloak realm(데이터)
+
+`deploy/keycloak/openit-realm.json`(Keycloak 표준 realm 가져오기, 첫 기동 때만) [D, KC 노트 §1]. 값은 아래다.
+
+- realm `openit`. 가입 켬, 아이디로 로그인, 이메일을 아이디로 쓰지 않음 [R §3].
+- 사용자 프로필: email, firstName, lastName을 필수에서 빼고 관리자만 보게 한다. Keycloak 26은 이 셋을 기본 필수로 두어, 그대로면 아이디·비밀번호만으로 가입한 사람이 로그인하지 못한다(KC 노트 §4, 실측).
+- 역할 `patient`. 기본 역할(`default-roles-openit`)에 넣지 않는다. 그래서 가입만 한 사람은 문진하지 못한다 [R §2 승인].
+- 비밀번호 정책: `length(12) and notUsername and notEmail and passwordHistory(3)` [D, ASVS 6.2.x]. 유출 비밀번호 확인은 Keycloak 기본 기능에 없어 7단계에 남긴다(ASVS 표 6.2.12 비고).
+- 로그인 잠금: 켬. 실패 5회, 대기 증가, 영구 잠금 없음 [D, ASVS 6.3.1·6.1.1]. 관리자가 Keycloak 관리 화면에서 푼다 [R §2].
+- OTP: 기본 브라우저 흐름이 OTP를 설정한 사람에게만 묻는다(KC 노트 §8, 실측). 환자는 원하는 사람만 계정 화면에서 켠다 [R §3, Q16].
+- 세션 수명: SSO idle 30분, SSO max 12시간. 액세스 토큰 5분 [D, ASVS 7.3.1·7.3.2]. 앱 세션도 같은 값을 쓴다(§5).
+- 이벤트 기록: 로그인·관리 이벤트 저장 켬 [D, ASVS 16.3.1]. 누가 로그인에 실패했는지는 Keycloak 기록에 남는다. 앱 로그는 R §9의 칸만 쓴다(§9).
+- client:
+  - `openit-web`: confidential, 표준 흐름만, PKCE `S256` 필수, 리디렉트 URI는 설치 값.
+  - `openit-backend`: confidential, 서비스 계정만. introspection과 Admin REST(API 키 client 만들기·지우기, 사용자 조회)를 한다. 권한은 `realm-management`의 `create-client`, `manage-clients`, `view-users`, `query-users`뿐이다(KC 노트 §3, 최소 권한). `kc-admin-api` 범위를 기본으로 준다(KC 노트 함정 2).
+  - audience 범위: 웹 토큰과 API 키 토큰의 `aud`에 `openit-backend`가 들어가게 realm 기본 client 범위를 둔다(KC 노트 함정 1).
+- 관리자 역할: openit realm 사용자에게 `manage-users`, `view-users`, `query-users`만 준다. 대리 로그인(`impersonation`)은 주지 않는다 [전체 설계 §9]. 관리자 OTP는 §12 [U 대기].
+- realm JSON의 설치처 값(도메인, 리디렉트 URI, client 비밀값)은 Keycloak 가져오기의 환경 변수 치환으로 넣는다. 정확한 문법은 빌더가 실측으로 정한다(§14).
+
+## 5. 웹 세션
+
+- 표 `web_sessions`(마이그레이션 0002):
+  - `id_hash`(세션 ID의 SHA-256), `sub`, `access_token`, `refresh_token`, `id_token`
+  - `access_expires_at`, `created_at`, `last_seen_at`, `csrf_token`
+- 쿠키 `__Host-openit_session`: 32바이트 난수 세션 ID, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` [ASVS 3.3.x, 7.2.x]. DB에는 해시만 둔다 [D, 표 유출 때 세션 탈취를 막음].
+- 로그인 흐름:
+  1. `/auth/login`이 Keycloak으로 보낸다(state, nonce, PKCE).
+  2. `/auth/callback`이 코드를 바꾸고 id_token(iss, aud, nonce)을 검증한다.
+  3. 새 세션 ID를 만들어(세션 고정 방지) 표에 넣고 쿠키를 준다.
+- 수명: 비활동 30분, 최대 12시간 [D, §4와 같음]. 넘으면 표에서 지우고 다시 로그인한다.
+- 액세스 토큰이 끝나면 refresh 토큰으로 바꾼다. 실패하면 세션을 끝낸다.
+- `/auth/logout`(POST, CSRF): Keycloak에 refresh 토큰을 폐기 요청하고(로그아웃), 표에서 지우고, 쿠키를 지운다 [ASVS 7.4.1].
+- 토큰은 DB에 평문으로 둔다 [D]. DB는 같은 서버 안에서만 닿고, 백업은 운영자 몫이다(§9 R). 암호화 여부는 7단계 백업 설계에서 다시 본다(ASVS 표 비고).
+- 오래된 세션 행은 시작할 때와 하루 한 번 지운다(모델 오류 정리와 같은 작업).
+
+## 6. 요청마다 환자 확인(`current_patient`)
+
+`current_patient`(4단계 이음매) 자리를 진짜로 바꾼다. 순서는 아래다.
+
+1. `Authorization: Bearer`가 있으면 API 키 경로다.
+   1. introspection. `active`가 거짓이면 401이다.
+   2. 그 토큰의 `client_id`로 `api_keys` 표에서 주인을 찾는다. 없으면 401이다.
+   3. 주인의 `enabled`와 지금 realm 역할을 Admin REST로 본다. `patient`가 없으면 403이다.
+   4. `PatientId(주인 sub)`를 돌려준다. 그래서 웹과 API가 같은 문진을 나눈다 [R §4 "웹과 API를 오가며"].
+2. 아니면 세션 쿠키 경로다.
+   1. 세션을 찾고 수명을 본다. 없거나 끝났으면 401이다.
+   2. 필요하면 토큰을 새로 받는다.
+   3. introspection. `active`가 거짓이면 세션을 지우고 401이다. 응답 역할에 `patient`가 없으면 403이다.
+   4. 상태를 바꾸는 요청(POST, PUT, PATCH, DELETE)이면 `X-CSRF-Token` 머리글이 세션의 `csrf_token`과 같아야 한다. 다르면 403이다 [ASVS 3.5.1, 동기화 토큰 방식].
+   5. `last_seen_at`을 고치고 `PatientId(sub)`를 돌려준다.
+- 401은 "로그인이 필요함", 403은 "승인되지 않음"이다. 승인 대기와 회수를 구분해 알리지 않는다 [D, 계정 상태를 드러내지 않음].
+- Keycloak 호출은 `httpx`로 하고 시간 제한은 5초다. Keycloak에 닿지 않으면 503 "인증 서버 응답 없음"이다. 열어 주지 않는다(fail closed) [D].
+- `openit-backend`의 액세스 토큰(Admin REST용)은 수명이 끝날 때까지 프로세스 안에 둔다 [D, 같은 서버 안 호출].
+- 인증 결과는 캐시하지 않는다 [ADR 0005].
+- 인증 관련 경로는 application 포트로 감싼다. domain `ports.py`에 `IdentityProvider`를 둔다 [전체 설계 §6 포트 표]. 메서드는 `introspect`, `user_is_approved(sub)`, `create_api_key_client(owner)`, `delete_client(id)`이다. 구현은 `adapters/keycloak/`(httpx)다.
+
+## 7. API 키
+
+- 표 `api_keys`(마이그레이션 0002): `client_id`(Keycloak clientId, `key-<uuid>`), `client_uuid`(Keycloak 내부 id), `owner_sub`, `label`, `created_at`.
+- 유스케이스 `ApiKeyService`(application):
+  - `issue(patient, label) -> IssuedKey`: client를 만들고 비밀값을 한 번만 돌려준다.
+  - `list(patient)`: DB에서 읽는다.
+  - `revoke(patient, client_id)`: Keycloak client를 지우고 행을 지운다.
+  - 환자 한 명당 최대 5개 [D, ASVS 2.4.1 자동화 방지].
+- 경로(웹 세션 전용, §3.3): `POST /account/api-keys`(201, 비밀값 한 번), `GET /account/api-keys`, `DELETE /account/api-keys/{client_id}`(204).
+- 키 사용법: API 사용자는 Keycloak 토큰 엔드포인트에 client credentials로 토큰을 받아 `Authorization: Bearer`로 `/api/v1`을 부른다. 문서는 7단계 운영 문서에 둔다.
+- 남의 키를 지우려 하면 404다 [4단계 설계 §4와 같음].
+- 키를 지우면 그 키의 토큰은 바로 비활성이다(KC 노트 §2.3, 실측).
+
+## 8. 그 밖의 방어
+
+- **요청 속도 제한 [ASVS 2.4.1]:** `slowapi`(FastAPI·Starlette 표준 속도 제한, 메모리 저장, 프로세스 하나) [D, 큰 표준 도구 하나].
+  - 기준은 환자다. 인증 전 경로(`/auth/*`)는 주소 기준이다.
+  - 값: 턴 30회/분, 문진 시작 10회/시, API 키 발급 10회/시, `/auth/*` 30회/분 [D, 동시 한 명 기준에서 사람이 넘기 어려운 값].
+  - 넘으면 429 문제 상세와 `Retry-After`다.
+- **`Cache-Control: no-store`:** 인증이 필요한 모든 응답 [ASVS 14.3.2].
+- **`/docs`, `/redoc`, `/openapi.json`:** 설정 `expose_api_docs`(기본 거짓)일 때만 연다 [ASVS 13.4.5].
+- **`/readyz`:** 앱은 그대로 두고, 7단계 Caddy가 밖에서 막는다 [ASVS 13.4.5]. Keycloak 확인을 더한다 [전체 설계 §5].
+- **500 응답의 요청 ID:** 미들웨어 순서를 고쳐, 처리 못 한 예외의 응답과 로그에도 요청 ID가 붙게 한다(4단계 T11-M1).
+
+## 9. 로그 [R §9, ASVS 16.x]
+
+- 인증·인가 실패는 `error_kind`로 남긴다: `auth:no_credentials`, `auth:inactive`, `auth:not_approved`, `auth:csrf`, `auth:rate_limited`, `auth:idp_unavailable`. 요청 ID와 시각이 함께 남는다.
+- 사용자 식별자(sub, 아이디)는 앱 로그에 넣지 않는다. 누구인지는 Keycloak 이벤트 기록과 요청 ID로 찾는다 [D, R §9과 ASVS 16.2.1의 "누가"를 함께 만족시키는 방법]. 이 판단은 점검표에 적는다.
+
+## 10. ASVS 점검표와 6.3.3 예외
+
+- `docs/security/asvs-5-l2.md`: ASVS 표를 정본으로 삼아 항목마다 다음을 적는다.
+  - 맡는 곳: 앱 단계, Keycloak 설정, Caddy·배포, 해당 없음
+  - 근거와 시험 이름 또는 설정 위치
+  - 상태: 충족, 7단계 몫, 예외
+  - 5단계가 끝날 때 4·5단계 몫은 모두 "충족"이거나 근거 있는 예외여야 한다.
+- `docs/adr/0010-asvs-6-3-3-optional-otp.md`: 6.3.3 원문, 예외 근거(Q16 환자 OTP는 선택), 보완 통제(§4의 잠금·정책·세션 수명, §6의 요청마다 확인, §8의 속도 제한, 관리자 OTP §12)를 적는다 [R §10, Q71].
+- 같은 서버 안 연결(app→PostgreSQL, vLLM, Keycloak)은 예외다 [R §10, Q23]. 13.2.1 등은 이 근거로 예외로 적는다.
+
+## 11. 4단계에서 넘긴 수정(먼저)
+
+- O1: `openit-serve`가 설정 오류에서 `OPENIT_*` 이름만 출력한다.
+- N1: 끊김 시험의 GC 차단 장치를 시험 실행 안에서 설치하고 설치됐는지 확인한다.
+- N2: 4단계 설계 §15.16에 `startup failed`(`error_kind=startup:<클래스>`) 줄을 적는다.
+
+## 12. 사용자에게 묻는 것 [U 대기]
+
+1. 관리자 계정의 OTP: 필수로 할지(권장), Q16대로 선택으로 둘지.
+2. Keycloak의 주소: 앱과 다른 호스트 이름(예: `auth.<도메인>`, 권장, ASVS 3.5.4)으로 둘지, 같은 호스트의 `/auth` 경로(전체 설계 §5의 현재 안)로 둘지.
+
+답이 오기 전에는 권장안으로 설계하고 시험한다. 답에 따라 realm JSON과 설정 값만 바뀐다.
+
+## 13. 시험
+
+| 시험 | 내용 | 표지 |
+|---|---|---|
+| 4단계 수정 | O1, N1 | 기본 |
+| 인증 단위 | `current_patient`를 가짜 `IdentityProvider`로: 경로마다 401·403·통과, CSRF, 세션 수명, 토큰 갱신, Keycloak 무응답 503 | 기본 |
+| 인증 행렬 | 모든 `/api/v1`·`/account` 경로 × {토큰 없음, 남의 환자, 회수됨, 승인 안 됨} | 기본 |
+| 속도 제한 | 경로마다 넘으면 429 | 기본 |
+| Keycloak 통합 | Keycloak 컨테이너에 realm JSON을 가져와서: 아이디·비밀번호 가입, 승인 전 403, 역할 주면 통과, 회수 즉시 403, 비활성화 즉시 401, API 키 발급·사용·폐기 즉시 401, 관리자가 대리 로그인 못 함 | `integration` |
+| 로그인 흐름 | 컨테이너 Keycloak으로 `/auth/login`→`/auth/callback`→보호 경로→`/auth/logout` | `integration` |
+
+## 14. 빌더에게 남긴 것
+
+- realm JSON의 환경 변수 치환 문법과 사용자 프로필 가져오기(KC 노트 미검증 항목). 통합 시험이 통과하는 형태로 정한다.
+- slowapi 키 함수와 저장소 연결 세부
+- 표의 SQL 타입과 색인
