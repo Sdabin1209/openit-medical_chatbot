@@ -5,7 +5,8 @@
   provider on every call; the key token's own subject is never trusted.
 - A web session is a server-side row under the SHA-256 of its cookie value. Each call
   checks its idle and maximum age, refreshes an expired access token, and introspects
-  it: introspection gives the roles now, so a revoked role blocks at once.
+  it: introspection gives the roles now, so a revoked role blocks at once. Only a
+  request that passes counts as activity for the idle limit.
 
 Nothing is cached, and an unreachable identity provider fails closed. Each step opens
 its own short unit of work, so no transaction stays open across a provider call.
@@ -108,18 +109,11 @@ class AuthService:
             raise NotAuthenticated("session_expired")
         tokens = session.tokens
         if tokens.access_expires_at <= now:
-            with _reaching_idp():
-                refreshed = await self._idp.refresh(tokens.refresh_token)
-            if refreshed is None:
-                await self._delete(id_hash)
-                raise NotAuthenticated("inactive")
-            tokens = refreshed
-            async with self._uow_factory() as uow:
-                await uow.web_sessions.update_tokens(id_hash, tokens, now)
-                await uow.commit()
+            tokens = await self._refreshed(id_hash, session)
         with _reaching_idp():
             introspection = await self._idp.introspect(tokens.access_token)
-        if not introspection.active:
+        # A subject other than the one that logged in, or none, is not this session.
+        if not introspection.active or introspection.sub != session.sub:
             await self._delete(id_hash)
             raise NotAuthenticated("inactive")
         if self._patient_role not in introspection.roles:
@@ -164,9 +158,11 @@ class AuthService:
         session = await self._load(id_hash)
         if session is None:
             return
-        with suppress(IdentityProviderError):
-            await self._idp.end_session(session.tokens.refresh_token)
-        await self._delete(id_hash)
+        try:
+            with suppress(IdentityProviderError):
+                await self._idp.end_session(session.tokens.refresh_token)
+        finally:
+            await self._delete(id_hash)
 
     @staticmethod
     def verify_csrf(expected: str, given: str | None) -> None:
@@ -181,6 +177,24 @@ class AuthService:
             purged = await uow.web_sessions.purge(now - self._idle, now - self._max_age)
             await uow.commit()
         return purged
+
+    async def _refreshed(self, id_hash: str, session: StoredWebSession) -> Tokens:
+        """New tokens for a session whose access token has expired. A refresh is not
+        activity, so `last_seen_at` stays; only an approved request touches it."""
+        used = session.tokens.refresh_token
+        with _reaching_idp():
+            refreshed = await self._idp.refresh(used)
+        if refreshed is None:
+            current = await self._load(id_hash)
+            if current is not None and current.tokens.refresh_token != used:
+                # Another request refreshed first and, with rotation, used up the token.
+                return current.tokens
+            await self._delete(id_hash)
+            raise NotAuthenticated("inactive")
+        async with self._uow_factory() as uow:
+            await uow.web_sessions.update_tokens(id_hash, refreshed, session.last_seen_at)
+            await uow.commit()
+        return refreshed
 
     async def _load(self, id_hash: str) -> StoredWebSession | None:
         async with self._uow_factory() as uow:

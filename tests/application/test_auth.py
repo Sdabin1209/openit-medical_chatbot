@@ -3,6 +3,7 @@
 their own tokens. Session IDs reach the store only as their SHA-256."""
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -14,8 +15,8 @@ from openit.application.errors import (
     NotApproved,
     NotAuthenticated,
 )
-from openit.domain.ports import IdentityProviderError, UnitOfWorkFactory
-from openit.domain.types import PatientId, StoredApiKey, StoredWebSession, Tokens
+from openit.domain.ports import Clock, IdentityProviderError, UnitOfWorkFactory
+from openit.domain.types import Introspection, PatientId, StoredApiKey, StoredWebSession, Tokens
 from tests.support.fake_identity import FakeIdentityProvider
 from tests.support.memory_uow import memory_uow_factory
 
@@ -43,11 +44,42 @@ def _hash(session_id: str) -> str:
     return hashlib.sha256(session_id.encode()).hexdigest()
 
 
+class ScriptedIdp(FakeIdentityProvider):
+    """The fake with switches for what Keycloak may do but the fake never does."""
+
+    def __init__(self, *, clock: Clock) -> None:
+        super().__init__(clock=clock)
+        self.drop_sub = False
+        self.end_session_error: Exception | None = None
+        # Set to make the next refresh lose a race: another request refreshes with the
+        # same refresh token first and stores the result through this callback, and
+        # rotation then refuses the token for this one.
+        self.lose_refresh_race: Callable[[Tokens], Awaitable[None]] | None = None
+
+    async def introspect(self, token: str) -> Introspection:
+        introspection = await super().introspect(token)
+        return introspection.model_copy(update={"sub": None}) if self.drop_sub else introspection
+
+    async def refresh(self, refresh_token: str) -> Tokens | None:
+        if self.lose_refresh_race is not None:
+            store, self.lose_refresh_race = self.lose_refresh_race, None
+            winner = await super().refresh(refresh_token)
+            assert winner is not None
+            await store(winner)
+            return None
+        return await super().refresh(refresh_token)
+
+    async def end_session(self, refresh_token: str) -> None:
+        if self.end_session_error is not None:
+            raise self.end_session_error
+        await super().end_session(refresh_token)
+
+
 class Setup:
     def __init__(self) -> None:
         self.clock = SteppingClock()
         self.factory: UnitOfWorkFactory = memory_uow_factory()
-        self.idp = FakeIdentityProvider(clock=self.clock)
+        self.idp = ScriptedIdp(clock=self.clock)
         self.service = AuthService(self.factory, self.idp, self.clock, patient_role=ROLE)
         self.idp.add_user(ALICE, roles=(ROLE,))
 
@@ -75,13 +107,19 @@ class Setup:
             return await uow.web_sessions.get(_hash(session_id))
 
     async def put(
-        self, session_id: str, tokens: Tokens, *, created_at: datetime, last_seen_at: datetime
+        self,
+        session_id: str,
+        tokens: Tokens,
+        *,
+        created_at: datetime,
+        last_seen_at: datetime,
+        sub: str = ALICE,
     ) -> None:
         async with self.factory() as uow:
             await uow.web_sessions.add(
                 StoredWebSession(
                     id_hash=_hash(session_id),
-                    sub=ALICE,
+                    sub=sub,
                     tokens=tokens,
                     csrf_token="csrf",
                     created_at=created_at,
@@ -360,3 +398,76 @@ async def test_purge_sessions() -> None:
     assert await setup.stored("fresh") is not None
     assert await setup.stored("idle") is None
     assert await setup.stored("old") is None
+
+
+async def test_not_approved_traffic_does_not_extend_idle() -> None:
+    setup = Setup()
+    session = await setup.login()
+    signed_in = setup.clock.now()
+    setup.idp.revoke(ALICE, ROLE)
+
+    # Every 6 minutes the access token has expired and is refreshed, yet each request
+    # ends in NotApproved, so none of them counts as activity.
+    for _ in range(5):
+        setup.clock.advance(timedelta(minutes=6))
+        with pytest.raises(NotApproved):
+            await setup.service.authenticate_session(session.session_id)
+        stored = await setup.stored(session.session_id)
+        assert stored is not None and stored.last_seen_at == signed_in
+        assert stored.tokens.access_expires_at > setup.clock.now()
+
+    setup.clock.advance(timedelta(minutes=6))
+    setup.idp.grant(ALICE, ROLE)
+    assert await _reason(setup, session.session_id) == "session_expired"
+    assert await setup.stored(session.session_id) is None
+
+
+async def test_session_with_mismatched_sub_is_rejected() -> None:
+    setup = Setup()
+    setup.idp.add_user("bob-sub", roles=(ROLE,))
+    now = setup.clock.now()
+
+    # Bob's live tokens stored under Alice's sub.
+    await setup.put("swapped", setup.idp.login("bob-sub"), created_at=now, last_seen_at=now)
+    assert await _reason(setup, "swapped") == "inactive"
+    assert await setup.stored("swapped") is None
+
+    # An active introspection that names no subject.
+    session = await setup.login()
+    setup.idp.drop_sub = True
+    assert await _reason(setup, session.session_id) == "inactive"
+    assert await setup.stored(session.session_id) is None
+
+
+async def test_concurrent_refresh_rotation_does_not_log_out() -> None:
+    setup = Setup()
+    session = await setup.login()
+    signed_in = setup.clock.now()
+    winners: list[Tokens] = []
+
+    async def other_request_stores(tokens: Tokens) -> None:
+        winners.append(tokens)
+        async with setup.factory() as uow:
+            await uow.web_sessions.update_tokens(_hash(session.session_id), tokens, signed_in)
+            await uow.commit()
+
+    setup.idp.lose_refresh_race = other_request_stores
+    setup.clock.advance(timedelta(minutes=6))
+    identity = await setup.service.authenticate_session(session.session_id)
+
+    assert identity.patient == PatientId(ALICE)
+    assert len(winners) == 1
+    stored = await setup.stored(session.session_id)
+    assert stored is not None
+    assert stored.tokens == winners[0]
+    assert stored.last_seen_at == setup.clock.now()
+
+
+async def test_end_session_deletes_row_on_unexpected_error() -> None:
+    setup = Setup()
+    session = await setup.login()
+    setup.idp.end_session_error = RuntimeError("unexpected")
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        await setup.service.end_session(session.session_id)
+    assert await setup.stored(session.session_id) is None
