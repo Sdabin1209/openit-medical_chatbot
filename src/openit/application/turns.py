@@ -17,7 +17,7 @@ design §15.16): never an utterance, a reply or an exception message.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
+from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Final, cast
@@ -151,7 +151,7 @@ class TurnService:
             turn_count=locked.turn_count,
         )
 
-    async def stream(self, ticket: TurnTicket) -> AsyncIterator[TurnEvent]:
+    async def stream(self, ticket: TurnTicket) -> AsyncGenerator[TurnEvent, None]:
         """The turn's events: maybe Waiting, then Tokens, then one Done or Failed.
 
         Any error, the engine's or the storage's, ends the turn as Failed(INTERNAL)

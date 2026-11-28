@@ -2,9 +2,17 @@
 
 FastAPI streams SSE only from a generator route function, so `begin` runs in a dependency,
 which resolves before the response starts.
+
+The same dependency owns the turn stream and closes it when the request ends, so a
+patient who goes away never leaves the lease to the garbage collector (design §7.8).
+When the patient stops reading and uvicorn pauses writes, FastAPI's SSE producer is
+cancelled while the route generator is parked at its `yield`, and nothing closes the
+route generator; the request's exit stack, which FastAPI unwinds after the response,
+still closes the stream.
 """
 
-from collections.abc import AsyncIterator
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
@@ -13,7 +21,6 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
 from openit.application.events import Done, Failed, Token, TurnEvent, Waiting
-from openit.application.turns import TurnTicket
 from openit.domain.types import PatientId
 from openit.interfaces.api.auth import current_patient
 from openit.interfaces.api.services import Services, get_services
@@ -25,13 +32,16 @@ class TurnRequest(BaseModel):
     utterance: str | None = None
 
 
-async def begun_turn(
+async def turn_events(
     session_id: UUID,
     body: TurnRequest,
     patient: Annotated[PatientId, Depends(current_patient)],
     services: Annotated[Services, Depends(get_services)],
-) -> TurnTicket:
-    return await services.turns.begin(patient, session_id, body.utterance)
+) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
+    """Begin the turn (its errors become problems), then hold its stream for the request."""
+    ticket = await services.turns.begin(patient, session_id, body.utterance)
+    async with contextlib.aclosing(services.turns.stream(ticket)) as events:
+        yield events
 
 
 def _sse(event: TurnEvent) -> ServerSentEvent:
@@ -57,8 +67,9 @@ def _sse(event: TurnEvent) -> ServerSentEvent:
 
 @router.post("/{session_id}/turns", response_class=EventSourceResponse)
 async def post_turn(
-    ticket: Annotated[TurnTicket, Depends(begun_turn)],
-    services: Annotated[Services, Depends(get_services)],
+    events: Annotated[AsyncGenerator[TurnEvent, None], Depends(turn_events)],
 ) -> AsyncIterator[ServerSentEvent]:
-    async for event in services.turns.stream(ticket):
-        yield _sse(event)
+    # Closing the route closes the stream too, without waiting for the request's end.
+    async with contextlib.aclosing(events):
+        async for event in events:
+            yield _sse(event)

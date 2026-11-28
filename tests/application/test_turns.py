@@ -290,9 +290,9 @@ async def collect(events: AsyncIterator[TurnEvent]) -> list[TurnEvent]:
     return [event async for event in events]
 
 
-async def close(events: AsyncIterator[TurnEvent]) -> None:
+async def close(events: AsyncGenerator[TurnEvent, None]) -> None:
     """What the consumer does when the patient goes away: close the stream generator."""
-    await cast(AsyncGenerator[TurnEvent, None], events).aclose()
+    await events.aclose()
 
 
 def logged_context(record: logging.LogRecord) -> tuple[object, object, object]:
@@ -756,7 +756,7 @@ async def test_lease_taken_over_while_waiting_is_internal() -> None:
 
 async def _later_turn_with_gate(
     s: Setup, slots: LocalTurnSlots
-) -> tuple[StoredSession, GatedCounselor, AsyncIterator[TurnEvent]]:
+) -> tuple[StoredSession, GatedCounselor, AsyncGenerator[TurnEvent, None]]:
     session = await s.put(s.later_state(), turn_count=1)
     counselor = GatedCounselor()
     service = s.service(FakeInterpreter(violation(), next_no()), counselor, slots)
