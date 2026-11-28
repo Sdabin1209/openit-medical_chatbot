@@ -50,8 +50,12 @@ root_package = "openit"
 [[tool.importlinter.contracts]]
 name = "Layers: interfaces -> (application | adapters) -> domain"
 type = "layers"
+containers = ["openit"]
 layers = [
-    "openit.interfaces",
-    "openit.application | openit.adapters",
-    "openit.domain",
+    "interfaces",
+    "application | adapters",
+    "domain",
 ]
+# Every top-level module under openit must belong to a layer, so a new
+# openit/<module>.py cannot become an unchecked side door into domain.
+exhaustive = true

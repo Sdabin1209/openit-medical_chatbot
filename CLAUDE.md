@@ -46,7 +46,7 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 - Write tests first (TDD). The TDD tests together form the E2E.
 - Model-free tests run on this PC (WSL2). Run heavy tests one at a time with CPU and memory limits.
 - Real-model tests run on a rented massedcompute GPU server, only after the non-model parts pass. The user opens the instance; agents never open one, and terminate it as soon as the tests finish.
-- Dataset-backed tests read `OPENIT_DATASET_DIR` and skip when it is unset; select heavy tests with `-m dataset`, `-m integration`, or `-m e2e` and run them one at a time.
+- Dataset-backed tests read `OPENIT_DATASET_DIR`: they skip when it is unset or empty, and error (naming the problem) when it is set but not a directory or missing any `lora_*` file; select heavy tests with `-m dataset`, `-m integration`, or `-m e2e` and run them one at a time.
 
 ## Working process
 

@@ -5,6 +5,7 @@ import pytest
 from tests.support.dataset import (
     DATASET_ENV,
     DATASET_FILES,
+    DatasetDirNotFoundError,
     MissingDatasetFilesError,
     resolve_dataset_dir,
 )
@@ -28,8 +29,20 @@ def test_empty_env_returns_none() -> None:
     assert resolve_dataset_dir({DATASET_ENV: ""}) is None
 
 
-def test_nonexistent_dir_returns_none(tmp_path: Path) -> None:
-    assert resolve_dataset_dir({DATASET_ENV: str(tmp_path / "nope")}) is None
+def test_set_but_nonexistent_dir_fails_loudly(tmp_path: Path) -> None:
+    # A configured but wrong path must not look like "not configured" and skip.
+    missing = tmp_path / "nope"
+    with pytest.raises(DatasetDirNotFoundError) as excinfo:
+        resolve_dataset_dir({DATASET_ENV: str(missing)})
+    assert DATASET_ENV in str(excinfo.value)
+    assert str(missing) in str(excinfo.value)
+
+
+def test_set_to_a_file_fails_loudly(tmp_path: Path) -> None:
+    target = tmp_path / "file.jsonl"
+    target.write_text("", encoding="utf-8")
+    with pytest.raises(DatasetDirNotFoundError):
+        resolve_dataset_dir({DATASET_ENV: str(target)})
 
 
 def test_complete_dir_is_returned(tmp_path: Path) -> None:
