@@ -22,6 +22,7 @@ from tests.domain.turn.scripts import (
     correct_turn,
     corrected,
     next_turn,
+    replacing,
     scripted_saves,
     targeted_turn,
     unsaved,
@@ -100,12 +101,6 @@ def _exerciser() -> list[Turn]:
         next_turn("Q9_2", answered("Q9_2.duration_minutes", 30)),
         next_turn("Q10", answered("Q10.days", 2)),
     ]
-
-
-def _replacing(turns: Sequence[Turn], *replacements: Turn) -> list[Turn]:
-    """`turns` with the turn asking each replacement's item swapped for the replacement."""
-    by_item = {turn.asked: turn for turn in replacements}
-    return [by_item.get(turn.asked, turn) for turn in turns]
 
 
 def _assert_walked(
@@ -236,6 +231,49 @@ async def test_correct_q4_reopens_4_1_then_returns() -> None:
 
 
 @pytest.mark.asyncio
+async def test_double_correction_reopens_held_subitem() -> None:
+    # 4-1 is held (closed, no saved value), a correction to "never smoked" makes it not
+    # apply, and a second correction back to "smoked" makes it apply again. It was closed,
+    # so the engine must reopen it, ask it at once and then return to the first item not
+    # finished (requirements §4). Nothing of 4-1 is saved, so Q82 cannot keep it closed.
+    q4_1_fields = ("Q4_1.status", "Q4_1.total_years", "Q4_1.daily_count")
+    script = [
+        *_history(False),
+        _hepatitis("no"),
+        next_turn("Q4", answered("Q4.answer", True)),
+        blank_turn("Q4_1", Action.HOLD, "UNCERTAIN", "UNKNOWN", *q4_1_fields),
+        correct_turn("Q5", corrected("Q4.answer", False)),
+        next_turn("Q5", answered("Q5.answer", False)),
+        correct_turn("Q6", corrected("Q4.answer", True)),
+        next_turn(
+            "Q4_1",
+            answered("Q4_1.status", "current"),
+            answered("Q4_1.total_years", 10),
+            answered("Q4_1.daily_count", 10),
+        ),
+        next_turn("Q6", answered("Q6.answer", False)),
+        *_drinker(),
+        *_exerciser(),
+    ]
+    result = await walk(LOADED, script)
+
+    # The answers given after the reopen replace the held fields' blank reasons.
+    _assert_walked(result, script, closed=ALL_ITEMS - {"Q5_1", "Q6_1"})
+    assert result.asked[17:25] == ("Q4", "Q4_1", "Q5", "Q5", "Q6", "Q4_1", "Q6", "Q7")
+    held = result.turns[18].state
+    assert "Q4_1" in held.closed
+    assert held.blank_reasons == dict.fromkeys(q4_1_fields, "UNCERTAIN")
+    reopened = result.turns[21].state
+    assert "Q4_1" not in reopened.closed
+    assert reopened.current_item == "Q4_1"
+
+
+def test_replacing_rejects_an_item_no_turn_asks() -> None:
+    with pytest.raises(ValueError, match="Q4_9"):
+        replacing(_non_smoker(), next_turn("Q4_9", answered("Q4.answer", True)))
+
+
+@pytest.mark.asyncio
 async def test_confirm_previous_item_then_returns() -> None:
     # At Q1.D02 the patient's words conflict with Q1.D01's saved answer: A asks to confirm
     # it, the engine asks Q1.D01 again, and after the correction returns to Q1.D02 (Q79).
@@ -282,11 +320,15 @@ async def test_reask_limit_skips_and_records_reason() -> None:
     # Q21: the third REASK of one item in a row skips it. The values A saved in those turns
     # stay; only the unsaved targets get REASK_LIMIT. At Q10 the skip goes to END, so the
     # service's closing sentence ends the interview instead of B.
+    # 7-1 and 7-2 apply when Q7.frequency > 0 and Q7.does_not_drink != true (user decision);
+    # `!=` holds for an empty field too. Saving does_not_drink=false keeps this scenario
+    # about the re-ask limit alone, not about that empty-field rule.
     q7_reask = targeted_turn(
         "Q7",
         Action.REASK,
         "MISSING",
         ("Q7.unit",),
+        answered("Q7.does_not_drink", False),
         answered("Q7.frequency", 2),
         unsaved("Q7.unit", "MISSING"),
     )
@@ -340,7 +382,7 @@ async def test_reask_limit_skips_and_records_reason() -> None:
 async def test_hold_and_skip_reasons_copied_from_a() -> None:
     # Design 10.7: the blank reason is A's own reason code. A SKIP of Q6 leaves 6-1's
     # condition field without a value, so 6-1 is not asked and gets no blank reason (Q78).
-    history = _replacing(
+    history = replacing(
         _history(False),
         blank_turn(
             "Q1.D03",

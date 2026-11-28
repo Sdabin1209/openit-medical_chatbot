@@ -83,6 +83,19 @@ def blank_turn(asked: str, action: Action, reason: str, status: str, *targets: s
     return Turn(asked, a_output(action, *values, targets=targets, reason=reason))
 
 
+def replacing(turns: Sequence[Turn], *replacements: Turn) -> list[Turn]:
+    """`turns` with the turn asking each replacement's item swapped for the replacement.
+
+    Raises ValueError when a replacement's item is asked by no turn, so a wrong ID is
+    not dropped silently.
+    """
+    by_item = {turn.asked: turn for turn in replacements}
+    unmatched = by_item.keys() - {turn.asked for turn in turns}
+    if unmatched:
+        raise ValueError(f"no turn asks {sorted(unmatched)}")
+    return [by_item.get(turn.asked, turn) for turn in turns]
+
+
 def scripted_saves(turns: Sequence[Turn]) -> dict[str, SavedValue]:
     """What the script asks to save: every value A marked `save`, a later one replacing an
     earlier one of the same field."""
