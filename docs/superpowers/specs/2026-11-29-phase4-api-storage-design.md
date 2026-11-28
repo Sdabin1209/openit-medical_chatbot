@@ -139,12 +139,13 @@
 |---|---|---|
 | `POST /sessions` | 201, 문진 요약 | 활성 문진표 판으로 연다. 첫 턴은 따로 부른다 |
 | `GET /sessions` | 200, 자기 문진 목록 | 최근 순 |
-| `GET /sessions/{id}` | 200, 문진표 페이지 자료 | 아래 |
+| `GET /sessions/{id}` | 200, 문진 요약(상태, 시각, 문진표 제목과 판, 마지막 상담원 말) | (→ §15.8) |
+| `GET /sessions/{id}/questionnaire` | 200, 문진표 페이지 자료 | 아래. 대화는 없다 (→ §15.8) |
 | `GET /sessions/{id}/messages` | 200, 대화(턴 순번, 환자 말, 상담원 말, 시각) | 이어 하기 화면용 [D] |
 | `DELETE /sessions/{id}` | 204 | 처리 중이면 409 [R §4 "지울 수 있다"] |
 | `POST /sessions/{id}/turns` | 200 `text/event-stream` | 본문 `{"utterance": …}`. 첫 턴은 `{}` |
-| `GET /health` | 200 | 살아 있음 |
-| `GET /health/ready` | 200 또는 503 | DB, vLLM A·B의 `/health` |
+| `GET /healthz` | 200 | 살아 있음 (→ §15.9) |
+| `GET /readyz` | 200 또는 503 | DB, vLLM A·B의 `/health`. 확인마다 2초 안에 답이 없으면 실패로 본다 [D] (→ §15.9) |
 
 - **문진표 페이지 자료** [R §4 "결과", Q15, Q63, Q78]: 문진의 문진표 판 순서대로 문항마다 다음을 담는다.
   - 문항 ID, 문항 문장
