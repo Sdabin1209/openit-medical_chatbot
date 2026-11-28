@@ -150,6 +150,36 @@ def _missing_code(doc: Doc) -> None:
     del node(doc, "Q7_1[soju].unit")["answerOption"][0]["valueCoding"]["code"]
 
 
+def _when_on_section(doc: Doc) -> None:
+    section(doc)["enableWhen"] = [{"question": "Q4.answer", "operator": "=", "answerBoolean": True}]
+
+
+def _when_on_note(doc: Doc) -> None:
+    node(doc, "note.q4")["enableWhen"] = [
+        {"question": "Q4.answer", "operator": "=", "answerBoolean": True}
+    ]
+
+
+def _wrong_system(doc: Doc) -> None:
+    node(doc, "Q7_1[soju].unit")["answerOption"][0]["valueCoding"]["system"] = "https://x.test/cs"
+
+
+def _options_on_non_choice(doc: Doc) -> None:
+    node(doc, "Q4.answer")["answerOption"] = [
+        {
+            "valueCoding": {
+                "system": "https://openit.local/fhir/CodeSystem/Q4.answer",
+                "code": "a",
+                "display": "a",
+            }
+        }
+    ]
+
+
+def _empty_beverage_group(doc: Doc) -> None:
+    node(doc, "Q7_1[soju]")["item"] = []
+
+
 def _no_url(doc: Doc) -> None:
     del doc["url"]
 
@@ -184,6 +214,11 @@ def _note_at_depth_3(doc: Doc) -> None:
         (_no_options, "answerOption"),
         (_empty_code, "pattern"),
         (_missing_code, "code가 비어"),
+        (_when_on_section, "구역에는 enableWhen"),
+        (_when_on_note, "안내 문장에는 enableWhen"),
+        (_wrong_system, "system"),
+        (_options_on_non_choice, "choice가 아닌 칸"),
+        (_empty_beverage_group, "칸이 없다"),
         (_no_url, "url이 없다"),
         (_no_version, "version이 없다"),
         (_bad_version, "SemVer"),

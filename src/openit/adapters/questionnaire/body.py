@@ -27,6 +27,7 @@ _SEMVER = re.compile(
 _FIELD_TYPES = frozenset(kind.value for kind in ValueKind)
 _ALLOWED_TYPES = _FIELD_TYPES | {"group", "display"}
 _SECTION_PREFIX = "section."
+_CODE_SYSTEM_PREFIX = "https://openit.local/fhir/CodeSystem/"
 _NOTE_PREFIX = "note."
 _NAME = r"[^.\[\]]+"
 
@@ -57,6 +58,8 @@ class _Walker:
                     f"깊이 1은 linkId가 '{_SECTION_PREFIX}'로 시작하는 group(구역)이어야 한다",
                 )
             else:
+                if node.enableWhen:
+                    self.problem(_link(node), "구역에는 enableWhen을 둘 수 없다")
                 self._section(node)
 
     def _section(self, section: QuestionnaireItem) -> None:
@@ -70,6 +73,8 @@ class _Walker:
                         _link(node),
                         f"안내 문장(display)의 linkId는 '{_NOTE_PREFIX}'로 시작해야 한다",
                     )
+                if node.enableWhen:
+                    self.problem(_link(node), "안내 문장에는 enableWhen을 둘 수 없다")
                 for child in node.item or []:
                     self._register(child)
                     self.problem(_link(child), "안내 문장(display) 아래에는 하위 항목을 둘 수 없다")
@@ -121,6 +126,8 @@ class _Walker:
             self.problem(_link(group), f"술 종류 묶음의 linkId는 '{item_id}[종류]' 꼴이어야 한다")
         if group.enableWhen:
             self.problem(_link(group), "술 종류 묶음에는 enableWhen을 둘 수 없다")
+        if not group.item:
+            self.problem(_link(group), "술 종류 묶음에 칸이 없다")
         for child in group.item or []:
             self._register(child)
             if _type(child) not in _ALLOWED_TYPES:
@@ -142,6 +149,8 @@ class _Walker:
             self.problem(key, "칸에 text가 없다")
         kind = ValueKind(_type(node))
         choices: list[Choice] = []
+        if kind is not ValueKind.CHOICE and node.answerOption:
+            self.problem(key, "choice가 아닌 칸에 answerOption이 있다")
         if kind is ValueKind.CHOICE:
             if not node.answerOption:
                 self.problem(key, "choice 칸에 answerOption이 없다")
@@ -150,6 +159,11 @@ class _Walker:
                 if coding is None or not coding.code:
                     self.problem(key, "선택지의 code가 비어 있다")
                     continue
+                if coding.system != _CODE_SYSTEM_PREFIX + key:
+                    self.problem(
+                        key,
+                        f"선택지 '{coding.code}'의 system은 '{_CODE_SYSTEM_PREFIX}{key}'여야 한다",
+                    )
                 if not coding.display:
                     self.problem(key, f"선택지 '{coding.code}'의 display가 비어 있다")
                 choices.append(Choice(code=coding.code, display=coding.display or ""))
