@@ -7,7 +7,9 @@ from collections.abc import AsyncIterator, Iterator
 import asyncpg
 import pytest
 import pytest_asyncio
+from docker.errors import DockerException
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.core.docker_client import DockerClient
 
 IMAGE_ENV = "OPENIT_TEST_POSTGRES_IMAGE"
 DEFAULT_IMAGE = "postgres:18"
@@ -18,13 +20,28 @@ def _dsn(sqlalchemy_url: str) -> str:
     return "postgresql://" + sqlalchemy_url.removeprefix(_DRIVER_PREFIX)
 
 
+def _docker_unreachable() -> str | None:
+    """Why the Docker daemon cannot be reached, or None when it answers.
+
+    Only this probe may turn a failure into a skip. It names no image, so it can fail
+    only on the daemon itself; a bad image or a failed pull or start comes later, from
+    the container, and fails the tests.
+    """
+    try:
+        # testcontainers' own client resolves the Docker host the way the container will.
+        DockerClient().client.ping()
+    except (DockerException, OSError) as error:  # requests' connection errors are OSErrors
+        return f"{type(error).__name__}: {error}"
+    return None
+
+
 @pytest.fixture(scope="session")
 def postgres_container() -> Iterator[PostgresContainer]:
+    unreachable = _docker_unreachable()
+    if unreachable is not None:
+        pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
     container = PostgresContainer(os.environ.get(IMAGE_ENV, DEFAULT_IMAGE), driver="asyncpg")
-    try:
-        container.start()
-    except Exception as error:  # Docker missing or unreachable, or the image cannot be pulled
-        pytest.skip(f"PostgreSQL container is unavailable: {type(error).__name__}: {error}")
+    container.start()
     try:
         yield container
     finally:

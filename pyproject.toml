@@ -63,8 +63,9 @@ files = ["src", "tests", "tools"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-# asyncpg ships no type information; only the test database fixture uses it directly.
-module = ["asyncpg"]
+# asyncpg and docker ship no type information; only the test database fixture uses them
+# directly (docker for the exception that says the daemon is unreachable).
+module = ["asyncpg", "docker", "docker.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]
