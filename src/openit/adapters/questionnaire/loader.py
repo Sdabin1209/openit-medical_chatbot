@@ -49,8 +49,8 @@ def read_questionnaire_dir(path: Path) -> QuestionnaireFiles:
 
 
 def _content_hash(files: QuestionnaireFiles) -> str:
-    # Order is by file name: questionnaire.json, phrase-tables.yaml, phrases.yaml.
-    parts = (files.questionnaire_json, files.phrase_tables_yaml, files.phrases_yaml)
+    # Order is by file name: phrase-tables.yaml, phrases.yaml, questionnaire.json.
+    parts = (files.phrase_tables_yaml, files.phrases_yaml, files.questionnaire_json)
     return hashlib.sha256(b"\0".join(part.encode("utf-8") for part in parts)).hexdigest()
 
 
@@ -140,11 +140,20 @@ class _Checker:
         except TemplateError as error:
             self.problem(location, f"틀을 컴파일할 수 없다: {error}")
             return
-        context = sample_context(field, item, self.questionnaire, self.phrases, self.tables)
-        try:
-            template.render(context)
-        except Exception as error:
-            self.problem(location, f"견본 값으로 그릴 수 없다: {type(error).__name__}: {error}")
+        # A paired field's template must also render when the partner is missing.
+        for with_pair in (True, False):
+            context = sample_context(
+                field, item, self.questionnaire, self.phrases, self.tables, with_pair=with_pair
+            )
+            try:
+                template.render(context)
+            except Exception as error:
+                suffix = "" if with_pair else " (짝 없이)"
+                self.problem(
+                    location,
+                    f"견본 값으로 그릴 수 없다{suffix}: {type(error).__name__}: {error}",
+                )
+                return
 
     def check_templates(self) -> None:
         for pattern, rule in self.phrases.fields.items():

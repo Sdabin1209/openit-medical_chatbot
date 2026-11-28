@@ -24,13 +24,16 @@ fields:
     approximate_suffix: true
     ask:
       "MISSING|UNCLEAR_TARGET": "{{ item.vars.thing | josa('을/를') }} 몇 년 피우셨습니까?"
+  "*.period":
+    render: '{{ {"short": "짧게", "long": "길게"}[value] }}'
+    display: '{{ {"short": "짧음", "long": "김"}[value] }}'
   "Q7_1[*].amount":
     render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}"
     display: "{{ beverage }} {{ n | num }}"
     pair: unit
     pair_from_saved: true
     ask:
-      MISSING: "{{ beverage | josa('을/를') }} {{ n | num_josa('이/가') }} 몇 {{ unit_name }}입니까?"
+      MISSING: "{{ beverage | josa('을/를') }} {{ n | num_josa('이/가') }} 몇 {{ unit_name if pair is not none else '단위' }}입니까?"
   "Q7_1[*].unit":
     render: "{{ unit_name }}"
     display: "{{ unit_name }}"

@@ -29,7 +29,16 @@
             {"question": "Q4.answer", "operator": "=", "answerBoolean": true}
           ],
           "item": [
-            {"linkId": "Q4_1.years", "type": "integer", "text": "총 ( )년"}
+            {"linkId": "Q4_1.years", "type": "integer", "text": "총 ( )년"},
+            {
+              "linkId": "Q4_1.period",
+              "type": "choice",
+              "text": "기간 구분",
+              "answerOption": [
+                {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q4_1.period", "code": "short", "display": "짧음"}},
+                {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q4_1.period", "code": "long", "display": "김"}}
+              ]
+            }
           ]
         },
         {

@@ -44,7 +44,7 @@ def test_hash_is_sha256_of_the_three_files_in_name_order() -> None:
     files = mini()
     joined = b"\0".join(
         text.encode("utf-8")
-        for text in (files.questionnaire_json, files.phrase_tables_yaml, files.phrases_yaml)
+        for text in (files.phrase_tables_yaml, files.phrases_yaml, files.questionnaire_json)
     )
     assert load_questionnaire(files).content_hash == hashlib.sha256(joined).hexdigest()
 
@@ -149,12 +149,14 @@ def test_all_problems_are_collected() -> None:
     files = mini()
     bad = QuestionnaireFiles(
         files.questionnaire_json,
-        files.phrases_yaml.replace("Q4_1: [Q4]", "Q4_1: [Q99]").replace("{{ nn", "{{ nn"),
+        files.phrases_yaml.replace("Q4_1: [Q4]", "Q4_1: [Q99]"),
         files.phrase_tables_yaml.split("  Q7_1:")[0],
     )
     with pytest.raises(QuestionnaireContractError) as caught:
         load_questionnaire(bad)
-    assert len(caught.value.problems) >= 2
+    locations = {(problem.file, problem.location) for problem in caught.value.problems}
+    assert ("phrases.yaml", "reference_items.Q4_1") in locations
+    assert ("phrase-tables.yaml", "items.Q7_1") in locations
 
 
 def test_extra_yaml_key_rejected() -> None:
@@ -166,3 +168,19 @@ def test_extra_yaml_key_rejected() -> None:
 def test_invalid_yaml_rejected() -> None:
     message = reject(with_phrases("join:", "join: [\njoin2:"))
     assert "phrases.yaml" in message
+
+
+def test_non_unit_choice_field_keyed_by_its_own_codes_loads() -> None:
+    loaded = load_questionnaire(mini())
+    assert loaded.questionnaire.field("Q4_1.period").choices[0].code == "short"
+
+
+def test_unit_name_without_pair_guard_rejected() -> None:
+    message = reject(
+        with_phrases(
+            "{{ unit_name if pair is not none else '' }}",
+            "{{ unit_name }}",
+        )
+    )
+    assert "fields['Q7_1[*].amount'].render" in message
+    assert "unit_name" in message

@@ -60,13 +60,16 @@ def sample_context(
     questionnaire: Questionnaire,
     phrases: Phrases,
     tables: PhraseTables,
+    *,
+    with_pair: bool = True,
 ) -> dict[str, Any]:
     """Names a template may use, filled with kind-representative samples.
 
     Names that exist only for some fields (`n`, `beverage`, `unit_name`) are left
     out elsewhere, so a template using them in the wrong place fails StrictUndefined.
     `values` holds the item's other fields' samples, under both the full field key
-    and the segment after the last dot.
+    and the segment after the last dot. With `with_pair=False` the paired value is
+    None, as when the turn carries no partner, and no pair-derived `unit_name` exists.
     """
     value = sample_value(field)
     rule_pair = next(
@@ -74,7 +77,7 @@ def sample_context(
         None,
     )
     pair_field = _paired_field(field, rule_pair, questionnaire)
-    pair_value = sample_value(pair_field) if pair_field else None
+    pair_value = sample_value(pair_field) if pair_field and with_pair else None
     entry = tables.items.get(item.id, ItemPhrases(topic="", question="", label=""))
     item_vars: dict[str, str] = {}
     for pattern, names in phrases.item_vars.items():
@@ -91,13 +94,17 @@ def sample_context(
         context["n"] = value
     if "[" in field.key and phrases.beverages:
         context["beverage"] = next(iter(phrases.beverages.values()))
-    if pair_field is not None and pair_field.kind is ValueKind.CHOICE and phrases.units:
-        context["unit_name"] = next(iter(phrases.units.values()))
-        context["pair"] = next(iter(phrases.units))
-    if field.kind is ValueKind.CHOICE and phrases.units:
-        # A unit field's own value is a unit code.
-        context["unit_name"] = next(iter(phrases.units.values()))
-        context["value"] = next(iter(phrases.units))
+    # A unit name exists when the field's own or its pair's sampled code is a unit code.
+    unit_code = next(
+        (
+            code
+            for code in (value, pair_value if with_pair else None)
+            if isinstance(code, str) and code in phrases.units
+        ),
+        None,
+    )
+    if unit_code is not None:
+        context["unit_name"] = phrases.units[unit_code]
     for other in item.fields:
         if other.key != field.key:
             other_value = sample_value(other)
