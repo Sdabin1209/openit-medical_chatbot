@@ -9,8 +9,9 @@ from openit.domain.questionnaire import SavedValue, ValueOut
 class PhraseRenderError(Exception):
     """The phrase data could not render a phrase for the given values.
 
-    Raised by `known`, `current`, `previous`, `display` and `hold`; the template
-    engine's error, a sandbox refusal included, is chained as `__cause__`.
+    Raised by `known`, `current`, `previous`, `display` and `hold`, and by `ask` for
+    failures other than missing values. The template engine's error, a sandbox
+    refusal included, is chained as `__cause__`.
     """
 
 
@@ -18,8 +19,8 @@ class PhraseBook(Protocol):
     """B-input phrases drawn from the questionnaire's phrase data. Every method is pure.
 
     `saved` maps field keys to the session's saved values. A phrase the data cannot
-    render raises PhraseRenderError, except in `ask`, which returns None instead
-    (Q64); a sandbox refusal raises PhraseRenderError there too.
+    render raises PhraseRenderError, except in `ask`, which returns None when this
+    turn's values cannot fill its phrase (Q64).
     """
 
     def topic(self, item_id: str) -> str: ...
@@ -44,7 +45,8 @@ class PhraseBook(Protocol):
     ) -> str | None:
         """The ask phrase, or None when the phrase data cannot build one.
 
-        Raises PhraseRenderError only for a sandbox refusal.
+        Raises PhraseRenderError for any other render failure, a sandbox refusal
+        included; the load check rejects templates that can fail that way.
         """
         ...
 
