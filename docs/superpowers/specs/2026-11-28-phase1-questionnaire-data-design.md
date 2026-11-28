@@ -165,7 +165,7 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 | `openit.adapters.questionnaire` | 세 파일 읽기, 계약 검사, 도메인 타입 만들기(`fhir.resources` R4B로 파싱). `PhraseBook` 구현(Jinja2 샌드박스) |
 | `tools/extract_phrase_tables.py` | 학습 데이터 → `phrase-tables.yaml` |
 
-- **참조 문항**(문구 분석 11장: Q5→Q4, Q5_1→Q4_1, Q6→Q5, Q7_2→Q7_1, Q9_1→Q8_1, Q9_2→Q8_2, Q10→Q9_1)은 A state를 만들 때 쓰는 문진표 고유 정보다. 그래서 데이터에 둔다. **[설계 판단]** 표준에 맞는 요소가 없으므로 `phrases.yaml`의 `reference_items`에 둔다. 본체는 표준 요소만 쓰는 상태로 남긴다.
+- **참조 문항**(문구 분석 11장: Q5→Q4, Q5_1→Q4_1, Q6→Q5, Q7_2→Q7_1, Q9_1→Q8_1, Q9_2→Q8_2, Q10→Q9_1)은 A state를 만들 때 쓰는 문진표 고유 정보다. 그래서 데이터에 둔다. **[설계 판단]** 표준에 맞는 요소가 없으므로 `phrases.yaml`의 `reference_items`에 둔다. 본체는 표준 요소만 쓰는 상태로 남긴다. 불러오기가 이 값을 도메인 `Item.references`에 채우므로, 2단계 도메인 모듈은 adapters 없이 참조 문항을 읽는다.
 - **`PhraseBook` API(2단계가 씀)**: 모두 순수 함수이고, 입력은 도메인 타입이다.
   - `topic(item_id) -> str`
   - `question(item_id) -> str`

@@ -61,6 +61,8 @@ class Item(_Frozen):
     fields: tuple[Field, ...]
     conditions: tuple[EnableCondition, ...] = ()
     behavior: EnableBehavior = EnableBehavior.ALL
+    # Items whose saved values A's state shows beside this item's (design §8).
+    references: tuple[str, ...] = ()
 
 
 class ValueOut(_Frozen):

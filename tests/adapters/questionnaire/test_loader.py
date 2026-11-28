@@ -40,6 +40,12 @@ def test_mini_loads() -> None:
     assert len(loaded.content_hash) == 64
 
 
+def test_items_carry_reference_items_from_phrases() -> None:
+    questionnaire = load_questionnaire(mini()).questionnaire
+    assert questionnaire.item("Q4_1").references == ("Q4",)
+    assert questionnaire.item("Q4").references == ()
+
+
 def test_hash_is_sha256_of_the_three_files_in_name_order() -> None:
     files = mini()
     joined = b"\0".join(

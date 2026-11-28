@@ -234,4 +234,15 @@ def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
         problems.extend(checker.problems)
     if problems or phrases is None or tables is None:
         raise QuestionnaireContractError(tuple(problems))
-    return LoadedQuestionnaire(questionnaire, phrases, tables, _content_hash(files))
+    return LoadedQuestionnaire(
+        _with_references(questionnaire, phrases), phrases, tables, _content_hash(files)
+    )
+
+
+def _with_references(questionnaire: Questionnaire, phrases: Phrases) -> Questionnaire:
+    """The questionnaire with each item's reference items from phrases.yaml."""
+    items = tuple(
+        item.model_copy(update={"references": phrases.reference_items.get(item.id, ())})
+        for item in questionnaire.items
+    )
+    return questionnaire.model_copy(update={"items": items})

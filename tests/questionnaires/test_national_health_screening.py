@@ -111,6 +111,23 @@ def test_reference_items(loaded: LoadedQuestionnaire) -> None:
     }
 
 
+def test_items_carry_their_reference_items(loaded: LoadedQuestionnaire) -> None:
+    # Design §8 and research §11: phase-2 domain modules read these from Item.
+    references = {item.id: item.references for item in loaded.questionnaire.items}
+    assert {item_id: refs for item_id, refs in references.items() if refs} == {
+        "Q5": ("Q4",),
+        "Q5_1": ("Q4_1",),
+        "Q6": ("Q5",),
+        "Q7_2": ("Q7_1",),
+        "Q9_1": ("Q8_1",),
+        "Q9_2": ("Q8_2",),
+        "Q10": ("Q9_1",),
+    }
+    assert references == {
+        item_id: loaded.phrases.reference_items.get(item_id, ()) for item_id in references
+    }
+
+
 def test_form_wording(loaded: LoadedQuestionnaire) -> None:
     actual = tuple((item.id, item.prefix, item.text) for item in loaded.questionnaire.items)
     assert actual == EXPECTED_ITEMS
