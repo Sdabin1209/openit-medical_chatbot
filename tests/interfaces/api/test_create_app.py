@@ -5,7 +5,8 @@ OpenAI-compatible servers, the real questionnaire and the real system prompts.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,8 @@ from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
+from openit.application.errors import QuestionnaireVersionConflict
+from openit.application.questionnaires import QuestionnaireService
 from openit.domain.ports import UnitOfWorkFactory
 from openit.domain.types import (
     FailureKind,
@@ -31,7 +34,8 @@ from openit.domain.types import (
     StoredModelError,
     StoredSession,
 )
-from openit.interfaces.api.app import _readiness, create_app, vllm_health_url
+from openit.interfaces.api import app as app_module
+from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_health_url
 from openit.interfaces.settings import AppSettings
 from tests.support.fake_openai import FakeOpenAIServer
 
@@ -233,3 +237,64 @@ async def test_readiness_database_check_that_hangs_counts_as_down() -> None:
     async with http, asyncio.timeout(5):
         checks = await readiness()
     assert checks == {"database": False, "vllm_a": True, "vllm_b": True}
+
+
+def _offline_settings() -> AppSettings:
+    """Settings whose database is never reached: the engine connects lazily."""
+    return AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_url="postgresql+asyncpg://openit:SECRET-PW@127.0.0.1:1/openit",
+        questionnaire_dir=QUESTIONNAIRE_DIR,
+        prompts_dir=PROMPTS_DIR,
+        vllm_a_url="http://127.0.0.1:1/v1",
+        vllm_b_url="http://127.0.0.1:1/v1",
+    )
+
+
+async def _behind_head(database_url: str) -> bool:
+    return False
+
+
+async def _at_head(database_url: str) -> bool:
+    return True
+
+
+async def _conflict(*_args: object) -> object:
+    raise QuestionnaireVersionConflict("https://example.test/Questionnaire/q", "9")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_at_head", "activate", "cause", "says"),
+    [
+        (_behind_head, None, None, "openit-admin db upgrade"),
+        (_at_head, _conflict, QuestionnaireVersionConflict, "raise the version"),
+    ],
+)
+async def test_startup_refusal_logs_the_operator_message(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    is_at_head: Callable[[str], Awaitable[bool]],
+    activate: Callable[..., Awaitable[object]] | None,
+    cause: type[Exception] | None,
+    says: str,
+) -> None:
+    monkeypatch.setattr(app_module, "is_at_head", is_at_head)
+    if activate is not None:
+        monkeypatch.setattr(QuestionnaireService, "activate", activate)
+    app = create_app(_offline_settings())
+
+    with pytest.raises(StartupRefused) as refused:
+        async with app.router.lifespan_context(app):
+            pass
+
+    message = str(refused.value)
+    assert says in message
+    assert cause is None or isinstance(refused.value.__cause__, cause)
+    text = capsys.readouterr().err
+    assert "SECRET-PW" not in text
+    assert "example.test" not in text
+    lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    assert {"level": "error", "event": message} in [
+        {"level": line["level"], "event": line["event"]} for line in lines
+    ]

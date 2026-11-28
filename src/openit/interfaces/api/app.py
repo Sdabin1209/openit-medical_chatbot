@@ -25,6 +25,7 @@ from openit.adapters.llm.timed_counselor import TimedCounselor
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.adapters.queue.local import LocalTurnSlots
+from openit.application.errors import QuestionnaireVersionConflict
 from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
 from openit.application.sessions import SessionService
@@ -52,6 +53,21 @@ _PURGE_INTERVAL_SECONDS: Final = 86400.0
 _HEALTH_TIMEOUT_SECONDS: Final = 2.0
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+# Fixed operator messages: they say what to do and name no data (ruling R19).
+_SCHEMA_BEHIND_HEAD: Final = (
+    "the database schema is not at the latest migration;"
+    " run `openit-admin db upgrade` before starting the service"
+)
+_VERSION_CONFLICT: Final = (
+    "the configured questionnaire's url and version are registered with different content;"
+    " to change the content, raise the version in all three questionnaire files"
+)
+
+
+class StartupRefused(RuntimeError):
+    """The service does not start. The message is a fixed English text for the operator;
+    the original error, if there is one, is the cause."""
 
 
 def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
@@ -156,6 +172,74 @@ async def _stop(task: asyncio.Task[None]) -> None:
         await task
 
 
+async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> None:
+    """Open the database, register the configured questionnaire, and build the model
+    adapters and the services onto `app.state`; `stack` closes whatever was opened."""
+    engine = create_async_engine(settings.database_url)
+    stack.push_async_callback(engine.dispose)
+    if not await is_at_head(settings.database_url):
+        raise StartupRefused(_SCHEMA_BEHIND_HEAD)
+    uow_factory = sql_uow_factory(engine)
+    clock = SystemClock()
+    questionnaires = QuestionnaireService(uow_factory, DataQuestionnaireReader(), clock)
+    try:
+        active = await questionnaires.activate(_questionnaire_content(settings.questionnaire_dir))
+    except QuestionnaireVersionConflict as conflict:
+        raise StartupRefused(_VERSION_CONFLICT) from conflict
+    # Ruling R7: activation first, then every lease left by a stopped process
+    # goes, all before the routes serve (design §15.1).
+    async with uow_factory() as uow:
+        await uow.sessions.clear_all_locks()
+        await uow.commit()
+
+    prompts = load_system_prompts(settings.prompts_dir)
+    client_a = AsyncOpenAI(base_url=settings.vllm_a_url, api_key="EMPTY")
+    stack.push_async_callback(client_a.close)
+    client_b = AsyncOpenAI(base_url=settings.vllm_b_url, api_key="EMPTY")
+    stack.push_async_callback(client_b.close)
+    interpreter = VllmInterpreter(
+        client_a,
+        settings.vllm_a_model,
+        build_a_schema(active.read.questionnaire),
+        prompts.interpreter,
+        prompt_token_warning=settings.a_max_model_len - _A_MAX_TOKENS,
+    )
+    # The 30 s after the first token wrap the counselor here (design §15.11).
+    counselor = TimedCounselor(
+        VllmCounselor(
+            client_b,
+            settings.vllm_b_model,
+            prompts.counselor,
+            prompt_token_warning=settings.b_max_model_len - _B_MAX_TOKENS,
+        ),
+        settings.after_first_token_seconds,
+    )
+    ports = Ports(
+        interpreter=interpreter,
+        counselor=counselor,
+        phrase_book=active.read.phrase_book,
+        questionnaire=active.read.questionnaire,
+    )
+
+    http = httpx.AsyncClient(timeout=_HEALTH_TIMEOUT_SECONDS)
+    stack.push_async_callback(http.aclose)
+    app.state.services = Services(
+        sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
+        turns=TurnService(
+            uow_factory,
+            ports,
+            LocalTurnSlots(settings.turn_concurrency),
+            clock,
+            first_token_budget=settings.first_token_budget_seconds,
+            stale_lock_seconds=settings.stale_lock_seconds,
+        ),
+        readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
+    )
+
+    model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)
+    stack.push_async_callback(_stop, asyncio.create_task(_purge_daily(model_errors)))
+
+
 def create_app(
     settings: AppSettings,
     *,
@@ -168,76 +252,13 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
-            engine = create_async_engine(settings.database_url)
-            stack.push_async_callback(engine.dispose)
-            if not await is_at_head(settings.database_url):
-                raise RuntimeError(
-                    "the database schema is not at the latest migration;"
-                    " run `openit-admin db upgrade` before starting the service"
-                )
-            uow_factory = sql_uow_factory(engine)
-            clock = SystemClock()
-            questionnaires = QuestionnaireService(uow_factory, DataQuestionnaireReader(), clock)
-            # A version conflict propagates; its message tells the operator what to do.
-            active = await questionnaires.activate(
-                _questionnaire_content(settings.questionnaire_dir)
-            )
-            # Ruling R7: activation first, then every lease left by a stopped process
-            # goes, all before the routes serve (design §15.1).
-            async with uow_factory() as uow:
-                await uow.sessions.clear_all_locks()
-                await uow.commit()
-
-            prompts = load_system_prompts(settings.prompts_dir)
-            client_a = AsyncOpenAI(base_url=settings.vllm_a_url, api_key="EMPTY")
-            stack.push_async_callback(client_a.close)
-            client_b = AsyncOpenAI(base_url=settings.vllm_b_url, api_key="EMPTY")
-            stack.push_async_callback(client_b.close)
-            interpreter = VllmInterpreter(
-                client_a,
-                settings.vllm_a_model,
-                build_a_schema(active.read.questionnaire),
-                prompts.interpreter,
-                prompt_token_warning=settings.a_max_model_len - _A_MAX_TOKENS,
-            )
-            # The 30 s after the first token wrap the counselor here (design §15.11).
-            counselor = TimedCounselor(
-                VllmCounselor(
-                    client_b,
-                    settings.vllm_b_model,
-                    prompts.counselor,
-                    prompt_token_warning=settings.b_max_model_len - _B_MAX_TOKENS,
-                ),
-                settings.after_first_token_seconds,
-            )
-            ports = Ports(
-                interpreter=interpreter,
-                counselor=counselor,
-                phrase_book=active.read.phrase_book,
-                questionnaire=active.read.questionnaire,
-            )
-
-            http = httpx.AsyncClient(timeout=_HEALTH_TIMEOUT_SECONDS)
-            stack.push_async_callback(http.aclose)
-            app.state.services = Services(
-                sessions=SessionService(
-                    uow_factory, questionnaires, clock, settings.stale_lock_seconds
-                ),
-                turns=TurnService(
-                    uow_factory,
-                    ports,
-                    LocalTurnSlots(settings.turn_concurrency),
-                    clock,
-                    first_token_budget=settings.first_token_budget_seconds,
-                    stale_lock_seconds=settings.stale_lock_seconds,
-                ),
-                readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
-            )
-
-            model_errors = ModelErrorService(
-                uow_factory, clock, settings.model_error_retention_days
-            )
-            stack.push_async_callback(_stop, asyncio.create_task(_purge_daily(model_errors)))
+            try:
+                await _start(app, settings, stack)
+            except StartupRefused as refusal:
+                # uvicorn's own report of the failure is a third-party record without
+                # text; this line tells the operator why (ruling R19).
+                _log.error(str(refusal), extra={"error_kind": "startup_refused"})
+                raise
             yield
 
     return create_api(patient_dependency=patient_dependency, lifespan=lifespan)
