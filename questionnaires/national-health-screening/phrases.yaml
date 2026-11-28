@@ -2,14 +2,15 @@
 #
 # Every phrase is a plain string used as written. Only a number phrase has a slot,
 # `{value}`, which takes the number (3.0 -> "3", 2.5 -> "2.5"). There are no
-# conditions, loops or calculations (correction design §3). In value phrases (true,
-# false, choices, number) `{{` and `}}` are literal braces; other text is verbatim.
+# conditions, loops or calculations (correction design §3). Only value phrases (true,
+# false, choices, number) are format strings, so `{{` and `}}` are escapes only there;
+# all other text is used verbatim.
 #
 # - questions: the official form's sentences (docs/research/national-screening-form-2026.md).
 #   A Q1/Q2 disease item is its table's sentence, a space and the disease name (§9.3).
-# - fields: value phrases follow the form's options and blanks; ask phrases are short
-#   fixed sentences. Beverage fields name the beverage, so they are keyed one by one
-#   (§9.7). Paired fields are not merged: known reads like "소주 3, 잔".
+# - fields: value phrases follow the form's options and blanks (a choice phrase is the
+#   choice's display in questionnaire.json); ask phrases are short fixed sentences.
+#   Beverage fields name the beverage, so they are keyed one by one (§9.7). Paired fields are not merged: known reads like "소주 3, 잔".
 # - Per-item topic and label are in phrase-tables.yaml, which the extraction tool writes.
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
