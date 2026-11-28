@@ -15,7 +15,7 @@ from openit.adapters.questionnaire.loader import (
 )
 from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import Counselor, CounselorError, Interpreter, InterpreterError, Ports
-from openit.domain.types import AInput, AOutput
+from openit.domain.types import Action, AInput, AOutput, AValue, SavedValue
 
 _REPO = Path(__file__).resolve().parents[3]
 MINI_DIR = _REPO / "tests" / "adapters" / "questionnaire" / "fixtures" / "mini"
@@ -28,6 +28,24 @@ def load_mini() -> LoadedQuestionnaire:
 
 def load_national() -> LoadedQuestionnaire:
     return load_questionnaire(read_questionnaire_dir(NATIONAL_DIR))
+
+
+def a_value(
+    key: str, value: SavedValue | None, *, save: bool = True, status: str = "ANSWERED"
+) -> AValue:
+    return AValue(key=key, value=value, precision="exact", status=status, save=save)
+
+
+def a_output(
+    action: Action,
+    *values: AValue,
+    targets: tuple[str, ...] | None = None,
+    reason: str | None = None,
+) -> AOutput:
+    """An interpreter output; `next_item` is a fixed dummy because the engine ignores it (Q75)."""
+    return AOutput(
+        values=values, action=action, reason=reason, targets=targets, next_item="IGNORED"
+    )
 
 
 InterpreterStep = tuple[AOutput, str] | InterpreterError
