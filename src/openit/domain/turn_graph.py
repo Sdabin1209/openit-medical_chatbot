@@ -12,7 +12,11 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel, ConfigDict
 
 from openit.domain.ports import PhraseRenderError, Ports
-from openit.domain.turn.account_failure import account_failure, reset_failures
+from openit.domain.turn.account_failure import (
+    AccountFailureIn,
+    account_failure_node,
+    reset_failures,
+)
 from openit.domain.turn.apply_values import ApplyValuesIn, apply_values_node
 from openit.domain.turn.counsel import CounselIn, counsel_node
 from openit.domain.turn.counselor_input import CounselorInputIn, counselor_input_node
@@ -54,22 +58,55 @@ class TurnState(TypedDict, total=False):
 # --- Graph glue: failures the nodes leave to the graph -------------------------------
 
 
-class _GuardedNode[In: BaseModel](Protocol):
+class _GuardedNode[In](Protocol):
     # `runtime` by name: LangGraph passes the Runtime to the parameter called so.
     def __call__(self, state: In, runtime: Runtime[Ports]) -> BaseModel | dict[str, object]: ...
 
 
-def _unbuildable_on[In: BaseModel](
-    error: type[Exception], node: Callable[[In, Runtime[Ports]], BaseModel]
+class _ReadsAOutput(Protocol):
+    @property
+    def a_output(self) -> AOutput: ...
+
+
+# A's output names an item or field the questionnaire data does not have, so the turn
+# cannot be built: counted, recorded, not retried (Q64).
+def _unbuildable() -> dict[str, object]:
+    return {"failure": TurnFailure(kind=FailureKind.UNBUILDABLE)}
+
+
+def _unbuildable_on_a_key[In: _ReadsAOutput](
+    node: Callable[[In, Runtime[Ports]], BaseModel],
 ) -> _GuardedNode[In]:
-    """`node`, with `error` turned into UNBUILDABLE: A's output names an item or field the
-    questionnaire data does not have, so the turn cannot be built (Q64; counted, no retry)."""
+    """`node`, with a KeyError on one of A's keys turned into UNBUILDABLE.
+
+    A KeyError on any other key comes from the questionnaire data itself (for example an
+    enable condition naming a missing field) and propagates: it is not A's output (Q64).
+    """
 
     def guarded(state: In, runtime: Runtime[Ports]) -> BaseModel | dict[str, object]:
         try:
             return node(state, runtime)
-        except error:
-            return {"failure": TurnFailure(kind=FailureKind.UNBUILDABLE)}
+        except KeyError as error:
+            output = state.a_output
+            a_keys = {value.key for value in output.values} | set(output.targets or ())
+            if not error.args or error.args[0] not in a_keys:
+                raise
+            return _unbuildable()
+
+    return guarded
+
+
+def _unbuildable_on_render_error[In](
+    node: Callable[[In, Runtime[Ports]], BaseModel],
+) -> _GuardedNode[In]:
+    """`node`, with a PhraseRenderError (no phrase data for an item or field) turned into
+    UNBUILDABLE: B's input cannot be built (Q64)."""
+
+    def guarded(state: In, runtime: Runtime[Ports]) -> BaseModel | dict[str, object]:
+        try:
+            return node(state, runtime)
+        except PhraseRenderError:
+            return _unbuildable()
 
     return guarded
 
@@ -95,19 +132,8 @@ def record_unbuildable_node(state: RecordUnbuildableIn) -> dict[str, object]:
     return {"model_errors": [record]}
 
 
-class AccountFailureIn(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    session: SessionState
-    failure: TurnFailure
-
-
-def account_failure_node(state: AccountFailureIn) -> dict[str, object]:
-    """A failed turn keeps only the failure count, on the turn-start state (Q20, Q72)."""
-    return {"updated_session": account_failure(state.session, state.failure)}
-
-
 # --- Routers --------------------------------------------------------------------------
+# They spell out "__end__": LangGraph's END is typed `str`, so it cannot be a Literal member.
 
 
 def _route_start(state: TurnState) -> Literal["counselor_input", "interpreter_input"]:
@@ -116,28 +142,28 @@ def _route_start(state: TurnState) -> Literal["counselor_input", "interpreter_in
 
 
 def _route_after_interpret(state: TurnState) -> Literal["account_failure", "apply_values"]:
-    return "account_failure" if "failure" in state else "apply_values"
+    return "account_failure" if state.get("failure") is not None else "apply_values"
 
 
 def _route_after_apply_values(state: TurnState) -> Literal["record_unbuildable", "count_reasks"]:
-    return "record_unbuildable" if "failure" in state else "count_reasks"
+    return "record_unbuildable" if state.get("failure") is not None else "count_reasks"
 
 
 def _route_after_count_reasks(state: TurnState) -> Literal["record_unbuildable", "next_item"]:
-    return "record_unbuildable" if "failure" in state else "next_item"
+    return "record_unbuildable" if state.get("failure") is not None else "next_item"
 
 
 def _route_after_counselor_input(
     state: TurnState,
 ) -> Literal["record_unbuildable", "counsel", "__end__"]:
-    if "failure" in state:
+    if state.get("failure") is not None:
         return "record_unbuildable"
     # No B input: the fixed closing sentence is the reply (requirements §4).
     return "__end__" if state.get("b_input") is None else "counsel"
 
 
 def _route_after_counsel(state: TurnState) -> Literal["account_failure", "__end__"]:
-    return "account_failure" if "failure" in state else "__end__"
+    return "account_failure" if state.get("failure") is not None else "__end__"
 
 
 # --- Graph and run_turn ---------------------------------------------------------------
@@ -148,15 +174,15 @@ def build_turn_graph() -> CompiledStateGraph[TurnState, Ports, TurnState, TurnSt
     graph.add_node("interpreter_input", interpreter_input_node, input_schema=InterpreterInputIn)
     graph.add_node("interpret", interpret_node, input_schema=InterpretIn)
     graph.add_node(
-        "apply_values", _unbuildable_on(KeyError, apply_values_node), input_schema=ApplyValuesIn
+        "apply_values", _unbuildable_on_a_key(apply_values_node), input_schema=ApplyValuesIn
     )
     graph.add_node(
-        "count_reasks", _unbuildable_on(KeyError, count_reasks_node), input_schema=CountReasksIn
+        "count_reasks", _unbuildable_on_a_key(count_reasks_node), input_schema=CountReasksIn
     )
     graph.add_node("next_item", next_item_node, input_schema=NextItemIn)
     graph.add_node(
         "counselor_input",
-        _unbuildable_on(PhraseRenderError, counselor_input_node),
+        _unbuildable_on_render_error(counselor_input_node),
         input_schema=CounselorInputIn,
     )
     graph.add_node("counsel", counsel_node, input_schema=CounselIn)

@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 
 import pytest
@@ -8,13 +8,24 @@ from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import CounselorError, InterpreterError, PhraseRenderError
 from openit.domain.turn.account_failure import account_failure
 from openit.domain.turn.events import model_error_event, token_event
-from openit.domain.turn_graph import build_turn_graph, run_turn
+from openit.domain.turn_graph import (
+    TurnState,
+    _route_after_apply_values,
+    _route_after_counsel,
+    _route_after_counselor_input,
+    _route_after_count_reasks,
+    _route_after_interpret,
+    build_turn_graph,
+    run_turn,
+)
 from openit.domain.types import (
     REASK_LIMIT,
     Action,
     AOutput,
+    EnableCondition,
     FailureKind,
     ModelErrorRecord,
+    Operator,
     SessionState,
     SessionStatus,
     TurnFailure,
@@ -272,6 +283,46 @@ async def test_unbuildable_first_turn_counted() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_data_key_error_is_not_unbuildable() -> None:
+    """Only a KeyError on one of A's keys is UNBUILDABLE (Q64). A KeyError on a key that
+    only the questionnaire data names is a data bug and propagates."""
+    broken_item = MINI.item("Q7_2").model_copy(
+        update={
+            "conditions": (
+                EnableCondition(field_key="Q0.missing", operator=Operator.EQ, value=True),
+            )
+        }
+    )
+    broken = MINI.model_copy(
+        update={"items": tuple(broken_item if i.id == "Q7_2" else i for i in MINI.items)}
+    )
+    ports = replace(
+        make_ports(LOADED, FakeInterpreter(_next_no()), FakeCounselor(["다음"])),
+        questionnaire=broken,
+    )
+
+    with pytest.raises(KeyError) as caught:
+        await run_turn(_q4_session(), UTTERANCE, ports)  # apply_values evaluates Q7_2
+    assert caught.value.args == ("Q0.missing",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "streak"), [(FailureKind.SERVER_ERROR, 1), (FailureKind.NO_RESPONSE, 0)]
+)
+async def test_first_turn_counselor_failure(kind: FailureKind, streak: int) -> None:
+    start = _first_session()
+    result, interpreter, _, _ = await _turn(
+        start, replies=([CounselorError(kind)],), utterance=None
+    )
+
+    _failed(result, start, kind)
+    assert result.state.failure_streak == streak
+    assert result.state.current_item is None  # START's first item is thrown away too (Q72)
+    assert interpreter.calls == []
+
+
 def _reask(target: str) -> tuple[AOutput, str]:
     output = a_output(
         Action.REASK,
@@ -392,3 +443,19 @@ def test_router_returns_only_known_names() -> None:
         for branch in branches.values():
             assert branch.ends is not None, f"{source}: router return type is not a Literal"
             assert set(branch.ends.values()) <= known, source
+
+
+@pytest.mark.parametrize(
+    ("router", "state", "target"),
+    [
+        (_route_after_interpret, {"failure": None}, "apply_values"),
+        (_route_after_apply_values, {"failure": None}, "count_reasks"),
+        (_route_after_count_reasks, {"failure": None}, "next_item"),
+        (_route_after_counselor_input, {"failure": None, "b_input": {"action": "NEXT"}}, "counsel"),
+        (_route_after_counsel, {"failure": None}, END),
+    ],
+)
+def test_routers_ignore_an_explicit_none_failure(
+    router: Callable[[TurnState], str], state: TurnState, target: str
+) -> None:
+    assert router(state) == target

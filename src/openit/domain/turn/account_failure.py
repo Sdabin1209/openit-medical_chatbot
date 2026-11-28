@@ -2,6 +2,8 @@
 
 from typing import Final
 
+from pydantic import BaseModel, ConfigDict
+
 from openit.domain.types import SessionState, SessionStatus, TurnFailure
 
 MAX_FAILURE_STREAK: Final = 3
@@ -21,3 +23,23 @@ def account_failure(state: SessionState, failure: TurnFailure) -> SessionState:
 def reset_failures(state: SessionState) -> SessionState:
     """A successful turn ends the streak."""
     return state.model_copy(update={"failure_streak": 0})
+
+
+class AccountFailureIn(BaseModel):
+    """The turn-start `session` only: the turn's `updated_session` is thrown away (Q72)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    session: SessionState
+    failure: TurnFailure
+
+
+class AccountFailureOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    updated_session: SessionState
+
+
+def account_failure_node(state: AccountFailureIn) -> AccountFailureOut:
+    """A failed turn leaves the turn-start state with only the failure counted (Q20, Q72)."""
+    return AccountFailureOut(updated_session=account_failure(state.session, state.failure))
