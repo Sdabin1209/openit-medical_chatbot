@@ -46,6 +46,7 @@ class TurnState(TypedDict, total=False):
     a_output: AOutput
     a_output_raw: str
     failure: TurnFailure
+    unbuildable_detail: str
     model_errors: Annotated[list[ModelErrorRecord], operator.add]
     updated_session: SessionState
     reask_item: str | None
@@ -69,9 +70,9 @@ class _ReadsAOutput(Protocol):
 
 
 # A's output names an item or field the questionnaire data does not have, so the turn
-# cannot be built: counted, recorded, not retried (Q64).
-def _unbuildable() -> dict[str, object]:
-    return {"failure": TurnFailure(kind=FailureKind.UNBUILDABLE)}
+# cannot be built: counted, recorded with `detail`, not retried (Q64).
+def _unbuildable(detail: str) -> dict[str, object]:
+    return {"failure": TurnFailure(kind=FailureKind.UNBUILDABLE), "unbuildable_detail": detail}
 
 
 def _unbuildable_on_a_key[In: _ReadsAOutput](
@@ -91,7 +92,7 @@ def _unbuildable_on_a_key[In: _ReadsAOutput](
             a_keys = {value.key for value in output.values} | set(output.targets or ())
             if not error.args or error.args[0] not in a_keys:
                 raise
-            return _unbuildable()
+            return _unbuildable(str(error.args[0]))
 
     return guarded
 
@@ -105,8 +106,8 @@ def _unbuildable_on_render_error[In](
     def guarded(state: In, runtime: Runtime[Ports]) -> BaseModel | dict[str, object]:
         try:
             return node(state, runtime)
-        except PhraseRenderError:
-            return _unbuildable()
+        except PhraseRenderError as error:
+            return _unbuildable(str(error))
 
     return guarded
 

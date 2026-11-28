@@ -290,6 +290,7 @@ async def test_unbuildable_counted_no_retry(output: AOutput) -> None:
         kind=FailureKind.UNBUILDABLE,
         raw_output=RAW,
         model_input=interpreter.calls[0].model_dump(mode="json"),
+        detail="Q9.unknown",  # the key the questionnaire data lacks
     )
     assert result.model_errors == (record,)
     assert events == [model_error_event(record)]
@@ -305,7 +306,9 @@ async def test_unknown_second_hold_target_is_unbuildable() -> None:
 
     _failed(result, start, FailureKind.UNBUILDABLE)
     assert counselor.calls == []
-    assert [record.kind for record in result.model_errors] == [FailureKind.UNBUILDABLE]
+    assert [(record.kind, record.detail) for record in result.model_errors] == [
+        (FailureKind.UNBUILDABLE, "Q9.unknown")
+    ]
 
 
 class _NoTopicBook(DataPhraseBook):
@@ -331,6 +334,7 @@ async def test_unbuildable_phrase_data_counted() -> None:
             kind=FailureKind.UNBUILDABLE,
             raw_output=RAW,
             model_input=interpreter.calls[0].model_dump(mode="json"),
+            detail="Q4",  # the PhraseRenderError message: the topic item
         ),
     )
 
@@ -345,7 +349,9 @@ async def test_unbuildable_first_turn_counted() -> None:
     _failed(result, start, FailureKind.UNBUILDABLE)
     assert counselor.calls == []
     assert result.model_errors == (
-        ModelErrorRecord(kind=FailureKind.UNBUILDABLE, raw_output=None, model_input={}),
+        ModelErrorRecord(
+            kind=FailureKind.UNBUILDABLE, raw_output=None, model_input={}, detail="Q4"
+        ),
     )
 
 

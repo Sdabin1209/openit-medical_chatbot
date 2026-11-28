@@ -8,12 +8,14 @@ from openit.domain.types import AInput, FailureKind, ModelErrorRecord
 
 
 class RecordUnbuildableIn(BaseModel):
-    """A's input and output of the turn; the first turn has neither."""
+    """A's input and output of the turn (the first turn has neither), and what the
+    questionnaire data lacks."""
 
     model_config = ConfigDict(frozen=True)
 
     a_input: AInput | None = None
     a_output_raw: str | None = None
+    unbuildable_detail: str | None = None
 
 
 class RecordUnbuildableOut(BaseModel):
@@ -29,6 +31,7 @@ def record_unbuildable_node(state: RecordUnbuildableIn) -> RecordUnbuildableOut:
         kind=FailureKind.UNBUILDABLE,
         raw_output=state.a_output_raw,
         model_input=state.a_input.model_dump(mode="json") if state.a_input is not None else {},
+        detail=state.unbuildable_detail,
     )
     get_stream_writer()(model_error_event(record))
     return RecordUnbuildableOut(model_errors=[record])

@@ -244,6 +244,7 @@ run_turn(state, utterance | None, ports)
 8. **기록 [R §7, Q22, Q60, Q64].**
    - 성공한 `TurnResult`에는 그 턴의 A 입력, A 출력 원문, B 입력, 상담원 말을 담는다. 대화 내역으로 저장하기 위해서다.
    - `ModelErrorRecord`는 FORMAT_VIOLATION(다시 불러 성공한 경우 포함), UNBUILDABLE, TRUNCATED, TIMEOUT_AFTER_FIRST_TOKEN, SERVER_ERROR에서 남긴다. NO_RESPONSE와 환자 쪽 연결 끊김은 모델 결함이 아니라 남기지 않는다.
+   - UNBUILDABLE 기록의 `detail`에는 문진표 데이터에 없는 A의 키, 또는 `PhraseRenderError`의 메시지를 둔다. 운영자가 무엇이 없었는지 바로 보게 하기 위해서다. 다른 종류에서는 비어 있다.
 9. **직렬화는 `json.dumps(sort_keys=True, ensure_ascii=False)`다 [D, Q30·Q80].** 키 순서는 모델이 보는 입력의 모양이고 맞추는 비용이 없다. 바이트 단위 일치를 요구하는 것이 아니다. 어댑터(3단계)가 한다.
 10. **잔손질**
     - 6.6의 topic 마지막 대체 값은 그 턴이 시작할 때의 `current_item`(`question_id`)이다.

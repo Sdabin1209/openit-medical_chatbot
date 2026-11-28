@@ -220,6 +220,8 @@ class ModelErrorRecord(_Frozen):
     kind: FailureKind
     raw_output: str | None
     model_input: dict[str, object]
+    # UNBUILDABLE only: the key the questionnaire data lacks, or the PhraseRenderError message.
+    detail: str | None = None
 
 
 class TurnRecord(_Frozen):

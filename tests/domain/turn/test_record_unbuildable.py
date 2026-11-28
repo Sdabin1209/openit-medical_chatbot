@@ -1,5 +1,5 @@
 import operator
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 import pytest
 
@@ -15,10 +15,11 @@ class _State(TypedDict, total=False):
     a_input: AInput
     a_output_raw: str
     failure: TurnFailure
+    unbuildable_detail: str
     model_errors: Annotated[list[ModelErrorRecord], operator.add]
 
 
-async def _run(values: _State) -> tuple[dict[str, object], list[dict[str, object]]]:
+async def _run(values: _State) -> tuple[dict[str, Any], list[dict[str, object]]]:
     final, events = await run_node(
         _State,
         record_unbuildable_node,
@@ -56,3 +57,18 @@ async def test_first_turn_records_no_model_input() -> None:
     record = ModelErrorRecord(kind=FailureKind.UNBUILDABLE, raw_output=None, model_input={})
     assert final["model_errors"] == [record]
     assert events == [model_error_event(record)]
+
+
+@pytest.mark.asyncio
+async def test_detail_says_what_the_data_lacks() -> None:
+    final, _ = await _run(
+        {
+            "a_output_raw": RAW,
+            "failure": TurnFailure(kind=FailureKind.UNBUILDABLE),
+            "unbuildable_detail": "Q9.unknown",
+        }
+    )
+
+    (record,) = final["model_errors"]
+    assert isinstance(record, ModelErrorRecord)
+    assert record.detail == "Q9.unknown"
