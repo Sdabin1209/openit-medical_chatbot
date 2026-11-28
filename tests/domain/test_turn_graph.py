@@ -125,6 +125,20 @@ async def test_normal_turn_without_utterance_rejected() -> None:
 
 
 @pytest.mark.asyncio
+async def test_ended_session_rejected() -> None:
+    ended = _q4_session().model_copy(update={"status": SessionStatus.ENDED})
+    with pytest.raises(ValueError, match="active"):
+        await _turn(ended, (_next_no(),), (["다음"],))
+
+
+@pytest.mark.asyncio
+async def test_aborted_session_rejected() -> None:
+    aborted = _q4_session(failure_streak=3).model_copy(update={"status": SessionStatus.ABORTED})
+    with pytest.raises(ValueError, match="active"):
+        await _turn(aborted, (_next_no(),), (["다음"],))
+
+
+@pytest.mark.asyncio
 async def test_normal_turn_success_updates_state_and_record() -> None:
     start = _q4_session(failure_streak=2)
     result, interpreter, counselor, _ = await _turn(start, (_next_no(),), (["다음", " 질문"],))
