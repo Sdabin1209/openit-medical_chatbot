@@ -99,8 +99,9 @@ class Interpreter(Protocol):
 
 class CounselorError(Exception):
     """B's call failed. `kind` is SERVER_ERROR, NO_RESPONSE or TRUNCATED from the adapter,
-    or TIMEOUT_AFTER_FIRST_TOKEN from the application's wrapper around the port, which
-    measures the 30 s budget after the first token (design 10.1)."""
+    or TIMEOUT_AFTER_FIRST_TOKEN from an adapter-layer wrapper around the port, which
+    the application composes and which measures the 30 s budget after the first token
+    (design 10.1)."""
 
     def __init__(self, kind: FailureKind) -> None:
         super().__init__(kind.value)
@@ -111,8 +112,9 @@ class Counselor(Protocol):
     def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
         """B's reply as text chunks; raises CounselorError on failure.
 
-        The application may wrap the port to time the stream after its first chunk; the
-        wrapper raises CounselorError(TIMEOUT_AFTER_FIRST_TOKEN) when that budget runs out.
+        The application composes an adapter-layer wrapper around the port to time the
+        stream after its first chunk; the wrapper raises
+        CounselorError(TIMEOUT_AFTER_FIRST_TOKEN) when that budget runs out.
         """
         ...
 
