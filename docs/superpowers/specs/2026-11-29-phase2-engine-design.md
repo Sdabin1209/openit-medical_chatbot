@@ -213,14 +213,14 @@ run_turn(state, utterance | None, ports)
      - `pending`은 state의 MISSING·UNCLEAR 칸이다.
      - `closed`는 `question_id` 앞의 모든 문항이다.
      - `reask_count`는 0이다.
-   - 비교하는 것은 B 입력의 키 집합, 키별 내용 종류(문자열·객체, 빈 문자열인지), `action`, `reason`, `next.type`이다. 문자열 내용은 비교하지 않는다 [R Q80].
+   - 비교하는 것은 B 입력의 키 집합, 키별 내용 종류(문자열·객체, 빈 문자열인지), `action`, `reason`, `next.type`이다. 객체(`next`)는 안쪽의 키 집합과 내용 종류까지 본다. 문자열 내용은 비교하지 않는다 [R Q80].
    - 다를 수 있는 행은 정해진 범주에 들어야 한다. 시험은 다른 행이 모두 아래 범주 중 하나인지 행마다 확인한다. 범주에 든 행이라도 그 밖의 차이가 있으면 실패다.
      - (a) CONFIRM 뒤 REDIRECT에서 이어 받는 `ask`·`previous`·`current`. 셋 다 직전 턴의 되묻는 중 상태가 있어야 만들 수 있다. 행마다 다음을 확인한다.
        - `action`이 REDIRECT다.
        - 학습 B 입력에 `ask`·`previous`·`current`가 모두 있다.
        - 스냅숏에 그 문항의 `pending`이 없다.
        - 차이는 이 세 키가 빠진 것뿐이다.
-     - (b) 학습 데이터의 next_item과 Q79 규칙이 갈라 `next.type`이 달라지는 행 [R Q75]. 시험이 두 규칙의 결과를 직접 계산해 확인한다.
+     - (b) 학습 데이터의 next_item과 Q79 규칙이 갈라 `next.type`이 달라지는 행 [R Q75]. 시험이 두 규칙의 결과를 직접 계산해 확인한다. 한쪽만 END면 END의 `next`는 `type` 하나뿐이므로 `next`의 키 집합도 다르다. 그 차이만 함께 허용한다.
    - B에만 있는 행(START, LIMIT)은 각각의 꼴로 키 집합을 따로 확인한다.
    - A 입력 시험은 키 집합, state 키 집합, state 값 꼴(`status` 코드, `value` 종류)을 비교한다. 허용하는 차이는 한 범주뿐이다.
      - 스냅숏에 분기 부모가 없어 빠진 state 키. 행마다 빠진 키가 모두 다음 조건을 갖춘 문항에 속하는지 확인한다.

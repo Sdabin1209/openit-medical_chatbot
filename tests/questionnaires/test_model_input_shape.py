@@ -5,7 +5,7 @@ Each training sample is one turn, so a session snapshot is made from A's input (
 MISSING and UNCLEAR fields with their status, `closed` every item before `question_id`
 and `reask_count` 0. A's output goes through the engine's functions, and the B input
 they build is compared with the training B input by key set, the kind of content under
-each key, `action`, `reason` and `next.type`. A differing row must fall in one of the
+each key (into nested objects such as `next`), `action`, `reason` and `next.type`. A differing row must fall in one of the
 two categories design 10.3 allows; anything else fails with counts and examples. The
 A input the engine builds from the same snapshot is compared with the training A input
 by key set, state key set and state entry form (`status` code, `value` kind); the one
@@ -65,6 +65,16 @@ _LIMIT_ID = re.compile(r"^c_(?P<item>.+?)_P\d+_limit_skip_")
 REASKED_STATUSES: Final = frozenset({"MISSING", "UNCLEAR"})
 _ASKING_AGAIN: Final = frozenset({Action.REASK, Action.CONFIRM, Action.REDIRECT})
 _EXAMPLES: Final = 5
+# The outcomes each sweep reports, in this order, zero counts included.
+B_CATEGORIES: Final = (
+    "pair, same shape",
+    "pair, category (a)",
+    "pair, category (b)",
+    "B only, START",
+    "B only, LIMIT",
+)
+A_CATEGORIES: Final = ("same shape", "category: branch parent not in the sample")
+_OUTSIDE: Final = "outside the categories"
 
 Json = dict[str, Any]
 
@@ -102,6 +112,15 @@ def _b_rows(root: Path, split: str) -> Iterator[tuple[str, Json]]:
             if line.strip():
                 scenario_id, messages = _contents(line)
                 yield scenario_id, json.loads(messages[1]["content"])
+
+
+def _a_pairs(rows: Iterable[tuple[str, Json, Json]]) -> dict[str, tuple[Json, Json]]:
+    """A's (input, output) by scenario ID; a scenario ID seen twice fails the test."""
+    pairs: dict[str, tuple[Json, Json]] = {}
+    for scenario_id, a_input, a_output in rows:
+        assert scenario_id not in pairs, f"duplicate A scenario_id {scenario_id!r}"
+        pairs[scenario_id] = (a_input, a_output)
+    return pairs
 
 
 # --- the engine on one training turn ------------------------------------------------
@@ -178,16 +197,26 @@ def _kind(content: object) -> str:
     return type(content).__name__
 
 
-def _differences(ours: Mapping[str, object], training: Mapping[str, Any]) -> frozenset[str]:
-    """What differs between two B inputs: keys, content kinds, action, reason, next.type."""
+def _shape_differences(
+    ours: Mapping[str, object], training: Mapping[str, Any], path: str = ""
+) -> set[str]:
+    """Key set and content kinds, into nested objects (`next`); never string content."""
     found: set[str] = set()
-    found.update(f"missing {key}" for key in training.keys() - ours.keys())
-    found.update(f"extra {key}" for key in ours.keys() - training.keys())
-    found.update(
-        f"{key}: {_kind(ours[key])} for {_kind(training[key])}"
-        for key in ours.keys() & training.keys()
-        if _kind(ours[key]) != _kind(training[key])
-    )
+    found.update(f"missing {path}{key}" for key in training.keys() - ours.keys())
+    found.update(f"extra {path}{key}" for key in ours.keys() - training.keys())
+    for key in ours.keys() & training.keys():
+        mine, theirs = ours[key], training[key]
+        if _kind(mine) != _kind(theirs):
+            found.add(f"{path}{key}: {_kind(mine)} for {_kind(theirs)}")
+        elif isinstance(mine, dict):
+            found |= _shape_differences(mine, theirs, f"{path}{key}.")
+    return found
+
+
+def _differences(ours: Mapping[str, object], training: Mapping[str, Any]) -> frozenset[str]:
+    """What differs between two B inputs: key sets and content kinds (nested objects
+    included), and the values of action, reason and next.type."""
+    found = _shape_differences(ours, training)
     for key in ("action", "reason"):
         if ours.get(key) != training.get(key):
             found.add(f"{key}: {ours.get(key)} for {training.get(key)}")
@@ -223,9 +252,13 @@ def _category(
         return "a"
     by_training = _next_type(action, a_output["next_item"])
     by_q79 = _next_type(action, engine_next)
+    # END's `next` is {"type": "END"} alone, so a split that reaches END on one side only
+    # also differs in the keys of `next`, and in nothing else of it.
+    form = {d for d in differences if d.startswith(("missing next.", "extra next."))}
     if (
-        differences == {f"next.type: {by_q79} for {by_training}"}
+        differences - form == {f"next.type: {by_q79} for {by_training}"}
         and training["next"]["type"] == by_training
+        and (not form or "END" in (by_q79, by_training))
     ):
         return "b"
     return None
@@ -234,9 +267,10 @@ def _category(
 class _Tally:
     """Row counts by outcome, and up to five examples of each kind of unexplained row."""
 
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, categories: Iterable[str]) -> None:
         self.title = title
-        self.counts: Counter[str] = Counter()
+        # Every category is reported, a zero count included.
+        self.counts: Counter[str] = Counter({name: 0 for name in categories})
         self.outside: Counter[str] = Counter()
         self.examples: defaultdict[str, list[str]] = defaultdict(list)
 
@@ -244,13 +278,15 @@ class _Tally:
         self.counts[outcome] += 1
 
     def add_outside(self, kind: str, scenario_id: str) -> None:
-        self.counts["outside the categories"] += 1
+        self.counts[_OUTSIDE] += 1
         self.outside[kind] += 1
         if len(self.examples[kind]) < _EXAMPLES:
             self.examples[kind].append(scenario_id)
 
     def report(self) -> str:
-        lines = [self.title, *(f"  {name}: {n}" for name, n in sorted(self.counts.items()))]
+        counts = [(name, n) for name, n in self.counts.items() if name != _OUTSIDE]
+        counts.append((_OUTSIDE, self.counts[_OUTSIDE]))
+        lines = [self.title, *(f"  {name}: {n}" for name, n in counts)]
         for kind, count in sorted(self.outside.items()):
             lines.append(f"  outside the categories [{count}] {kind}")
             lines.extend(f"    {scenario_id}" for scenario_id in self.examples[kind])
@@ -312,8 +348,8 @@ def test_b_input_shape_matches_training(
     the limit skip) are checked against the engine's own form of them."""
     questionnaire = loaded.questionnaire
     book = DataPhraseBook(loaded)
-    a_pairs = {sid: (a_in, a_out) for sid, a_in, a_out in _a_rows(dataset_dir, split)}
-    tally = _Tally(f"B input shape, {split}")
+    a_pairs = _a_pairs(_a_rows(dataset_dir, split))
+    tally = _Tally(f"B input shape, {split}", B_CATEGORIES)
 
     for scenario_id, training in _b_rows(dataset_dir, split):
         action = training["action"]
@@ -421,7 +457,7 @@ def test_a_input_shape_matches_training(
     A input's key set, state key set and state entry forms (`status` code, `value`
     kind), except state keys missing because the sample lacks the branch parent."""
     questionnaire = loaded.questionnaire
-    tally = _Tally(f"A input shape, {split}")
+    tally = _Tally(f"A input shape, {split}", A_CATEGORIES)
 
     for scenario_id, training, _ in _a_rows(dataset_dir, split):
         snapshot = _snapshot(training, questionnaire)
@@ -452,3 +488,55 @@ def test_a_input_shape_matches_training(
     _show(capsys, tally)
     assert tally.counts["same shape"], tally.report()
     assert not tally.outside, tally.report()
+
+
+# --- the comparison helpers themselves (model-free) ----------------------------------
+
+
+def test_a_pairs_rejects_a_duplicate_scenario_id() -> None:
+    rows: list[tuple[str, Json, Json]] = [("s1", {"n": 1}, {}), ("s2", {}, {}), ("s1", {}, {})]
+    with pytest.raises(AssertionError, match="s1"):
+        _a_pairs(rows)
+
+
+def test_differences_compare_nested_keys_and_kinds_not_strings() -> None:
+    training = {"action": "NEXT", "next": {"question_id": "Q1", "text": "words", "type": "NEXT"}}
+    same_kinds = {"action": "NEXT", "next": {"question_id": "Q9", "text": "other", "type": "NEXT"}}
+    assert _differences(same_kinds, training) == frozenset()
+
+    other_shape = {"action": "NEXT", "next": {"question_id": "Q1", "text": "", "extra": 1}}
+    assert _differences(other_shape, training) == {
+        "missing next.type",
+        "extra next.extra",
+        "next.text: empty string for string",
+        "next.type: None for NEXT",
+    }
+
+
+def test_tally_reports_every_category_with_zero_rows() -> None:
+    tally = _Tally("title", ("first", "second"))
+    tally.add("first")
+    assert tally.report().splitlines() == [
+        "title",
+        "  first: 1",
+        "  second: 0",
+        "  outside the categories: 0",
+    ]
+
+
+def test_category_b_allows_the_end_form_of_next_only() -> None:
+    """Training next_item END against a Q79 next item: `next` differs in type and in the
+    keys END's form lacks, and in nothing else."""
+    snapshot = SessionState(questionnaire_url="u", questionnaire_version="v")
+    training = {"action": "NEXT", "next": {"type": "END"}}
+    ours: dict[str, object] = {
+        "action": "NEXT",
+        "next": {"question_id": "Q5", "text": "words", "type": "NEXT"},
+    }
+    a_output = {"next_item": "END"}
+    differences = _differences(ours, training)
+    assert _category(differences, training, a_output, snapshot, "Q5") == "b"
+
+    ours["known"] = "words"
+    differences = _differences(ours, training)
+    assert _category(differences, training, a_output, snapshot, "Q5") is None
