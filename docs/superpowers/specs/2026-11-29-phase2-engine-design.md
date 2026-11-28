@@ -172,7 +172,7 @@ run_turn(state, utterance | None, ports)
 
 | 포트 | 인터페이스 | 어댑터 |
 |---|---|---|
-| `Interpreter` | `async interpret(a_input: AInput) -> AOutput`. 실패는 `InterpreterError(kind, raw)`로 알린다. kind는 FORMAT_VIOLATION, SERVER_ERROR, NO_RESPONSE다 | 가짜(2단계), vLLM(3단계) |
+| `Interpreter` | `async interpret(a_input: AInput) -> tuple[AOutput, str]`. A의 읽은 출력과 원래 출력 문자열이다. 실패는 `InterpreterError(kind, raw)`로 알린다. kind는 FORMAT_VIOLATION, SERVER_ERROR, NO_RESPONSE다 | 가짜(2단계), vLLM(3단계) |
 | `Counselor` | `stream(b_input: Mapping[str, object]) -> AsyncIterator[str]`. 실패는 `CounselorError(kind)`로 알린다 | 가짜(2단계), vLLM(3단계) |
 | `PhraseBook` | 1단계 그대로 | 1단계 `DataPhraseBook` |
 

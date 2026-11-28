@@ -199,6 +199,11 @@ async def run_turn(
     turn (no `last_reply`) takes no utterance; every later turn needs one.
     A failed turn returns the turn-start state with only the failure counted (Q72); a
     successful one returns the new state with the streak reset (Q69) and its record.
+
+    Model-error records reach the caller twice: in `TurnResult.model_errors` and as
+    "model_error" events through `emit`. Store one source, never both. When `run_turn`
+    returns, use `TurnResult.model_errors`; use the collected events only when the turn
+    was cancelled (the 20 s first-token budget, design 10.1) and no result came back.
     """
     if state.status is not SessionStatus.ACTIVE:
         raise ValueError(f"a turn needs an active session, not {state.status.value}")
