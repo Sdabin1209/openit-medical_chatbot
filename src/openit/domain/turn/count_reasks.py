@@ -4,11 +4,17 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel, ConfigDict
 
 from openit.domain.ports import Ports
-from openit.domain.types import REASK_LIMIT, Action, AOutput, Questionnaire, SessionState
+from openit.domain.types import (
+    REASK_LIMIT,
+    REASKING_ACTIONS,
+    Action,
+    AOutput,
+    Questionnaire,
+    SessionState,
+)
 
 # The third REASK or CONFIRM of one item in a row skips it: one question, two re-asks (Q21).
 REASK_LIMIT_COUNT = 3
-_REASKING = frozenset({Action.REASK, Action.CONFIRM})
 
 
 class CountReasksIn(BaseModel):
@@ -38,7 +44,7 @@ def count_reasks(
     """
     if output.action is Action.REDIRECT:
         return state, None, False
-    if output.action not in _REASKING:
+    if output.action not in REASKING_ACTIONS:
         return state.model_copy(update={"reask_item": None, "reask_count": 0}), None, False
 
     targets = output.targets or ()

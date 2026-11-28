@@ -1,11 +1,22 @@
 """Applying the interpreter's values: saved values, blank reasons and closed items."""
 
+from collections.abc import Mapping
+from typing import cast
+
 from langgraph.runtime import Runtime
 from pydantic import BaseModel, ConfigDict
 
 from openit.domain.enablement import enablement
 from openit.domain.ports import Ports
-from openit.domain.types import Action, AOutput, AValue, Enablement, Questionnaire, SessionState
+from openit.domain.types import (
+    Action,
+    AOutput,
+    AValue,
+    Enablement,
+    Questionnaire,
+    SavedValue,
+    SessionState,
+)
 
 # Actions after which the item being asked is done (requirements §4 "다음 문항", Q79).
 _CLOSING = frozenset({Action.NEXT, Action.HOLD, Action.SKIP})
@@ -36,23 +47,25 @@ def apply_values(
     """The state after A's output is applied (design 6.3, 10.5, 10.6, 10.7).
 
     Saved values replace older ones and clear their blank reasons. HOLD and SKIP give
-    their unsaved targets A's reason code as the blank reason. The current item is
-    closed by NEXT, HOLD and SKIP, and by CORRECT when a value of it was saved; then
-    every applicable item whose fields are all saved is closed too (Q82).
+    their unsaved targets A's reason code as the blank reason. An item these values
+    make applicable again is reopened, so a correction asks it again (requirements §4).
+    The current item is closed by NEXT, HOLD and SKIP, and by CORRECT when a value of
+    it was saved. Last, every applicable item whose fields are all saved is closed,
+    which keeps a reopened item closed when its answers are all still saved (Q82).
     """
     to_save = values_to_save(output)
     saved = dict(state.saved)
     blank_reasons = dict(state.blank_reasons)
     for value in to_save:
-        assert value.value is not None  # values_to_save keeps non-null values only
-        saved[value.key] = value.value
+        saved[value.key] = cast(SavedValue, value.value)  # values_to_save drops nulls
         blank_reasons.pop(value.key, None)
     if output.action in _BLANKING:
         for key in output.targets or ():
             if key not in saved:
                 blank_reasons[key] = output.reason or ""
 
-    closed = set(state.closed)
+    # Blank reasons of a reopened item stay until a later answer replaces them.
+    closed = set(state.closed) - _reenabled(state.saved, saved, questionnaire)
     current = state.current_item
     if current is not None and (
         output.action in _CLOSING
@@ -71,6 +84,18 @@ def apply_values(
     return state.model_copy(
         update={"saved": saved, "blank_reasons": blank_reasons, "closed": frozenset(closed)}
     )
+
+
+def _reenabled(
+    before: Mapping[str, SavedValue], after: Mapping[str, SavedValue], questionnaire: Questionnaire
+) -> set[str]:
+    """Items that apply with `after` but did not with `before`."""
+    return {
+        item.id
+        for item in questionnaire.items
+        if enablement(item, questionnaire, before) is not Enablement.ENABLED
+        and enablement(item, questionnaire, after) is Enablement.ENABLED
+    }
 
 
 def apply_values_node(state: ApplyValuesIn, runtime: Runtime[Ports]) -> ApplyValuesOut:

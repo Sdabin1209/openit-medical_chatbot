@@ -3,28 +3,10 @@ from typing import TypedDict
 import pytest
 
 from openit.domain.turn.apply_values import ApplyValuesIn, apply_values, apply_values_node
-from openit.domain.types import Action, AOutput, Questionnaire, SavedValue, SessionState
-from tests.domain.turn.fakes import a_output, a_value, load_mini, make_ports, run_node
+from openit.domain.types import Action, AOutput, SessionState
+from tests.domain.turn.fakes import a_output, a_value, load_mini, make_ports, make_session, run_node
 
 MINI = load_mini().questionnaire
-
-
-def _session(
-    questionnaire: Questionnaire,
-    current_item: str,
-    saved: dict[str, SavedValue] | None = None,
-    blank_reasons: dict[str, str] | None = None,
-    closed: frozenset[str] = frozenset(),
-) -> SessionState:
-    return SessionState(
-        questionnaire_url=questionnaire.url,
-        questionnaire_version=questionnaire.version,
-        saved=saved or {},
-        blank_reasons=blank_reasons or {},
-        closed=closed,
-        current_item=current_item,
-        last_reply="counselor said this",
-    )
 
 
 def test_saves_only_save_true_non_null() -> None:
@@ -34,13 +16,15 @@ def test_saves_only_save_true_non_null() -> None:
         a_value("Q4_1.period", "long", save=False),
         a_value("Q7_1.amount", None, status="MISSING"),
     )
-    new = apply_values(_session(MINI, "Q4_1", {"Q4.answer": True}), output, MINI)
+    new = apply_values(make_session(MINI, "Q4_1", {"Q4.answer": True}), output, MINI)
     assert new.saved == {"Q4.answer": True, "Q4_1.years": 10}
 
 
 def test_corrected_value_replaces_the_saved_one() -> None:
     output = a_output(Action.CORRECT, a_value("Q4_1.years", 12, status="CORRECTION"))
-    new = apply_values(_session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10}), output, MINI)
+    new = apply_values(
+        make_session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10}), output, MINI
+    )
     assert new.saved == {"Q4.answer": True, "Q4_1.years": 12}
 
 
@@ -56,7 +40,7 @@ def test_corrected_value_replaces_the_saved_one() -> None:
 def test_hold_sets_reason_on_unsaved_targets_only(
     action: Action, reason: str | None, expected_reason: str
 ) -> None:
-    session = _session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10})
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10})
     output = a_output(action, targets=("Q4_1.years", "Q4_1.period"), reason=reason)
     new = apply_values(session, output, MINI)
     # The saved target keeps its value and gets no blank reason (Q64).
@@ -65,7 +49,7 @@ def test_hold_sets_reason_on_unsaved_targets_only(
 
 
 def test_saved_value_clears_blank_reason() -> None:
-    session = _session(
+    session = make_session(
         MINI,
         "Q4_1",
         {"Q4.answer": True},
@@ -87,13 +71,13 @@ def test_saved_value_clears_blank_reason() -> None:
     ],
 )
 def test_which_actions_close_the_current_item(action: Action, closes_current: bool) -> None:
-    session = _session(MINI, "Q4", closed=frozenset({"Q7_2"}))
+    session = make_session(MINI, "Q4", closed=frozenset({"Q7_2"}))
     new = apply_values(session, a_output(action), MINI)
     assert new.closed == ({"Q4", "Q7_2"} if closes_current else {"Q7_2"})
 
 
 def test_correct_of_earlier_item_does_not_close_current() -> None:
-    session = _session(MINI, "Q7_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
+    session = make_session(MINI, "Q7_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
     output = a_output(Action.CORRECT, a_value("Q4.answer", False, status="CORRECTION"))
     new = apply_values(session, output, MINI)
     assert new.closed == {"Q4"}
@@ -101,7 +85,7 @@ def test_correct_of_earlier_item_does_not_close_current() -> None:
 
 
 def test_correct_of_current_item_closes_it() -> None:
-    session = _session(MINI, "Q4_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
     output = a_output(
         Action.CORRECT,
         a_value("Q4.answer", True, status="CORRECTION"),
@@ -112,7 +96,7 @@ def test_correct_of_current_item_closes_it() -> None:
 
 def test_correct_with_unsaved_current_value_does_not_close_it() -> None:
     # Only a value that is saved counts as "a value of current_item" (design 10.6).
-    session = _session(MINI, "Q4_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True}, closed=frozenset({"Q4"}))
     output = a_output(Action.CORRECT, a_value("Q4_1.years", 10, save=False))
     assert apply_values(session, output, MINI).closed == {"Q4"}
 
@@ -125,7 +109,7 @@ def test_item_with_all_fields_saved_is_closed() -> None:
         a_value("Q4_1.years", 10),
         a_value("Q4_1.period", "long"),
     )
-    assert apply_values(_session(MINI, "Q4"), output, MINI).closed == {"Q4", "Q4_1"}
+    assert apply_values(make_session(MINI, "Q4"), output, MINI).closed == {"Q4", "Q4_1"}
 
 
 def test_partially_saved_item_stays_open() -> None:
@@ -136,18 +120,18 @@ def test_partially_saved_item_stays_open() -> None:
         a_value("Q7_1[soju].amount", 2),
         a_value("Q7_1[soju].unit", "bottle"),
     )
-    assert apply_values(_session(MINI, "Q4"), output, MINI).closed == {"Q4"}
+    assert apply_values(make_session(MINI, "Q4"), output, MINI).closed == {"Q4"}
 
 
 def test_not_enabled_item_with_all_fields_saved_stays_open() -> None:
     # Q82 closes ENABLED items only; Q4 = no makes Q4_1 not applicable.
-    session = _session(MINI, "Q4", {"Q4_1.years": 10, "Q4_1.period": "long"})
+    session = make_session(MINI, "Q4", {"Q4_1.years": 10, "Q4_1.period": "long"})
     output = a_output(Action.NEXT, a_value("Q4.answer", False))
     assert apply_values(session, output, MINI).closed == {"Q4"}
 
 
 def test_apply_leaves_the_other_fields_alone() -> None:
-    session = _session(MINI, "Q4").model_copy(update={"reask_item": "Q4", "reask_count": 1})
+    session = make_session(MINI, "Q4", reask_item="Q4", reask_count=1)
     new = apply_values(session, a_output(Action.REDIRECT), MINI)
     assert new == session
 
@@ -160,8 +144,8 @@ class _State(TypedDict, total=False):
 
 
 @pytest.mark.asyncio
-async def test_node_writes_only_the_updated_session() -> None:
-    session = _session(MINI, "Q4")
+async def test_node_writes_only_the_updatedmake_session() -> None:
+    session = make_session(MINI, "Q4")
     output = a_output(Action.NEXT, a_value("Q4.answer", True))
     final, events = await run_node(
         _State,

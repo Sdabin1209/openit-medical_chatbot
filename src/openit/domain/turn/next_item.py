@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from openit.domain.enablement import enablement
 from openit.domain.ports import Ports
 from openit.domain.types import (
+    REASKING_ACTIONS,
     Action,
     AOutput,
     Enablement,
@@ -18,7 +19,6 @@ from openit.domain.types import (
 
 # What follows the last item (requirements §16 "문항").
 END_ITEM: Final = "END"
-_REASKING = frozenset({Action.REASK, Action.CONFIRM})
 
 
 class NextItemIn(BaseModel):
@@ -26,8 +26,9 @@ class NextItemIn(BaseModel):
 
     updated_session: SessionState
     a_output: AOutput
-    reask_item: str | None = None
-    limit_skip: bool = False
+    # Required, so a graph that forgets to wire count_reasks fails loudly.
+    reask_item: str | None
+    limit_skip: bool
 
 
 class NextItemOut(BaseModel):
@@ -51,7 +52,7 @@ def choose_next_item(
     that applies (ENABLED) and is not closed; with none left it is END.
     """
     if not limit_skip:
-        if output.action in _REASKING:
+        if output.action in REASKING_ACTIONS:
             if reask_item is None:
                 raise ValueError("a REASK or CONFIRM needs the item it asks again")
             return reask_item

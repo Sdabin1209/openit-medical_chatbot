@@ -120,6 +120,10 @@ class Action(StrEnum):
     REDIRECT = "REDIRECT"
 
 
+# Actions that ask an item again; their item is the first target's (requirements §4, Q75).
+REASKING_ACTIONS: Final[frozenset[Action]] = frozenset({Action.REASK, Action.CONFIRM})
+
+
 class AValue(_Frozen):
     key: str
     value: SavedValue | None

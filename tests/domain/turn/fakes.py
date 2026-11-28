@@ -15,7 +15,16 @@ from openit.adapters.questionnaire.loader import (
 )
 from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import Counselor, CounselorError, Interpreter, InterpreterError, Ports
-from openit.domain.types import Action, AInput, AOutput, AValue, SavedValue
+from openit.domain.types import (
+    Action,
+    AInput,
+    AOutput,
+    AValue,
+    PendingReask,
+    Questionnaire,
+    SavedValue,
+    SessionState,
+)
 
 _REPO = Path(__file__).resolve().parents[3]
 MINI_DIR = _REPO / "tests" / "adapters" / "questionnaire" / "fixtures" / "mini"
@@ -28,6 +37,32 @@ def load_mini() -> LoadedQuestionnaire:
 
 def load_national() -> LoadedQuestionnaire:
     return load_questionnaire(read_questionnaire_dir(NATIONAL_DIR))
+
+
+def make_session(
+    questionnaire: Questionnaire,
+    current_item: str,
+    saved: dict[str, SavedValue] | None = None,
+    *,
+    closed: frozenset[str] = frozenset(),
+    blank_reasons: dict[str, str] | None = None,
+    reask_item: str | None = None,
+    reask_count: int = 0,
+    pending: PendingReask | None = None,
+) -> SessionState:
+    """A session in the middle of a normal turn: it has a current item and a last reply."""
+    return SessionState(
+        questionnaire_url=questionnaire.url,
+        questionnaire_version=questionnaire.version,
+        saved=saved or {},
+        blank_reasons=blank_reasons or {},
+        closed=closed,
+        current_item=current_item,
+        last_reply="counselor said this",
+        reask_item=reask_item,
+        reask_count=reask_count,
+        pending=pending,
+    )
 
 
 def a_value(
