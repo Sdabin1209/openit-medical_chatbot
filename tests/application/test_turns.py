@@ -6,17 +6,19 @@ scripted fakes, or small fakes here that wait, hang or raise.
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, Self, cast
 from uuid import UUID, uuid4
 
+import anyio
 import pytest
 
 from openit.adapters.questionnaire import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.adapters.queue.local import LocalTurnSlots
+from openit.application import turns
 from openit.application.errors import (
     InvalidUtterance,
     SessionBusy,
@@ -32,6 +34,8 @@ from openit.domain.ports import (
     InterpreterError,
     Ports,
     ReadQuestionnaire,
+    SessionRepository,
+    UnitOfWork,
     UnitOfWorkFactory,
 )
 from openit.domain.types import (
@@ -46,6 +50,7 @@ from openit.domain.types import (
     StoredModelError,
     StoredSession,
     StoredTurn,
+    TurnResult,
 )
 from tests.domain.turn.fakes import (
     FakeCounselor,
@@ -129,9 +134,70 @@ class BrokenInterpreter:
         raise RuntimeError(SECRET)
 
 
+class Faults:
+    """Storage operations that raise: each one passes `skip` calls, then fails once."""
+
+    def __init__(self) -> None:
+        self._skips: dict[str, int] = {}
+
+    def fail(self, operation: str, *, skip: int = 0) -> None:
+        self._skips[operation] = skip
+
+    def check(self, operation: str) -> None:
+        if operation not in self._skips:
+            return
+        if self._skips[operation] > 0:
+            self._skips[operation] -= 1
+            return
+        del self._skips[operation]
+        raise RuntimeError(f"{operation} failed")
+
+
+class _FaultySessions:
+    """The memory session repository, with the operations in `faults` raising."""
+
+    def __init__(self, inner: SessionRepository, faults: Faults) -> None:
+        self._inner, self._faults = inner, faults
+
+    def __getattr__(self, operation: str) -> Callable[..., Coroutine[object, object, object]]:
+        method = cast(
+            Callable[..., Coroutine[object, object, object]], getattr(self._inner, operation)
+        )
+
+        async def checked(*args: object) -> object:
+            self._faults.check(operation)
+            return await method(*args)
+
+        return checked
+
+
+class FaultyUnitOfWork:
+    """A memory unit of work whose session operations and commit raise as `faults` say."""
+
+    def __init__(self, inner: UnitOfWork, faults: Faults) -> None:
+        self._inner, self._faults = inner, faults
+        self.sessions = cast(SessionRepository, _FaultySessions(inner.sessions, faults))
+        self.turns = inner.turns
+        self.model_errors = inner.model_errors
+        self.questionnaires = inner.questionnaires
+
+    async def commit(self) -> None:
+        self._faults.check("commit")
+        await self._inner.commit()
+
+    async def __aenter__(self) -> Self:
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._inner.__aexit__(*exc)
+
+
 class Setup:
     def __init__(self) -> None:
         self.factory: UnitOfWorkFactory = memory_uow_factory()
+        # The service's storage; the test's own reads go around the faults.
+        self.faults = Faults()
         self.clock = SteppingClock()
         self.questionnaires = QuestionnaireService(
             self.factory, DataQuestionnaireReader(), self.clock
@@ -165,7 +231,7 @@ class Setup:
             questionnaire=self.read.questionnaire,
         )
         return TurnService(
-            self.factory,
+            lambda: FaultyUnitOfWork(self.factory(), self.faults),
             ports,
             slots or LocalTurnSlots(1),
             self.clock,
@@ -771,3 +837,135 @@ async def test_close_after_done_keeps_the_saved_turn() -> None:
     assert (stored.turn_count, stored.processing_token) == (2, None)
     assert [turn.seq for turn in await s.turns(session.id)] == [2]
     assert len(await s.errors(session.id)) == 1  # not stored a second time
+
+
+async def test_anyio_cancel_scope_disconnect_releases_lock_and_keeps_records() -> None:
+    # Starlette cancels a streaming response through an anyio cancel scope, which
+    # cancels the task again at every await until it leaves the scope.
+    s = await Setup().open()
+    slots = LocalTurnSlots(1)
+    session, counselor, stream = await _later_turn_with_gate(s, slots)
+    seen: list[TurnEvent] = []
+    first_token = anyio.Event()
+
+    async def consume() -> None:
+        async for event in stream:
+            seen.append(event)
+            first_token.set()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(consume)
+        await first_token.wait()
+        group.cancel_scope.cancel()
+
+    # The cleanup task goes on after the scope is left; the unlock and the records
+    # commit together, so a released lease means both are in.
+    await _until_released(s, session.id)
+    assert seen == [Token("안녕")]
+    await _assert_discarded_with_record(s, session, counselor, slots)
+
+
+async def _until_released(s: Setup, session_id: UUID) -> None:
+    with anyio.fail_after(5):
+        while (await s.stored(session_id)).processing_token is not None:
+            await asyncio.sleep(0.01)
+
+
+# --- stream: errors outside the engine (the safety net covers the whole stream) ------
+
+
+@pytest.mark.parametrize("operation", ["save_state", "commit"])
+async def test_save_failure_unlocks_and_yields_internal(
+    operation: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    s = await Setup().open()
+    start = s.later_state(failure_streak=1)
+    session = await s.put(start, turn_count=1)
+    service = s.service(FakeInterpreter(violation(), next_no()), FakeCounselor(["네"]))
+    ticket = await service.begin(PATIENT, session.id, UTTERANCE)
+    # The lease refresh commits first; the final save is the next unit of work.
+    s.faults.fail(operation, skip=1 if operation == "commit" else 0)
+
+    with caplog.at_level(logging.WARNING, logger="openit.application"):
+        events = await collect(service.stream(ticket))
+
+    assert events == [Token("네"), failed(TurnErrorKind.INTERNAL, start)]
+    await assert_unchanged(s, session)
+    (error,) = await s.errors(session.id)  # the result's record, kept with the unlock
+    assert (error.turn_seq, error.kind) == (2, FailureKind.FORMAT_VIOLATION)
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert [logged_context(record) for record in errors] == [
+        (str(session.id), 2, "internal:RuntimeError")
+    ]
+
+
+async def test_refresh_failure_unlocks_and_yields_internal() -> None:
+    s = await Setup().open()
+    session = await s.put()
+    counselor = FakeCounselor()  # never called
+    service = s.service(counselor=counselor)
+    ticket = await service.begin(PATIENT, session.id, None)
+    s.faults.fail("refresh_lock")
+
+    events = await collect(service.stream(ticket))
+
+    assert events == [failed(TurnErrorKind.INTERNAL, session.state)]
+    assert counselor.calls == []
+    await assert_unchanged(s, session)
+
+
+async def test_malformed_event_cancels_run_and_yields_internal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s = await Setup().open()
+    session = await s.put()
+    engine_cancelled = asyncio.Event()
+
+    async def engine(
+        state: SessionState,
+        utterance: str | None,
+        ports: Ports,
+        emit: Callable[[Mapping[str, object]], None] | None = None,
+    ) -> TurnResult:
+        assert emit is not None
+        emit({"type": "model_error", "kind": "not a failure kind"})
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            engine_cancelled.set()
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(turns, "run_turn", engine)
+    service = s.service()
+
+    events = await collect(service.stream(await service.begin(PATIENT, session.id, None)))
+
+    assert events == [failed(TurnErrorKind.INTERNAL, session.state)]
+    assert engine_cancelled.is_set()
+    await assert_unchanged(s, session)
+    assert await s.errors(session.id) == []
+
+
+async def test_failed_cleanup_leaves_the_lease_and_still_yields_internal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    s = await Setup().open()
+    session = await s.put()
+    service = s.service(counselor=greeting_counselor())
+    ticket = await service.begin(PATIENT, session.id, None)
+    s.faults.fail("save_state")
+    s.faults.fail("unlock")
+
+    with caplog.at_level(logging.WARNING, logger="openit.application"):
+        events = await collect(service.stream(ticket))
+
+    assert events[-1] == failed(TurnErrorKind.INTERNAL, session.state)
+    stored = await s.stored(session.id)
+    assert stored.processing_token == ticket.token  # left for the stale-lease takeover
+    assert stored.state == session.state
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert [logged_context(record)[2] for record in errors] == [
+        "internal:RuntimeError",
+        "internal:RuntimeError",
+    ]

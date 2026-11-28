@@ -18,7 +18,7 @@ design §15.16): never an utterance, a reply or an exception message.
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Final, cast
 from uuid import UUID, uuid4
@@ -80,6 +80,21 @@ def _check_utterance(state: SessionState, utterance: str | None) -> None:
         raise InvalidUtterance("the utterance is empty")
 
 
+@dataclass
+class _Progress:
+    """How far one stream got: what its cleanup has to stop, release and keep."""
+
+    events: asyncio.Queue[Mapping[str, object]] = field(default_factory=asyncio.Queue)
+    run: asyncio.Task[TurnResult] | None = None
+    # Model-error records from the events; stored only when the run gives no result.
+    collected: list[ModelErrorRecord] = field(default_factory=list)
+    result: TurnResult | None = None
+    # The turn's last write (save or discard); once it has finished, it decides the turn.
+    final_write: asyncio.Task[bool] | None = None
+    # The lease was another request's before the run: nothing to release.
+    lease_lost: bool = False
+
+
 class TurnService:
     def __init__(
         self,
@@ -139,20 +154,15 @@ class TurnService:
     async def stream(self, ticket: TurnTicket) -> AsyncIterator[TurnEvent]:
         """The turn's events: maybe Waiting, then Tokens, then one Done or Failed.
 
-        When the consumer goes away (`aclose()`, or its task is cancelled), the turn is
-        discarded: the engine is cancelled, the lease is released and the model-error
-        records collected so far are saved; nothing more is yielded and the
-        GeneratorExit or CancelledError goes on.
+        Any error, the engine's or the storage's, ends the turn as Failed(INTERNAL)
+        after the lease is released (the safety net, design §7.8, §7.9). The stream
+        raises only when the consumer goes away (`aclose()`, or its task cancelled,
+        once or again and again): the turn is then discarded, the lease released and
+        the collected model-error records saved, and nothing more is yielded.
         """
         context = {"session_id": str(ticket.session_id), "turn_seq": ticket.turn_count + 1}
+        turn = _Progress()
         holds_slot = False
-        events: asyncio.Queue[Mapping[str, object]] = asyncio.Queue()
-        run: asyncio.Task[TurnResult] | None = None
-        # Model-error records from the events: stored only when the run gives no result.
-        collected: list[ModelErrorRecord] = []
-        # The turn's last write (save or discard). Once it has started, it decides the turn.
-        final_write: asyncio.Task[bool] | None = None
-        lease_lost = False
         try:
             if not self._slots.try_acquire():
                 yield Waiting()
@@ -160,25 +170,25 @@ class TurnService:
             holds_slot = True
             if not await self._refresh_lease(ticket):
                 # The lease is another request's now: nothing here to release or save.
-                lease_lost = True
+                turn.lease_lost = True
                 yield self._failed(context, TurnErrorKind.INTERNAL, ticket.state)
                 return
 
             loop = asyncio.get_running_loop()
             deadline: float | None = loop.time() + self._first_token_budget
-            run = asyncio.create_task(
-                run_turn(ticket.state, ticket.utterance, self._ports, events.put_nowait)
+            run = turn.run = asyncio.create_task(
+                run_turn(ticket.state, ticket.utterance, self._ports, turn.events.put_nowait)
             )
             streamed = False
             while True:
                 try:
-                    event = await _next_event(events, run, deadline, loop)
+                    event = await _next_event(turn.events, run, deadline, loop)
                 except TimeoutError:
                     # No first token within the budget (engine design 10.1).
                     await _stop(run)
-                    _collect_queued(events, collected)
-                    final_write = self._start(self._discard(ticket, collected))
-                    await asyncio.shield(final_write)
+                    _collect_queued(turn.events, turn.collected)
+                    turn.final_write = self._start(self._discard(ticket, turn.collected))
+                    await asyncio.shield(turn.final_write)
                     yield self._failed(context, TurnErrorKind.NO_RESPONSE, ticket.state)
                     return
                 if event is None:
@@ -187,23 +197,11 @@ class TurnService:
                     streamed, deadline = True, None
                     yield Token(cast(str, event["text"]))
                 elif event["type"] == "model_error":
-                    collected.append(_record_of(event))
+                    turn.collected.append(_record_of(event))
 
-            try:
-                result = run.result()
-            except Exception as error:
-                # The safety net: a program defect, not a model one (design §15.16).
-                _log.error(
-                    "turn failed",
-                    extra={**context, "error_kind": f"internal:{type(error).__name__}"},
-                )
-                final_write = self._start(self._discard(ticket, collected))
-                await asyncio.shield(final_write)
-                yield _failed_event(TurnErrorKind.INTERNAL, ticket.state)
-                return
-
-            final_write = self._start(self._save(ticket, result))
-            if not await asyncio.shield(final_write):
+            result = turn.result = run.result()
+            turn.final_write = self._start(self._save(ticket, result))
+            if not await asyncio.shield(turn.final_write):
                 # Another request took the lease over; this turn's result is dropped.
                 yield self._failed(context, TurnErrorKind.INTERNAL, ticket.state)
                 return
@@ -221,22 +219,62 @@ class TurnService:
                 yield Token(reply)
             yield Done(reply=reply, status=result.state.status)
         except (GeneratorExit, asyncio.CancelledError):
-            # The patient went away. Nothing is yielded from here on.
-            if final_write is None and not lease_lost:
+            # The patient went away. The cleanup task starts before any await, so a
+            # cancellation delivered again at every await (anyio's cancel scopes, which
+            # Starlette uses) cannot stop it; nothing is yielded from here on.
+            if turn.final_write is None and not turn.lease_lost:
                 _log.warning(
                     "turn discarded",
                     extra={**context, "error_kind": TurnErrorKind.CLIENT_DISCONNECTED.value},
                 )
-                if run is not None:
-                    await _stop(run)
-                    _collect_queued(events, collected)
-                final_write = self._start(self._discard(ticket, collected))
-            if final_write is not None:
-                await asyncio.shield(final_write)
+            await asyncio.shield(self._start_cleanup(ticket, turn, context))
             raise
+        except Exception as error:
+            # The safety net: a program or storage defect, not a model one (design §15.16).
+            await asyncio.shield(self._start_cleanup(ticket, turn, context))
+            _log.error(
+                "turn failed",
+                extra={**context, "error_kind": f"internal:{type(error).__name__}"},
+            )
+            yield _failed_event(TurnErrorKind.INTERNAL, ticket.state)
         finally:
             if holds_slot:
                 self._slots.release()
+
+    def _start_cleanup(
+        self, ticket: TurnTicket, turn: _Progress, context: Mapping[str, object]
+    ) -> asyncio.Task[bool]:
+        """Start the cleanup of a turn that ended early, as its own task, without awaiting."""
+        return self._start(self._clean_up(ticket, turn, context))
+
+    async def _clean_up(
+        self, ticket: TurnTicket, turn: _Progress, context: Mapping[str, object]
+    ) -> bool:
+        """Release the lease of a turn that ended early, keeping its model-error records.
+
+        A final write that finished decides the turn (ruling R10). Otherwise the run is
+        stopped and the lease is released with the records: the result's when the run
+        returned, else the collected events. A cleanup that fails itself is logged and
+        leaves the lease to go stale. Never raises.
+        """
+        try:
+            if turn.final_write is not None:
+                await asyncio.wait({turn.final_write})
+                if not turn.final_write.cancelled() and turn.final_write.exception() is None:
+                    return True
+            if turn.lease_lost:
+                return False
+            if turn.run is not None:
+                await _stop(turn.run)
+                _collect_queued(turn.events, turn.collected)
+            records = turn.collected if turn.result is None else turn.result.model_errors
+            return await self._discard(ticket, records)
+        except Exception as error:
+            _log.error(
+                "turn cleanup failed",
+                extra={**context, "error_kind": f"internal:{type(error).__name__}"},
+            )
+            return False
 
     async def _refresh_lease(self, ticket: TurnTicket) -> bool:
         """Renew the lease now that the slot is taken, so waiting never makes it stale."""
