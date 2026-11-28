@@ -231,7 +231,7 @@ interfaces (web, api)  ──▶  application  ──▶  domain
 │   ├── application/              유스케이스, 트랜잭션, 잠금, 대기열
 │   ├── adapters/                 db, llm, identity, questionnaire
 │   └── interfaces/               web(templates, static), api, ops
-├── tools/                        학습 데이터에서 문진표 데이터를 뽑는 도구
+├── tools/                        학습 데이터에서 topic·label 첫 값만 채우는 도구(문진표는 공식 양식에서 온다, Q81)
 ├── migrations/                   Alembic
 ├── deploy/                       compose.yaml, Caddyfile, keycloak realm, 설정 견본
 └── tests/                        unit, integration, e2e
