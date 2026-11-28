@@ -7,6 +7,7 @@ side. The secret is returned once by `issue`; it is never stored or logged. No s
 client id or secret goes into an exception message or a log line.
 """
 
+import asyncio
 import builtins
 import logging
 from datetime import datetime
@@ -52,37 +53,38 @@ class ApiKeyService:
         self._idp = idp
         self._clock = clock
         self._limit = limit
+        # `issue` and `cleanup` never overlap: cleanup would delete the client of a key
+        # whose row is not yet committed. `revoke` does not take it.
+        self._lock = asyncio.Lock()
+        self._compensations: set[asyncio.Task[None]] = set()
 
     async def issue(self, patient: PatientId, label: str) -> IssuedKey:
         label = label.strip()
         if not 1 <= len(label) <= LABEL_MAX_LENGTH:
             raise ValueError(f"the label must be 1 to {LABEL_MAX_LENGTH} characters")
-        try:
-            created = await self._idp.create_key_client(patient, label)
-        except IdentityProviderError as error:
-            raise IdentityUnavailable() from error
-        key = StoredApiKey(
-            client_id=created.client_id,
-            client_uuid=created.client_uuid,
-            owner_sub=patient,
-            label=label,
-            created_at=self._clock.now(),
-        )
-        try:
-            async with self._uow_factory() as uow:
-                stored = await uow.api_keys.add_if_under_limit(key, self._limit)
-                if stored:
-                    await uow.commit()
-        except Exception:
-            await self._delete_client_best_effort(created.client_uuid)
-            raise
-        if not stored:
+        async with self._lock:
             try:
-                await self._idp.delete_client(created.client_uuid)
-            except IdentityProviderError:
-                # The stray client is left for `cleanup`.
-                _log.warning("api key limit: the stray client was not deleted")
-            raise ApiKeyLimitReached()
+                created = await self._idp.create_key_client(patient, label)
+            except IdentityProviderError as error:
+                raise IdentityUnavailable() from error
+            key = StoredApiKey(
+                client_id=created.client_id,
+                client_uuid=created.client_uuid,
+                owner_sub=patient,
+                label=label,
+                created_at=self._clock.now(),
+            )
+            try:
+                async with self._uow_factory() as uow:
+                    stored = await uow.api_keys.add_if_under_limit(key, self._limit)
+                    if stored:
+                        await uow.commit()
+                if not stored:
+                    raise ApiKeyLimitReached()
+            except BaseException:
+                # Anything after the client exists, a cancellation included, undoes it.
+                await self._compensate(created.client_uuid)
+                raise
         return IssuedKey(
             client_id=key.client_id,
             secret=created.secret,
@@ -114,41 +116,48 @@ class ApiKeyService:
     async def cleanup(self) -> int:
         """Remove rows whose owner is gone and key clients that have no row. Returns how
         many items were removed; an item the provider fails on is skipped."""
-        removed = 0
-        async with self._uow_factory() as uow:
-            rows = await uow.api_keys.all()
-        for row in rows:
+        async with self._lock:
+            removed = 0
+            async with self._uow_factory() as uow:
+                rows = await uow.api_keys.all()
+            for row in rows:
+                try:
+                    if await self._idp.user_status(row.owner_sub) is not None:
+                        continue
+                    await self._idp.delete_client(row.client_uuid)
+                    async with self._uow_factory() as uow:
+                        await uow.api_keys.delete(row.client_id)
+                        await uow.commit()
+                    removed += 1
+                except IdentityProviderError as error:
+                    _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
             try:
-                if await self._idp.user_status(row.owner_sub) is not None:
+                clients = await self._idp.list_key_clients()
+            except IdentityProviderError as error:
+                _log.warning("api key cleanup could not list clients: %s", type(error).__name__)
+                return removed
+            async with self._uow_factory() as uow:
+                known = {key.client_id for key in await uow.api_keys.all()}
+            for client_id, client_uuid in clients:
+                if client_id in known:
                     continue
-                await self._idp.delete_client(row.client_uuid)
-                async with self._uow_factory() as uow:
-                    await uow.api_keys.delete(row.client_id)
-                    await uow.commit()
-                removed += 1
-            except IdentityProviderError as error:
-                _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
-        try:
-            clients = await self._idp.list_key_clients()
-        except IdentityProviderError as error:
-            _log.warning("api key cleanup could not list clients: %s", type(error).__name__)
+                try:
+                    await self._idp.delete_client(client_uuid)
+                    removed += 1
+                except IdentityProviderError as error:
+                    _log.warning("api key cleanup skipped a client: %s", type(error).__name__)
             return removed
-        async with self._uow_factory() as uow:
-            known = {key.client_id for key in await uow.api_keys.all()}
-        for client_id, client_uuid in clients:
-            if client_id in known:
-                continue
-            try:
-                await self._idp.delete_client(client_uuid)
-                removed += 1
-            except IdentityProviderError as error:
-                _log.warning("api key cleanup skipped a client: %s", type(error).__name__)
-        return removed
 
-    async def _delete_client_best_effort(self, client_uuid: str) -> None:
+    async def _compensate(self, client_uuid: str) -> None:
+        """Delete the client, shielded so a repeated cancel does not stop it. A failure
+        is logged by class name and swallowed; the caller re-raises the original error,
+        and a stray client is left for `cleanup`."""
+        task = asyncio.ensure_future(self._idp.delete_client(client_uuid))
+        self._compensations.add(task)
+        task.add_done_callback(self._compensations.discard)
         try:
-            await self._idp.delete_client(client_uuid)
-        except IdentityProviderError as error:
+            await asyncio.shield(task)
+        except (IdentityProviderError, asyncio.CancelledError) as error:
             _log.warning(
-                "api key issue: the stray client was not deleted: %s", type(error).__name__
+                "api key issue: the stray client was not awaited: %s", type(error).__name__
             )

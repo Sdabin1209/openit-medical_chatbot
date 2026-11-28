@@ -1,13 +1,16 @@
 """ApiKeyService issues, lists and revokes patient API keys, and compensates when the
 identity provider and our table disagree (phase 5 design §3.3, §7, §15.10)."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
 from openit.application.api_keys import ApiKeyService
 from openit.application.errors import ApiKeyLimitReached, ApiKeyNotFound, IdentityUnavailable
-from openit.domain.ports import UnitOfWorkFactory
+from openit.domain.ports import ApiKeyRepository, UnitOfWork, UnitOfWorkFactory
 from openit.domain.types import PatientId, StoredApiKey
 from tests.support.fake_identity import FakeIdentityProvider
 from tests.support.memory_uow import memory_uow_factory
@@ -74,42 +77,95 @@ async def test_limit_five_and_compensates() -> None:
     await setup.service.issue(BOB, "bob's own")
 
 
+class _GatedUow:
+    """A unit of work whose insert first runs `before` and then the real insert."""
+
+    def __init__(self, inner: UnitOfWork, before: Callable[[], Awaitable[None]]) -> None:
+        self._inner = inner
+        self._before = before
+
+    @property
+    def api_keys(self) -> ApiKeyRepository:
+        real = self._inner.api_keys
+        before = self._before
+
+        class Repo:
+            def __getattr__(self, name: str) -> object:
+                return getattr(real, name)
+
+            async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
+                await before()
+                return await real.add_if_under_limit(key, limit)
+
+        return cast(ApiKeyRepository, Repo())
+
+    async def commit(self) -> None:
+        await self._inner.commit()
+
+    async def __aenter__(self) -> "_GatedUow":
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._inner.__aexit__(*exc)
+
+
+def _gated(setup: Setup, before: Callable[[], Awaitable[None]]) -> ApiKeyService:
+    real = setup.factory
+    factory = lambda: cast(UnitOfWork, _GatedUow(real(), before))  # noqa: E731
+    return ApiKeyService(factory, setup.idp, FixedClock())
+
+
 async def test_insert_failure_deletes_client() -> None:
     setup = Setup()
 
     class Boom(Exception):
         pass
 
-    class FailingUow:
-        def __init__(self, inner: object) -> None:
-            self._inner = inner
+    async def fail() -> None:
+        raise Boom()
 
-        def __getattr__(self, name: str) -> object:
-            return getattr(self._inner, name)
-
-        @property
-        def api_keys(self) -> object:
-            class Repo:
-                async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
-                    raise Boom()
-
-            return Repo()
-
-        async def __aenter__(self) -> "FailingUow":
-            await self._inner.__aenter__()  # type: ignore[attr-defined]
-            return self
-
-        async def __aexit__(self, *exc: object) -> None:
-            await self._inner.__aexit__(*exc)  # type: ignore[attr-defined]
-
-    real = setup.factory
-    service = ApiKeyService(
-        lambda: FailingUow(real()),  # type: ignore[arg-type,return-value]
-        setup.idp,
-        FixedClock(),
-    )
     with pytest.raises(Boom):
-        await service.issue(ALICE, "laptop")
+        await _gated(setup, fail).issue(ALICE, "laptop")
+    assert await setup.clients() == []
+    assert await setup.rows() == []
+
+
+async def test_cleanup_waits_for_in_flight_issue() -> None:
+    setup = Setup()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        entered.set()
+        await release.wait()
+
+    service = _gated(setup, hold)
+    issuing = asyncio.create_task(service.issue(ALICE, "laptop"))
+    await entered.wait()
+    cleaning = asyncio.create_task(service.cleanup())
+    await asyncio.sleep(0.01)
+    assert not cleaning.done()
+    release.set()
+    issued = await issuing
+    assert await cleaning == 0
+    assert [row.client_id for row in await setup.rows()] == [issued.client_id]
+    assert [client_id for client_id, _ in await setup.clients()] == [issued.client_id]
+
+
+async def test_cancel_during_issue_deletes_client() -> None:
+    setup = Setup()
+    entered = asyncio.Event()
+
+    async def hang() -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    issuing = asyncio.create_task(_gated(setup, hang).issue(ALICE, "laptop"))
+    await entered.wait()
+    assert len(await setup.clients()) == 1
+    issuing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await issuing
     assert await setup.clients() == []
     assert await setup.rows() == []
 
