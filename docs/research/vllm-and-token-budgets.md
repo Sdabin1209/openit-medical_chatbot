@@ -1,5 +1,7 @@
 # vLLM 서빙과 토큰 예산 검증 노트 (openit 3단계용)
 
+> **채택 값은 3단계 설계 §11을 따른다.** 아래 권장 중 몇은 설계 검토에서 바뀌었다. 채택 값은 SDK 시간 초과 읽기 60초·연결 5초(Task 5 판정), `--max-model-len` A 5120·B 4096(§11.1), B `max_tokens` 152(§11.8), `prompt_tokens` 경고 기준 4,320·3,944(§11.1), 형식 위반은 읽기 실패만(§11.8)이다. 정본은 `docs/superpowers/specs/2026-11-29-phase3-model-adapters-design.md` §11이다. 아래 조사 내용과 실측은 그대로 두었다.
+
 - 조사일: 2026-11-29. 대상 버전은 **vLLM 0.34.0**(PyPI 최신, GitHub 릴리스 `v0.34.0` 2026-11-16 공개, prerelease 아님)과 **openai 3.60.0**(PyPI 최신)이다.
 - 환경: 저장소 밖 `/tmp/vllm-probe/`. `.venv`에는 tokenizers 0.23.3, jinja2 3.1.6, openai 3.60.0, respx 0.23.1, starlette, uvicorn을, `vllm-venv`에는 `vllm==0.34.0`(torch 2.14.0+cu130, xgrammar 0.2.8, huggingface_hub 2.5.0, transformers 5.22.2)을 깔았다. Python은 모두 `-I`로 돌렸다. 스크립트는 `/tmp/vllm-probe/scripts/{measure,probe,think,order,fake}.py`에 있다.
 - 실행 GPU는 이 PC의 **RTX 4070 SUPER(12 GB)**다. 24 GB GPU는 없어서, 두 서버를 한 GPU에 함께 띄우는 것은 실측하지 못했다(아래 4절은 산술값이다).

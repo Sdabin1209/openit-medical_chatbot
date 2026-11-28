@@ -53,11 +53,11 @@
 | user 내용 | `json.dumps(AInput, sort_keys=True, ensure_ascii=False)` | `json.dumps(B 입력, sort_keys=True, ensure_ascii=False)` |
 | `chat_template_kwargs` | `{"enable_thinking": false}` | 같음 |
 | 생성 설정 | 요청에 넣지 않음(모델 폴더 값 0.6, 0.95, 20이 쓰임) | 같음 |
-| `max_tokens` | 800 [R] | 150 = ceil(1.5 × 학습 최대 100) [R, vLLM 노트 실측] |
+| `max_tokens` | 800 [R] | 150 = ceil(1.5 × 학습 최대 100) [R, vLLM 노트 실측] (→ §11.8: 152 = ceil(1.5 × (100 + EOS 1))) |
 | 구조화 출력 | 7장 스키마 | 없음 |
 
 - **system 문장 [D]:** 학습 데이터의 모든 행에서 같은 문장이고, 모델을 부르는 실행 환경의 일부다. 내용을 바꾸지 않는다. A 문장에는 next_item 규칙이 들어 있지만, 학습 조건이므로 그대로 둔다(엔진은 next_item을 무시한다, Q75).
-  - 저장소 `src/openit/adapters/llm/prompts/interpreter.txt`·`counselor.txt`에 둔다.
+  - 저장소 `src/openit/adapters/llm/prompts/interpreter.txt`·`counselor.txt`에 둔다. (→ §11.3: `src/` 밖 `model-prompts/national-health-screening-1118/interpreter.txt`·`counselor.txt`, 위치는 설정 값)
   - 데이터 시험이 학습 데이터 system 문장과 같은지 확인한다.
   - 이 문장은 모델 쌍에 딸린 것이다. 다른 모델 쌍으로 바꿀 때 함께 바꾼다(§1, Q12).
 - **직렬화 [D, 엔진 설계 10.9]:** 키 순서는 입력의 모양이다. 바이트 일치를 요구하는 것은 아니다.
@@ -72,22 +72,22 @@
 
 | 결과 | 판정 |
 |---|---|
-| `finish_reason == "length"`, 또는 JSON·Pydantic 읽기 실패 | `InterpreterError(FORMAT_VIOLATION, raw)` [R §5 "읽기 실패(사실상 길이 상한으로 끊김)"] |
-| `APIStatusError` | `InterpreterError(SERVER_ERROR, raw=None)` |
+| `finish_reason == "length"`, 또는 JSON·Pydantic 읽기 실패 | `InterpreterError(FORMAT_VIOLATION, raw)` [R §5 "읽기 실패(사실상 길이 상한으로 끊김)"] (→ §11.8: 읽기 실패만 형식 위반이다. `length`여도 읽히면 성공) |
+| `APIStatusError` | `InterpreterError(SERVER_ERROR, raw=None)` (→ §11.9: 연결 오류가 아닌 모든 `openai.APIError`와 `choices`가 빈 응답도 SERVER_ERROR) |
 | `APIConnectionError`(`APITimeoutError` 포함) | `InterpreterError(NO_RESPONSE)` |
 | 그 밖 | 성공, `(AOutput, raw)` |
 
 - 읽기는 `AOutput.model_validate_json(raw)` 하나다. 고쳐 쓰지 않는다.
-- `usage.prompt_tokens`가 1,248을 넘으면 표준 `logging`으로 경고한다. 그 이상이면 vLLM이 출력 상한을 조용히 줄이기 때문이다(vLLM 노트). 구조화 로그 설정은 4단계 몫이다.
+- `usage.prompt_tokens`가 1,248을 넘으면(→ §11.1: 4,320 = 5120 − 800) 표준 `logging`으로 경고한다. 그 이상이면 vLLM이 출력 상한을 조용히 줄이기 때문이다(vLLM 노트). 구조화 로그 설정은 4단계 몫이다.
 
 **6.2 `VllmCounselor`(Counselor 포트)**
-- 생성자: `client`, `model`, `system_prompt`, `max_tokens: int = 150`
+- 생성자: `client`, `model`, `system_prompt`, `max_tokens: int = 150` (→ §11.8: 152)
 - `stream(b_input)`은 조각마다 `delta.content`를 내보낸다.
-  - 마지막 `finish_reason == "length"`면 `CounselorError(TRUNCATED)`다.
+  - 마지막 `finish_reason == "length"`면 `CounselorError(TRUNCATED)`다. (→ §11.9: `stop`과 `length`가 아닌 값은 내용을 다 낸 뒤 SERVER_ERROR)
   - 시작 전 `APIStatusError`는 SERVER_ERROR다.
-  - `APIConnectionError`는 NO_RESPONSE다.
+  - `APIConnectionError`는 NO_RESPONSE다. (→ §11.2: 첫 토큰 전이면 NO_RESPONSE, 첫 토큰 뒤면 SERVER_ERROR)
   - 스트림 도중 `APIError`는 SERVER_ERROR다.
-- `prompt_tokens` 경고 기준은 874다.
+- `prompt_tokens` 경고 기준은 874다. (→ §11.1: 3,944 = 4096 − 152)
 
 **6.3 `TimedCounselor`(래퍼, Counselor 포트) [R Q73, 엔진 설계 10.1]**
 - 생성자: `inner: Counselor`, `after_first_token_seconds: float = 30.0`
@@ -100,8 +100,8 @@
   - `next_item`: 문항 ID와 END
   - `targets`: 칸 키 배열
   - `values`: 칸마다 `{key: 그 칸, value: 그 칸의 값 종류(boolean, integer, number, 선택지 코드 enum) 또는 null, precision, status, save}`를 `anyOf`로 묶은 배열
-  - `status`: A 지시문의 7개
-  - `precision`: 학습 데이터의 exact, approximate, unspecified [D, 모델 어휘]
+  - `status`: A 지시문의 7개 (→ §11.5: 문자열, 열거하지 않음)
+  - `precision`: 학습 데이터의 exact, approximate, unspecified [D, 모델 어휘] (→ §11.5: 문자열, 열거하지 않음)
 - `note`와 `reason`은 문자열이다. 허용 목록이 정해져 있지 않다.
 - 필수는 `action`, `next_item`, `values`다. `additionalProperties: false`다.
 - 속성 순서는 사전순이다. 학습 출력 키 순서가 사전순이기 때문이다(vLLM 노트, 모양).
@@ -125,8 +125,9 @@
 ## 8. 배포 값(7단계가 쓴다)
 
 - 플래그
-  - A: `--max-model-len 2048 --served-model-name openit-a --gpu-memory-utilization 0.45`
-  - B: `--max-model-len 1024 --served-model-name openit-b --gpu-memory-utilization 0.45`
+  - A: `--max-model-len 5120 --served-model-name openit-a --gpu-memory-utilization 0.45`
+  - B: `--max-model-len 4096 --served-model-name openit-b --gpu-memory-utilization 0.45`
+  - `--max-model-len`은 Q26 최악값(환자 말 1,000자)에 맞춘 §11.1의 값이다.
 - 양자화 플래그는 주지 않는다. `--generation-config`는 기본값으로 둔다.
 - 안전망으로 `--default-chat-template-kwargs '{"enable_thinking": false}'`와 `--structured-outputs-config.backend xgrammar`를 준다.
 - 가중치: `--revision <커밋 sha>`, `HF_TOKEN`은 비밀값이다. `HF_HOME`과 `VLLM_CACHE_ROOT`는 영구 볼륨에 둔다. 다시 띄울 때는 `HF_HUB_OFFLINE=1`과 같은 sha를 쓴다. 로컬 경로도 받는다 [R Q17].
@@ -141,10 +142,10 @@
 | 스키마 대 학습 데이터 | A 학습 출력 전부가 스키마를 통과하는지(`jsonschema`로 검사) | `dataset` |
 | system 문장 | 저장소의 두 문장이 학습 데이터의 system 문장과 같은지 | `dataset` |
 | A 어댑터 | 가짜 서버로 확인한다. 성공, length, 깨진 JSON, 500, 연결 안 됨. 요청 본문(enable_thinking, 생성 설정 없음, max_tokens 800, response_format, 직렬화)도 본다 | 기본 |
-| B 어댑터 | 가짜 서버로 확인한다. 조각 순서, length → TRUNCATED, 500, 스트림 중 오류, 연결 안 됨, max_tokens 150 | 기본 |
+| B 어댑터 | 가짜 서버로 확인한다. 조각 순서, length → TRUNCATED, 500, 스트림 중 오류, 연결 안 됨, max_tokens 150 (→ §11.8: 152) | 기본 |
 | 30초 래퍼 | 짧게 줄인 시간으로 확인한다. 첫 토큰 뒤 초과면 TIMEOUT_AFTER_FIRST_TOKEN, 첫 토큰 전 지연은 재지 않음 | 기본 |
 | 엔진 + 어댑터 | 가짜 서버 위에서 `run_turn` 두 턴(첫 턴, 보통 턴)을 돈다 | 기본 |
-| 실제 모델 | `OPENIT_VLLM_A_URL`과 `OPENIT_VLLM_B_URL`이 있을 때만 돈다. 실제 A·B로 첫 턴과 보통 턴 하나 | `e2e` |
+| 실제 모델 | `OPENIT_VLLM_A_URL`과 `OPENIT_VLLM_B_URL`이 있을 때만 돈다. 실제 A·B로 첫 턴과 보통 턴 하나. 모델 이름은 `OPENIT_VLLM_A_MODEL`·`OPENIT_VLLM_B_MODEL`(기본 `openit-a`·`openit-b`, 8장) | `e2e` |
 
 ## 10. 빌더에게 남긴 것
 
@@ -185,3 +186,7 @@
    - 형식 위반은 **읽기 실패만**이다 [R §5]. `finish_reason == "length"`여도 읽기에 성공하면 성공이다.
    - 6.4의 "숫자 범위" 예는 칸끼리의 규칙이 아니라, 허용 목록에 들지 않는 규칙이라서 넣지 않는 것이다.
    - `max_retries=0`은 어댑터가 받은 클라이언트에 `with_options(max_retries=0)`로 강제한다.
+9. **최종 검토 뒤 판정(2026-11-29, 진행 기록의 Ruling) [R Q20, Q54]**
+   - 두 어댑터는 따로 나누지 않은 모든 `openai.APIError`를 SERVER_ERROR로 바꾼다. A 응답에 `choices`가 없어도 SERVER_ERROR다. 그 밖의 예외는 프로그램 결함이므로 그대로 올라가고, 4단계 턴 실행기가 모두 받는다.
+   - B의 `finish_reason`은 `stop`이면 성공, `length`면 TRUNCATED, 그 밖의 값(vLLM 0.34의 `abort`)이면 내용을 다 낸 뒤 SERVER_ERROR다. 서버가 끊은 일부 답은 상담원의 답이 아니다. A는 §5대로 읽기만 본다.
+   - SDK 호출 정책(`max_retries=0`, 읽기 60초, 연결 5초)은 `adapters/llm/client_policy.py` 한 곳에 둔다.
