@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import TypedDict
 
 import pytest
@@ -159,10 +160,58 @@ def test_reask_builds_ask_and_a_new_pending() -> None:
     ask = BOOK.ask("VAGUE_QUANTITY", (YEARS, "Q4_1.period"))
     assert b_input["ask"] == ask
     assert b_input["reason"] == "VAGUE_QUANTITY"
-    # A target without an AValue gets MISSING, the A system prompt's status for it.
-    assert pending == PendingReask(
-        item_id="Q4_1", fields={YEARS: "MISSING", "Q4_1.period": "UNCLEAR"}, ask=ask
+    # Only the status A gave goes into the pending re-ask (design 10.2).
+    assert pending == PendingReask(item_id="Q4_1", fields={"Q4_1.period": "UNCLEAR"}, ask=ask)
+
+
+def test_pending_fields_only_from_a_values() -> None:
+    # A target without an AValue is absent; an AValue that is not a target is too.
+    output = a_output(
+        Action.REASK,
+        a_value(YEARS, None, save=False, status="UNCLEAR"),
+        a_value("Q4.answer", True),
+        targets=(YEARS, "Q4_1.period"),
+        reason="MISSING",
     )
+    _, pending = _build(output)
+    assert pending is not None
+    assert pending.fields == {YEARS: "UNCLEAR"}
+    _, pending = _build(a_output(Action.REASK, targets=(YEARS,), reason="MISSING"))
+    assert pending is not None
+    assert pending.fields == {}
+
+
+class _NoKnownBook(DataPhraseBook):
+    """The real phrase book, except that rendering `known` fails."""
+
+    def known(self, values: Sequence[ValueOut]) -> str:
+        raise PhraseRenderError("known must not be rendered here")
+
+
+def test_confirm_does_not_render_known() -> None:
+    # CONFIRM and a limit skip send known="", so known is never rendered for them.
+    book = _NoKnownBook(LOADED)
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True, YEARS: 10}, closed=frozenset({"Q4"}))
+    output = a_output(
+        Action.CONFIRM,
+        a_value("Q4_1.period", "long"),
+        a_value(YEARS, 20, save=False, status="CONFLICT"),
+        targets=(YEARS,),
+        reason="CONFLICT_WITH_PREVIOUS",
+    )
+    for limit_skip, next_item in ((False, "Q4_1"), (True, "Q7_1")):
+        b_input, _ = build_b_input(
+            session,
+            output,
+            values_to_save(output),
+            next_item,
+            limit_skip,
+            "Q4_1" if limit_skip else None,
+            UTTERANCE,
+            book,
+            MINI,
+        )
+        assert b_input["known"] == ""
 
 
 def test_confirm_builds_previous_and_current_and_a_new_pending() -> None:

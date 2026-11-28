@@ -31,8 +31,6 @@ LIMIT_ACTION: Final = Action.SKIP.value
 LIMIT_REASON: Final = "LIMIT_REACHED"
 # A's precision code for an approximate value; the phrase book marks it.
 APPROXIMATE: Final = "approximate"
-# The status of a target A gave no value for (the A system prompt's status vocabulary).
-MISSING: Final = "MISSING"
 
 _SAME: Final = "SAME"
 _NEXT: Final = "NEXT"
@@ -97,7 +95,6 @@ def build_b_input(
     targets = output.targets or ()
     topic_item = _topic_item(turn_start, output, saved_now, questionnaire)
     b_input: dict[str, object] = {
-        "known": book.known([_value_out(value) for value in saved_now]),
         "next": _next(next_item, same=not limit_skip and output.action in _ASKING_AGAIN, book=book),
         "topic": book.topic(topic_item),
         "user_utterance": utterance,
@@ -113,6 +110,11 @@ def build_b_input(
         return b_input, None
 
     b_input["action"] = output.action.value
+    if output.action is Action.CONFIRM:
+        # Design 10.4: CONFIRM carries the values in previous and current, not `known`.
+        b_input["known"] = ""
+    else:
+        b_input["known"] = book.known([_value_out(value) for value in saved_now])
     if output.action in _HOLDING:
         b_input.update(hold=book.label(topic_item), reason=reason)
         return b_input, None
@@ -137,9 +139,9 @@ def build_b_input(
     if output.action is Action.CONFIRM:
         previous = book.previous(reason, targets, turn_start.saved)
         current = book.current(targets, [_value_out(v) for v in output.values])
-        # Design 10.4: CONFIRM carries the values in previous and current, not `known`.
-        b_input.update(known="", previous=previous, current=current)
-    fields = {target: _status_of(target, output.values) for target in targets}
+        b_input.update(previous=previous, current=current)
+    # Only the statuses A gave its targets' values (design 10.2); the engine makes none up.
+    fields = {value.key: value.status for value in output.values if value.key in targets}
     pending = PendingReask(
         item_id=next_item, fields=fields, ask=ask, previous=previous, current=current
     )
@@ -182,11 +184,6 @@ def _item_of(field_key: str, questionnaire: Questionnaire) -> str:
 
 def _value_out(value: AValue) -> ValueOut:
     return ValueOut(key=value.key, value=value.value, approximate=value.precision == APPROXIMATE)
-
-
-def _status_of(target: str, values: Sequence[AValue]) -> str:
-    """The status A gave the target's value, or MISSING when A gave it none."""
-    return next((value.status for value in values if value.key == target), MISSING)
 
 
 def counselor_input_node(state: CounselorInputIn, runtime: Runtime[Ports]) -> CounselorInputOut:
