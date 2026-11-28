@@ -3,8 +3,9 @@
 Copied from docs/research/national-screening-form-2026.md ([별지 제1호 서식]).
 Q1 and Q2 are one numbered table each on the form; every disease row is its own
 item here, numbered with the table's number and named by the disease (design §6).
-The known differences from the form are in storage, branching and two added
-fields, not in item numbers, sentences or choices (Q81). EXPECTED_ITEMS matches
+The known differences from the form are in storage, branching and four added
+fields (amount and unit for Q7_1 and Q7_2), not in item numbers, sentences or
+choices (Q81). EXPECTED_ITEMS matches
 the form exactly; EXPECTED_CHOICES does too, except for the two
 beverage-unspecified unit fields noted there.
 """

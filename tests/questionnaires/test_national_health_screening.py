@@ -334,22 +334,13 @@ def test_extracted_tables_cover_the_body_items(
 
 
 @pytest.mark.dataset
-def test_q7_drinking_condition_assumption(dataset_dir: Path) -> None:
-    """The training data pairs Q7.frequency with `Q7.does_not_drink = false` (design
-    §6, §11): every output that first saves Q7.frequency also saves does_not_drink
-    false, and every output that saves it again finds false already saved."""
-    first = again = 0
-    for split in SPLITS:
-        for a_in, a_out in _a_rows(dataset_dir, split):
-            saved = {v["key"]: v["value"] for v in a_out.get("values") or [] if v["save"]}
-            if "Q7.frequency" not in saved:
-                continue
-            state = a_in["state"]
-            if "Q7.frequency" in state:
-                again += 1
-                assert state["Q7.does_not_drink"]["value"] is False, a_in
-            else:
-                first += 1
-                assert saved.get("Q7.does_not_drink") is False, a_out
-    assert first > 0
-    assert again > 0
+def test_phrase_reasons_are_trained_reasons(dataset_dir: Path, loaded: LoadedQuestionnaire) -> None:
+    """Every reason the phrases name (ask_by_reason, compare_items) is a reason model
+    A was trained to output. The training data is the model's vocabulary here."""
+    phrases = loaded.phrases
+    named = set(phrases.compare_items)
+    for field_phrases in phrases.fields.values():
+        named.update(field_phrases.ask_by_reason)
+    assert named
+    trained = {a_out["reason"] for _, a_out in _a_rows(dataset_dir, "train") if a_out.get("reason")}
+    assert named <= trained, sorted(named - trained)
