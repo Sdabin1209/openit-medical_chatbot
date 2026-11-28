@@ -201,7 +201,14 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 
 ## 10. 추출 도구
 
-- `uv run python tools/extract_phrase_tables.py --out questionnaires/national-health-screening/phrase-tables.yaml`. 학습 데이터 위치는 `OPENIT_DATASET_DIR`로 받는다.
+- 명령:
+  ```
+  OPENIT_DATASET_DIR=<학습 데이터 디렉터리> uv run python tools/extract_phrase_tables.py \
+    --out questionnaires/national-health-screening/phrase-tables.yaml \
+    --url https://openit.local/fhir/Questionnaire/national-health-screening \
+    --version 1.0.0
+  ```
+  학습 데이터 위치는 `OPENIT_DATASET_DIR`로 받는다(없으면 종료 코드 2). `--url`과 `--version`은 표 첫머리의 `questionnaire`에 들어가며, 본체와 같아야 불러와진다(7장).
 - train만 읽어 표를 만든다(문구 분석과 같다). 결과는 결정적이어야 한다. 같은 입력이면 바이트까지 같은 출력을 내고, 키는 정렬한다.
 - 문구 분석의 `/tmp/openit-phrase/build.py`는 탐색용 참고일 뿐이다. 도구는 시험을 먼저 쓰며 새로 만든다.
 
