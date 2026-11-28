@@ -1,0 +1,16 @@
+questionnaire:
+  url: https://openit.local/fhir/Questionnaire/mini
+  version: 1.0.0
+items:
+  Q4:
+    topic: 흡연
+    question: 현재 담배를 피우십니까?
+    label: 흡연 여부
+  Q4_1:
+    topic: 흡연 기간
+    question: 흡연 기간은 몇 년입니까?
+    label: 흡연 기간
+  Q7_1:
+    topic: 음주량
+    question: 술 종류별로 한 번에 얼마나 드십니까?
+    label: 한 번 음주량

@@ -1,0 +1,47 @@
+questionnaire:
+  url: https://openit.local/fhir/Questionnaire/mini
+  version: 1.0.0
+join: ", "
+item_prefix: "{{ item.label }}: "
+approximate_suffix: 쯤
+reference_items:
+  Q4_1: [Q4]
+item_vars:
+  Q4_1:
+    thing: 담배
+beverages:
+  soju: 소주
+units:
+  glass: 잔
+  bottle: 병
+fields:
+  "*.answer":
+    render: '{{ "담배를 피움" if value else "담배를 피우지 않음" }}'
+    display: '{{ "예" if value else "아니오" }}'
+  "*.years":
+    render: "{{ n | num }}년"
+    display: "{{ n | num }}년"
+    approximate_suffix: true
+    ask:
+      "MISSING|UNCLEAR_TARGET": "{{ item.vars.thing | josa('을/를') }} 몇 년 피우셨습니까?"
+  "Q7_1[*].amount":
+    render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}"
+    display: "{{ beverage }} {{ n | num }}"
+    pair: unit
+    pair_from_saved: true
+    ask:
+      MISSING: "{{ beverage | josa('을/를') }} {{ n | num_josa('이/가') }} 몇 {{ unit_name }}입니까?"
+  "Q7_1[*].unit":
+    render: "{{ unit_name }}"
+    display: "{{ unit_name }}"
+  "Q7_1.amount":
+    render: "{{ value | num }}"
+    display: "{{ value | num }}"
+ask_sets:
+  - reasons: [MISSING]
+    fields: ["Q7_1[*].amount", "Q7_1[*].unit"]
+    text: "{{ beverage }}을 몇 잔 드십니까?"
+hold_overrides:
+  Q7_1:
+    - fields: ["Q7_1[*].amount"]
+      text: "{{ beverage }} 양은 보류합니다."
