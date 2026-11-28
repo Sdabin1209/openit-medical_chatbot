@@ -163,6 +163,11 @@ run_turn(state, utterance | None, ports)
 - 세지 않는 실패면 그대로 둔다.
 - 그 밖의 상태 변경은 모두 버린다.
 
+**6.9 `record_unbuildable`: UNBUILDABLE 기록(Q64, 10.8)**
+- 6.3, 6.4, 6.6이 UNBUILDABLE로 끝나면 이 노드를 거쳐 6.8로 간다.
+- 쓸 수 없었던 A 출력 원문과 그 출력이 답한 A 입력으로 `ModelErrorRecord`를 만든다. 첫 턴에는 A 입력과 출력이 없으므로 원문은 없고 모델 입력은 빈 객체다.
+- 기록은 상태(`model_errors`)와 사용자 정의 스트림 이벤트로 함께 내보낸다(10.1).
+
 ## 7. 포트(`openit/domain/ports.py`)
 
 | 포트 | 인터페이스 | 어댑터 |

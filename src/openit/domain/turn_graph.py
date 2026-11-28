@@ -5,11 +5,10 @@ from collections.abc import Callable, Mapping
 from functools import cache
 from typing import Annotated, Any, Literal, Protocol, TypedDict, cast
 
-from langgraph.config import get_stream_writer
 from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from openit.domain.ports import PhraseRenderError, Ports
 from openit.domain.turn.account_failure import (
@@ -21,10 +20,10 @@ from openit.domain.turn.apply_values import ApplyValuesIn, apply_values_node
 from openit.domain.turn.counsel import CounselIn, counsel_node
 from openit.domain.turn.counselor_input import CounselorInputIn, counselor_input_node
 from openit.domain.turn.count_reasks import CountReasksIn, count_reasks_node
-from openit.domain.turn.events import model_error_event
 from openit.domain.turn.interpret import InterpretIn, interpret_node
 from openit.domain.turn.interpreter_input import InterpreterInputIn, interpreter_input_node
 from openit.domain.turn.next_item import NextItemIn, next_item_node
+from openit.domain.turn.record_unbuildable import RecordUnbuildableIn, record_unbuildable_node
 from openit.domain.types import (
     AInput,
     AOutput,
@@ -110,27 +109,6 @@ def _unbuildable_on_render_error[In](
             return _unbuildable()
 
     return guarded
-
-
-class RecordUnbuildableIn(BaseModel):
-    """A's input and output of the turn; the first turn has neither."""
-
-    model_config = ConfigDict(frozen=True)
-
-    a_input: AInput | None = None
-    a_output_raw: str | None = None
-
-
-def record_unbuildable_node(state: RecordUnbuildableIn) -> dict[str, object]:
-    """The model-error record of an unbuildable turn: A's output that could not be used and
-    the input it answered (design 10.8), written to the state and the stream (10.1)."""
-    record = ModelErrorRecord(
-        kind=FailureKind.UNBUILDABLE,
-        raw_output=state.a_output_raw,
-        model_input=state.a_input.model_dump(mode="json") if state.a_input is not None else {},
-    )
-    get_stream_writer()(model_error_event(record))
-    return {"model_errors": [record]}
 
 
 # --- Routers --------------------------------------------------------------------------
