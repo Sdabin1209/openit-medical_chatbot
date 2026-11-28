@@ -194,11 +194,12 @@ run_turn(state, utterance | None, ports)
 이 장이 위 장들과 어긋나면 이 장을 따른다.
 
 1. **한 턴 시간 예산은 application이 잰다 [D, 전체 설계 §7과 일치].**
-   - 20초는 턴 시작부터 B의 첫 토큰 이벤트까지, 30초는 첫 토큰부터 끝까지다. application이 `astream`을 `asyncio.timeout`으로 감싸 잰다.
-   - 넘으면 그래프 실행을 취소하고 NO_RESPONSE(세지 않음) 또는 TIMEOUT_AFTER_FIRST_TOKEN(셈)으로 처리한다.
+   - 20초는 턴 시작부터 B의 첫 토큰 이벤트까지, 30초는 첫 토큰부터 끝까지다.
+   - 20초: application이 `astream`을 `asyncio.timeout`으로 감싸 잰다. 넘으면 그래프 실행을 취소하고 NO_RESPONSE(세지 않음)로 처리한다.
+   - 30초: application이 `Counselor` 포트를 감싸는 래퍼 안에서 첫 토큰부터 잰다. 넘으면 래퍼가 `CounselorError(TIMEOUT_AFTER_FIRST_TOKEN)`(셈)을 낸다. 그래프는 취소하지 않는다. `counsel` 노드가 이 실패를 다른 B 실패처럼 받아, 그때까지 나온 상담원 말과 B 입력으로 `ModelErrorRecord`를 남기고 턴을 버린다 [R §5 "원래 출력, 그때의 모델 입력", Q72]. 그래프를 취소하면 B 입력이 기록에 남지 않기 때문이다.
    - 실패 세기 규칙은 도메인 공용 함수 `account_failure(state, failure) -> SessionState` 하나다. 그래프와 application이 같은 함수를 쓴다(공용 순수 함수 모듈, 바로잡기 §9.4).
    - 취소되어도 기록을 잃지 않도록, 노드는 `ModelErrorRecord`를 생길 때마다 사용자 정의 스트림 이벤트(`{"type": "model_error", ...}`)로도 내보낸다. application이 이벤트를 모은다.
-   - 포트 구현(3단계)이 알리는 것은 서버 실패, 연결 안 됨, 잘림뿐이다.
+   - 포트 구현(3단계)이 알리는 것은 서버 실패, 연결 안 됨, 잘림뿐이다. 첫 토큰 뒤 시간 초과는 위의 application 래퍼만 알린다.
 2. **A 입력 state에는 되묻는 중인 칸도 넣는다 [D, Q80 모양].** 학습 데이터 state의 내용 종류는 둘이다. 하나는 저장 값(`ANSWERED`, 값)이고, 다른 하나는 직전 REASK의 대상 칸(그때 A가 준 status, `value: null`)이다. 이것은 A 자신의 출력을 옮기는 것이라 해석이 아니다. `PendingReask`에 대상 칸과 그 status를 함께 둔다.
 3. **모양 시험의 기준 [D].**
    - 학습 표본은 한 턴짜리다. 그래서 스냅숏은 A 입력에서 다음처럼 만든다.

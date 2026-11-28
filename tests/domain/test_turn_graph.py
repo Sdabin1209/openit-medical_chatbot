@@ -242,6 +242,27 @@ async def test_truncated_counted() -> None:
 
 
 @pytest.mark.asyncio
+async def test_timeout_after_first_token_counted() -> None:
+    """The application's Counselor wrapper raises this kind once the 30 s budget after the
+    first token runs out (design 10.1); counsel records the partial reply and B's input."""
+    start = _q4_session()
+    timeout = CounselorError(FailureKind.TIMEOUT_AFTER_FIRST_TOKEN)
+    result, _, counselor, events = await _turn(start, (_next_no(),), (["앞", "부분", timeout],))
+
+    _failed(result, start, FailureKind.TIMEOUT_AFTER_FIRST_TOKEN)
+    assert result.state.failure_streak == 1
+    assert result.state.saved == {}  # the turn is thrown away (Q72)
+    assert result.state.current_item == "Q4"
+    record = ModelErrorRecord(
+        kind=FailureKind.TIMEOUT_AFTER_FIRST_TOKEN,
+        raw_output="앞부분",
+        model_input=dict(counselor.calls[0]),
+    )
+    assert result.model_errors == (record,)
+    assert events == [token_event("앞"), token_event("부분"), model_error_event(record)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "output",
     [
