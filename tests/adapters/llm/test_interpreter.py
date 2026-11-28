@@ -1,6 +1,7 @@
 import json
 import logging
 import socket
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -81,6 +82,10 @@ def test_dump_model_input_sorted_and_unescaped() -> None:
     assert dump_model_input({"b": "가", "a": 1}) == '{"a": 1, "b": "가"}'
     dumped = json.loads(dump_model_input(A_INPUT))
     assert list(dumped) == sorted(dumped)
+
+
+def test_dump_model_input_accepts_any_mapping() -> None:
+    assert dump_model_input(MappingProxyType({"b": "가", "a": 1})) == '{"a": 1, "b": "가"}'
 
 
 @pytest.mark.asyncio

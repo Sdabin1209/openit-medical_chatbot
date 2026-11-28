@@ -7,5 +7,5 @@ from pydantic import BaseModel
 
 
 def dump_model_input(data: BaseModel | Mapping[str, object]) -> str:
-    payload = data.model_dump(mode="json") if isinstance(data, BaseModel) else data
+    payload = data.model_dump(mode="json") if isinstance(data, BaseModel) else dict(data)
     return json.dumps(payload, sort_keys=True, ensure_ascii=False)
