@@ -131,3 +131,18 @@ async def test_health() -> None:
         async with httpx.AsyncClient() as http:
             resp = await http.get(f"{root}/health")
     assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_error_frame_mid_stream() -> None:
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=["a", "b", "c"], error_after_chunks=2))
+        stream = await client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+        texts: list[str] = []
+        with pytest.raises(openai.APIError) as info:
+            async for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    texts.append(chunk.choices[0].delta.content)
+    assert texts == ["a", "b"]
+    assert type(info.value) is openai.APIError
+    assert not isinstance(info.value, openai.APIConnectionError | openai.APIStatusError)

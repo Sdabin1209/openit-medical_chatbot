@@ -32,6 +32,7 @@ class FakeReply:
     finish_reason: str = "stop"
     status: int = 200
     fail_after_chunks: int | None = None
+    error_after_chunks: int | None = None
     first_delay: float = 0.0
     chunk_delay: float = 0.0
     prompt_tokens: int = 10
@@ -150,11 +151,27 @@ async def _sse(reply: FakeReply, include_usage: bool) -> AsyncIterator[bytes]:
     yield _chunk({"role": "assistant", "content": ""}, None)
     last = len(reply.chunks) - 1
     for i, text in enumerate(reply.chunks):
+        if reply.error_after_chunks is not None and i >= reply.error_after_chunks:
+            break
         if reply.fail_after_chunks is not None and i >= reply.fail_after_chunks:
             raise MidStreamDisconnectError
         if i > 0 and reply.chunk_delay:
             await asyncio.sleep(reply.chunk_delay)
         yield _chunk({"content": text}, reply.finish_reason if i == last else None)
+    if reply.error_after_chunks is not None:
+        # vLLM's in-stream error: an error object in a data frame, then [DONE], inside HTTP 200.
+        error = {
+            "error": {
+                "object": "error",
+                "message": "scripted in-stream error",
+                "type": "InternalServerError",
+                "param": None,
+                "code": 500,
+            }
+        }
+        yield f"data: {json.dumps(error)}\n\n".encode()
+        yield b"data: [DONE]\n\n"
+        return
     if reply.fail_after_chunks is not None and reply.fail_after_chunks >= len(reply.chunks):
         raise MidStreamDisconnectError
     if not reply.chunks:
