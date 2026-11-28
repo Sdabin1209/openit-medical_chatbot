@@ -4,7 +4,6 @@ The directory is found inside the repo, so no external path is involved (§14).
 Dataset-backed tests read the training data through OPENIT_DATASET_DIR.
 """
 
-import dataclasses
 import json
 from collections import defaultdict
 from collections.abc import Iterator
@@ -15,16 +14,11 @@ import pytest
 from tools.extract_phrase_tables import build_from_dataset, write_tables
 
 from openit.adapters.questionnaire import (
-    JinjaPhraseBook,
+    DataPhraseBook,
     load_questionnaire,
     read_questionnaire_dir,
 )
-from openit.adapters.questionnaire.errors import QuestionnaireContractError
-from openit.adapters.questionnaire.loader import (
-    TABLES_FILE,
-    LoadedQuestionnaire,
-    QuestionnaireFiles,
-)
+from openit.adapters.questionnaire.loader import TABLES_FILE, LoadedQuestionnaire
 from openit.domain.enablement import enablement
 from openit.domain.questionnaire import (
     EnableBehavior,
@@ -34,7 +28,12 @@ from openit.domain.questionnaire import (
     SavedValue,
     ValueKind,
 )
-from tests.questionnaires.expected_form import EXPECTED_CHOICES, EXPECTED_ITEMS
+from tests.questionnaires.expected_form import (
+    EXPECTED_CHOICES,
+    EXPECTED_ITEMS,
+    Q1_SENTENCE,
+    Q2_SENTENCE,
+)
 
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
@@ -50,7 +49,11 @@ def loaded() -> LoadedQuestionnaire:
 def test_loads_without_contract_errors(loaded: LoadedQuestionnaire) -> None:
     assert len(loaded.questionnaire.items) == 31
     assert sum(len(item.fields) for item in loaded.questionnaire.items) == 72
-    JinjaPhraseBook(loaded)
+    book = DataPhraseBook(loaded)
+    for item in loaded.questionnaire.items:
+        assert book.topic(item.id)
+        assert book.question(item.id)
+        assert book.label(item.id)
 
 
 def test_identity(loaded: LoadedQuestionnaire) -> None:
@@ -207,6 +210,17 @@ def test_form_wording(loaded: LoadedQuestionnaire) -> None:
     assert actual == EXPECTED_ITEMS
 
 
+def test_questions_are_official_form_sentences(loaded: LoadedQuestionnaire) -> None:
+    # Correction design §9.3: the question is the form's sentence; a Q1/Q2 disease
+    # item is its table's sentence, a space and the disease name.
+    tables = {"1": Q1_SENTENCE, "2": Q2_SENTENCE}
+    expected = {
+        item_id: f"{tables[prefix]} {text}" if prefix in tables else text
+        for item_id, prefix, text in EXPECTED_ITEMS
+    }
+    assert loaded.phrases.questions == expected
+
+
 def test_form_choices(loaded: LoadedQuestionnaire) -> None:
     actual = {
         field.key: tuple(choice.display for choice in field.choices)
@@ -215,67 +229,6 @@ def test_form_choices(loaded: LoadedQuestionnaire) -> None:
         if field.kind is ValueKind.CHOICE
     }
     assert actual == EXPECTED_CHOICES
-
-
-# --- load check on mutated real data -------------------------------------------------
-# Each of these loaded once and then failed at runtime (final review C1).
-
-
-def _mutated_phrases(old: str, new: str) -> QuestionnaireFiles:
-    files = read_questionnaire_dir(DIRECTORY)
-    assert files.phrases_yaml.count(old) == 1, old
-    return dataclasses.replace(files, phrases_yaml=files.phrases_yaml.replace(old, new))
-
-
-def _rejected(files: QuestionnaireFiles) -> str:
-    with pytest.raises(QuestionnaireContractError) as caught:
-        load_questionnaire(files)
-    return str(caught.value)
-
-
-def test_typo_in_an_untaken_branch_rejected() -> None:
-    message = _rejected(
-        _mutated_phrases(
-            """render: '{{ "진단 받음" if value else "진단 안 받음" }}'""",
-            """render: '{{ "진단 받음" if value else valeu }}'""",
-        )
-    )
-    assert "fields['Q1.*.diagnosed'].render" in message
-    assert "valeu" in message
-
-
-def test_choice_key_typo_rejected() -> None:
-    message = _rejected(
-        _mutated_phrases(
-            '{"current": "지금 피움", "former": "끊음"}',
-            '{"current": "지금 피움", "formr": "끊음"}',
-        )
-    )
-    assert "fields['Q4_1.status'].render" in message
-    assert "former" in message
-
-
-def test_sandbox_escape_in_an_untaken_branch_rejected() -> None:
-    message = _rejected(
-        _mutated_phrases(
-            """render: '{{ "5갑 넘게 피운 적 있음" if value else "피운 적 없음" }}'""",
-            """render: '{{ "x" if value else "".__class__.__mro__ }}'""",
-        )
-    )
-    assert "fields['Q4.answer'].render" in message
-    assert "보안" in message
-    assert "__class__" in message
-
-
-def test_item_attribute_typo_in_an_else_branch_rejected() -> None:
-    message = _rejected(
-        _mutated_phrases(
-            """render: '{{ "지금 약 먹음" if value else "지금 약 안 먹음" }}'""",
-            """render: '{{ "지금 약 먹음" if value else item.lable }}'""",
-        )
-    )
-    assert "fields['Q1.*.on_medication'].render" in message
-    assert "lable" in message
 
 
 # --- training data ------------------------------------------------------------------

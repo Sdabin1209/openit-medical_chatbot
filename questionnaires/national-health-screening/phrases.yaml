@@ -1,23 +1,58 @@
-# Model-facing phrase templates for the national health screening questionnaire.
+# Model-facing phrases for the national health screening questionnaire.
 #
-# Source: docs/research/b-input-phrase-rules.md (§3 known, §4 ask, §5 hold,
-# §6 previous/current, §11 reference items). Per-item topic, question and label are
-# in phrase-tables.yaml, which the extraction tool writes; this file is hand-written.
+# Every phrase is a plain string used as written. Only a number phrase has a slot,
+# `{value}`, which takes the number (3.0 -> "3", 2.5 -> "2.5"). There are no
+# conditions, loops or calculations (correction design §3). `{{` and `}}` are literal
+# braces.
 #
-# Templates run in a Jinja2 sandbox with StrictUndefined. Names: value, pair, n,
-# beverage, unit_name, item.label, item.vars, values, approximate. Filters: josa,
-# num_josa, num, hm.
+# - questions: the official form's sentences (docs/research/national-screening-form-2026.md).
+#   A Q1/Q2 disease item is its table's sentence, a space and the disease name (§9.3).
+# - fields: value phrases follow the form's options and blanks; ask phrases are short
+#   fixed sentences. Beverage fields name the beverage, so they are keyed one by one
+#   (§9.7). Paired fields are not merged: known reads like "소주 3, 잔".
+# - Per-item topic and label are in phrase-tables.yaml, which the extraction tool writes.
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
   version: 1.1.0
 
 join: ", "
-# Put before the first phrase of a different item when one turn's values span items.
-item_prefix: "{{ item.label }}: "
-# Put after a numeric phrase whose value is approximate (fields with approximate_suffix).
-approximate_suffix: 쯤
+# Put after the phrase of an approximate value.
+approximate_marker: 쯤
 
-# Items whose saved values A sees as "the same as before" partners (§11).
+questions:
+  Q1.D01: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 뇌졸중(중풍)
+  Q1.D02: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 심근경색/협심증
+  Q1.D03: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 고혈압
+  Q1.D04: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 당뇨병
+  Q1.D05: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 이상지질혈증
+  Q1.D06: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 폐결핵
+  Q1.D07: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 우울증
+  Q1.D08: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 조기정신증
+  Q1.D09: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? C형간염
+  Q1.D10: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 만성폐쇄성폐질환
+  Q1.D11: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 기타(암포함)
+  Q2.D01: 부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까? 뇌졸중(중풍)
+  Q2.D02: 부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까? 심근경색/협심증
+  Q2.D03: 부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까? 고혈압
+  Q2.D04: 부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까? 당뇨병
+  Q2.D05: 부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까? 기타(암포함)
+  Q3: B형간염 바이러스 보유자입니까?
+  Q4: 지금까지 평생 총 5갑(100개비) 이상의 일반담배(궐련)를 피운 적이 있습니까?
+  Q4_1: 현재 일반담배(궐련)을 피우십니까?
+  Q5: 지금까지 궐련형 전자담배(가열담배, 예) 아이코스, 글로, 릴 등)을 사용한 적 있습니까?
+  Q5_1: 현재 궐련형 전자담배(가열담배) 사용하십니까?
+  Q6: 액상형 전자담배를 사용한 경험이 있습니까?
+  Q6_1: 최근 한 달 동안 액상형 전자담배를 사용한 경험이 있습니까?
+  Q7: 술을 마시는 횟수는 어느 정도입니까? (1개만 응답)
+  Q7_1: 술을 마시는 날은 보통 어느 정도 마십니까?
+  Q7_2: 하루 동안 가장 많이 마셨던 음주량은 어느 정도입니까?
+  Q8_1: 평소 1주일간, 숨이 많이 차게 만드는 고강도 신체활동을 며칠 하십니까?
+  Q8_2: 평소 하루에 숨이 많이 차게 만드는 고강도 신체활동을 몇 시간 하십니까?
+  Q9_1: 평소 1주일간, 숨이 약간 차게 만드는 중강도 신체활동을 며칠 하십니까?
+  Q9_2: 평소 하루에 숨이 약간 차게 만드는 중강도 신체활동을 몇 시간 하십니까?
+  Q10: 최근 1주일 동안 팔굽혀펴기, 윗몸일으키기, 아령, 역기, 철봉 등 근력 운동을 한 날은 며칠입니까?
+
+# Items whose saved values A's state shows beside the current item's.
 reference_items:
   Q5: [Q4]
   Q5_1: [Q4_1]
@@ -27,218 +62,199 @@ reference_items:
   Q9_2: [Q8_2]
   Q10: [Q9_1]
 
-# Q2's disease is its label without "가족 중 " (§4.1).
-item_vars:
-  Q2.D01: {disease: 뇌졸중(중풍)}
-  Q2.D02: {disease: 심근경색이나 협심증}
-  Q2.D03: {disease: 고혈압}
-  Q2.D04: {disease: 당뇨병}
-  Q2.D05: {disease: 암이나 그 밖의 병}
-
-beverages:
-  soju: 소주
-  beer: 맥주
-  spirits: 양주(위스키 등)
-  makgeolli: 막걸리
-  wine: 와인
-
-units:
-  glass: 잔
-  bottle: 병
-  can: 캔
-  cc: cc
+# For `previous`: under this reason, a target of the first item is compared with the
+# same field of the second (the most drunk in a day against the usual amount).
+compare_items:
+  CONFLICT_MAX_BELOW_USUAL: {Q7_2: Q7_1}
 
 fields:
   # --- 질환력 -------------------------------------------------------------------
   "Q1.*.diagnosed":
-    render: '{{ "진단 받음" if value else "진단 안 받음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "{{ item.label }} 진단을 받은 적이 있는지"
+    "true": 진단 받음
+    "false": 진단 안 받음
+    ask: 진단을 받은 적이 있는지
   "Q1.*.on_medication":
-    render: '{{ "지금 약 먹음" if value else "지금 약 안 먹음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "지금 {{ item.label }} 약을 먹는지"
+    "true": 약물 치료 중
+    "false": 약물 치료 안 함
+    ask: 현재 약물 치료 중인지
   "Q2.*.family_history":
-    render: '{{ "앓은 분 있음" if value else "앓은 분 없음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "가족 중에 {{ item.vars.disease }}{{ item.vars.disease | josa('을/를') }} 앓은 분이 있는지"
+    "true": 있음
+    "false": 없음
+    ask: 부모, 형제, 자매 중에 이 질환을 앓았거나 이 질환으로 사망한 분이 있는지
   "Q3.answer":
-    render: '{{ {"yes": "보유자임", "no": "보유자 아님", "unknown": "보유 여부 모름"}[value] }}'
-    display: '{{ {"yes": "예", "no": "아니요", "unknown": "모름"}[value] }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "B형간염 보유자라고 들은 적이 있는지"
-      INVALID_OPTION: "B형간염 보유자라고 들은 적이 있는지, 아닌지, 검사를 안 해 봐서 모르는지"
+    choices:
+      "yes": 예
+      "no": 아니요
+      unknown: 모름
+    ask: B형간염 바이러스 보유자인지
+    ask_by_reason:
+      INVALID_OPTION: 예, 아니요, 모름 중 어느 것인지
 
   # --- 흡연 및 전자담배 ------------------------------------------------------------
   "Q4.answer":
-    render: '{{ "5갑 넘게 피운 적 있음" if value else "피운 적 없음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "담배를 피운 적이 있는지"
-  "Q4_1.status":
-    render: '{{ {"current": "지금 피움", "former": "끊음"}[value] }}'
-    display: &status_display '{{ {"current": "현재 피움", "former": "과거에는 피웠으나 현재 피우지 않음"}[value] }}'
-  "Q4_1.total_years":
-    render: "피운 기간 {{ n | num }}년"
-    display: &years_display "{{ n | num }}년"
-    approximate_suffix: true
-    ask:
-      "MISSING|UNCLEAR_TARGET": "모두 몇 년 피웠는지"
+    "true": 평생 5갑 이상 피움
+    "false": 평생 5갑 이상 피운 적 없음
+    ask: 일반담배를 평생 5갑 이상 피운 적이 있는지
   "Q5.answer":
-    render: '{{ "써 본 적 있음" if value else "써 본 적 없음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "가열담배를 피운 적이 있는지"
-  "Q5_1.status":
-    render: '{{ {"current": "지금 씀", "former": "끊음"}[value] }}'
-    display: *status_display
-  "Q5_1.total_years":
-    render: "쓴 기간 {{ n | num }}년"
-    display: *years_display
-    approximate_suffix: true
+    "true": 사용한 적 있음
+    "false": 사용한 적 없음
+    ask: 궐련형 전자담배를 사용한 적이 있는지
+  "*.status":
+    choices:
+      current: 현재 피움
+      former: 과거에는 피웠으나 현재 피우지 않음
+    ask: 현재 피우는지, 끊었는지
+  "*.total_years":
+    number: "총 {value}년"
+    ask: 모두 몇 년 피웠는지
   "*.daily_count":
-    render: "하루 {{ n | num }}개비"
-    display: "{{ n | num }}개비"
-    approximate_suffix: true
+    number: "하루평균 {value}개비"
+    ask: 하루 평균 몇 개비인지
   "*.years_since_quit":
-    # Half a year reads "반년" (§3.2).
-    render: "끊은 지 {{ '반년' if n == 0.5 else n | num ~ '년' }}"
-    display: *years_display
-    approximate_suffix: true
-    ask:
-      "MISSING|UNCLEAR_TARGET": "끊은 지 몇 년 됐는지"
+    number: "끊은 지 {value}년"
+    ask: 끊은 지 몇 년인지
   "Q6.answer":
-    render: '{{ "써 본 적 있음" if value else "써 본 적 없음" }}'
-    display: '{{ "예" if value else "아니요" }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "액상형 전자담배를 쓴 적이 있는지"
+    "true": 사용한 적 있음
+    "false": 사용한 적 없음
+    ask: 액상형 전자담배를 사용한 적이 있는지
   "Q6_1.use_pattern":
-    render: '{{ {"none": "최근 한 달 안 씀", "days_1_2": "최근 한 달 1~2일 씀", "days_3_9": "최근 한 달 3~9일 씀", "days_10_29": "최근 한 달 10~29일 씀", "daily": "최근 한 달 매일 씀"}[value] }}'
-    display: '{{ {"none": "아니요", "days_1_2": "월 1-2일", "days_3_9": "월 3-9일", "days_10_29": "월 10-29일", "daily": "매일"}[value] }}'
-    ask:
-      OUT_OF_RANGE: "한 달은 길어야 31일이니 최근 한 달 중 며칠인지 다시"
-      RANGE_SPANS_OPTIONS: "최근 한 달 동안 며칠 썼는지 하나의 숫자로"
+    choices:
+      none: 아니요
+      days_1_2: 월 1-2일
+      days_3_9: 월 3-9일
+      days_10_29: 월 10-29일
+      daily: 매일
+    ask: 최근 한 달 동안 며칠 사용했는지
+    ask_by_reason:
+      OUT_OF_RANGE: 한 달 안에서 며칠인지
+      RANGE_SPANS_OPTIONS: 며칠인지 숫자 하나로
 
   # --- 음주 ---------------------------------------------------------------------
   "Q7.does_not_drink":
-    render: '{{ "지난 1년 술 안 마심" if value else "술 마심" }}'
-    display: '{{ "예" if value else "아니요" }}'
+    "true": 술을 마시지 않음
+    "false": 술을 마심
+    ask: 술을 마시는지
   "Q7.frequency":
-    # Merged with the period (Q7.unit), taken from saved values when this turn has
-    # none. The approximate mark goes before the missing-period note.
-    render: >-
-      {{ {"week": "일주일에", "month": "한 달에", "year": "1년에"}[pair] ~ " " if pair is not none else "" }}{{ n | num }}번{{ "쯤" if approximate else "" }}{{ " (기준 기간은 아직 모름)" if pair is none else "" }}
-    display: "{{ n | num }}번"
-    pair: unit
-    pair_from_saved: true
-    ask:
-      "VAGUE_QUANTITY|MISSING_NUMBER": "일주일이나 한 달에 몇 번인지 숫자로"
-      UNPARSED_VALUE: "마시는 횟수를 다시"
+    number: "{value}번"
+    ask: 몇 번 마시는지
+    ask_by_reason:
+      COUNT_EXCEEDS_DAYS: 술을 마신 날 수로 몇 번인지
   "Q7.unit":
-    render: '{{ {"week": "일주일", "month": "한 달", "year": "1년"}[value] }} 기준'
-    display: '{{ {"week": "일주일에", "month": "한 달에", "year": "1년에"}[value] }}'
-    ask:
-      "MISSING|UNCLEAR_TARGET": "{{ values.frequency | num }}번이 일주일에·한 달에·1년에 중 어느 기준인지"
-  "Q7_1[*].amount":
-    # Merged with the unit. The approximate mark goes after the unit, before the
-    # missing-unit note.
-    render: &amount_render >-
-      {{ beverage }} {{ n | num }}{{ unit_name if pair is not none else "" }}{{ "쯤" if approximate else "" }}{{ " (단위는 아직 모름)" if pair is none else "" }}
-    display: &amount_display "{{ n | num }}"
-    pair: unit
-    ask:
-      "MISSING|UNCLEAR_TARGET": "술 마시는 날 평소에 {{ beverage }}{{ beverage | josa('을/를') }} {{ '몇 ' ~ unit_name if pair is not none else '얼마나' }} 마시는지"
-  "Q7_1[*].unit":
-    render: &unit_render "{{ beverage }}, 단위 {{ unit_name }} (양은 아직 모름)"
-    display: &unit_display "{{ unit_name }}"
-    ask: &unit_ask
-      "MISSING|UNCLEAR_TARGET": "{{ beverage }} {{ values.amount | num }}{{ values.amount | num_josa('이/가') }} 병·잔·캔 중 어느 단위인지"
-      UNKNOWN_UNIT: "{{ beverage }}{{ beverage | josa('을/를') }} 병·잔·캔 같은 단위로 치면 얼마나인지"
-  "Q7_2[*].amount":
-    render: *amount_render
-    display: *amount_display
-    pair: unit
-    ask:
-      "MISSING|UNCLEAR_TARGET": "가장 많이 마신 날 {{ beverage }}{{ beverage | josa('을/를') }} {{ '몇 ' ~ unit_name if pair is not none else '얼마나' }} 마시는지"
-  "Q7_2[*].unit":
-    render: *unit_render
-    display: *unit_display
-    ask: *unit_ask
-  # Amount and unit with no beverage: A's targets when it asks which drink it was.
-  # They never hold a value; the templates exist for the contract (design §6).
+    choices:
+      week: 일주일에
+      month: 한 달에
+      year: 1년에
+    ask: 일주일, 한 달, 1년 중 어느 기간 기준인지
+    ask_by_reason:
+      COUNT_EXCEEDS_DAYS: 어느 기간 기준인지
+  "Q7_1[soju].amount":
+    number: "소주 {value}"
+    ask: 평소 소주를 얼마나 마시는지
+  "Q7_1[soju].unit":
+    choices: &units
+      glass: 잔
+      bottle: 병
+      can: 캔
+      cc: cc
+    ask: 소주 양의 단위(잔, 병, 캔, cc)
+  "Q7_1[beer].amount":
+    number: "맥주 {value}"
+    ask: 평소 맥주를 얼마나 마시는지
+  "Q7_1[beer].unit":
+    choices: *units
+    ask: 맥주 양의 단위(잔, 병, 캔, cc)
+  "Q7_1[spirits].amount":
+    number: "양주 {value}"
+    ask: 평소 양주를 얼마나 마시는지
+  "Q7_1[spirits].unit":
+    choices: *units
+    ask: 양주 양의 단위(잔, 병, 캔, cc)
+  "Q7_1[makgeolli].amount":
+    number: "막걸리 {value}"
+    ask: 평소 막걸리를 얼마나 마시는지
+  "Q7_1[makgeolli].unit":
+    choices: *units
+    ask: 막걸리 양의 단위(잔, 병, 캔, cc)
+  "Q7_1[wine].amount":
+    number: "와인 {value}"
+    ask: 평소 와인을 얼마나 마시는지
+  "Q7_1[wine].unit":
+    choices: *units
+    ask: 와인 양의 단위(잔, 병, 캔, cc)
+  "Q7_2[soju].amount":
+    number: "소주 {value}"
+    ask: 가장 많이 마신 날 소주를 얼마나 마셨는지
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 가장 많이 마신 날 소주 양이 평소보다 적은데 맞는지
+  "Q7_2[soju].unit":
+    choices: *units
+    ask: 소주 양의 단위(잔, 병, 캔, cc)
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 소주 양의 단위도 맞는지
+  "Q7_2[beer].amount":
+    number: "맥주 {value}"
+    ask: 가장 많이 마신 날 맥주를 얼마나 마셨는지
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 가장 많이 마신 날 맥주 양이 평소보다 적은데 맞는지
+  "Q7_2[beer].unit":
+    choices: *units
+    ask: 맥주 양의 단위(잔, 병, 캔, cc)
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 맥주 양의 단위도 맞는지
+  "Q7_2[spirits].amount":
+    number: "양주 {value}"
+    ask: 가장 많이 마신 날 양주를 얼마나 마셨는지
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 가장 많이 마신 날 양주 양이 평소보다 적은데 맞는지
+  "Q7_2[spirits].unit":
+    choices: *units
+    ask: 양주 양의 단위(잔, 병, 캔, cc)
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 양주 양의 단위도 맞는지
+  "Q7_2[makgeolli].amount":
+    number: "막걸리 {value}"
+    ask: 가장 많이 마신 날 막걸리를 얼마나 마셨는지
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 가장 많이 마신 날 막걸리 양이 평소보다 적은데 맞는지
+  "Q7_2[makgeolli].unit":
+    choices: *units
+    ask: 막걸리 양의 단위(잔, 병, 캔, cc)
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 막걸리 양의 단위도 맞는지
+  "Q7_2[wine].amount":
+    number: "와인 {value}"
+    ask: 가장 많이 마신 날 와인을 얼마나 마셨는지
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 가장 많이 마신 날 와인 양이 평소보다 적은데 맞는지
+  "Q7_2[wine].unit":
+    choices: *units
+    ask: 와인 양의 단위(잔, 병, 캔, cc)
+    ask_by_reason:
+      CONFLICT_MAX_BELOW_USUAL: 와인 양의 단위도 맞는지
+  # Amount and unit with no beverage: the fields A names when it asks which drink.
   "Q7_*.amount":
-    render: >-
-      {{ n | num }}{{ unit_name if pair is not none else "" }}{{ "쯤" if approximate else "" }}{{ " (단위는 아직 모름)" if pair is none else "" }}
-    display: *amount_display
-    pair: unit
+    number: "술 종류 모름 {value}"
+    ask: 어떤 술인지
+    ask_by_reason:
+      OTHER_BEVERAGE: 소주, 맥주, 양주, 막걸리, 와인 중 어느 술과 비슷한지
   "Q7_*.unit":
-    render: "단위 {{ unit_name }} (양은 아직 모름)"
-    display: *unit_display
+    choices: *units
+    ask: 그 양의 단위(잔, 병, 캔, cc)
 
   # --- 신체활동 -------------------------------------------------------------------
   "Q8_1.days": &weekly_days
-    render: "일주일에 {{ n | num }}일"
-    display: &days_display "주당 {{ n | num }}일"
-    approximate_suffix: true
-    ask:
-      "VAGUE_QUANTITY|MISSING_NUMBER": "일주일에 며칠인지 숫자로"
-      OUT_OF_RANGE: &days_out_of_range "일주일은 7일이니 일주일 중 며칠인지 다시"
+    number: "주당 {value}일"
+    ask: 일주일에 며칠인지
+    ask_by_reason:
+      OUT_OF_RANGE: &within_a_week 일주일 안에서 며칠인지
   "Q9_1.days": *weekly_days
   "*.duration_minutes":
-    render: "하루 {{ n | hm }}"
-    display: "{{ n // 60 }}시간 {{ n % 60 }}분"
-    approximate_suffix: true
-    ask:
-      OUT_OF_RANGE: "하루는 24시간이니 하루에 몇 시간·몇 분인지 다시"
+    number: "하루에 {value}분"
+    ask: 하루에 몇 시간 몇 분인지
+    ask_by_reason:
+      OUT_OF_RANGE: 하루 안에서 몇 시간 몇 분인지
   "Q10.days":
-    render: "최근 일주일 {{ n | num }}일"
-    display: *days_display
-    approximate_suffix: true
-    ask:
-      "VAGUE_QUANTITY|MISSING_NUMBER": "최근 일주일 중 며칠인지 숫자로"
-      OUT_OF_RANGE: *days_out_of_range
-
-# Phrases for a whole set of targets; tried before the per-field asks (design §7).
-ask_sets:
-  - reasons: [COUNT_EXCEEDS_DAYS]
-    fields: [Q7.frequency, Q7.unit]
-    text: "술을 마신 날을 기준으로 그 기간에 며칠(몇 번) 마시는지"
-  - reasons: [BEVERAGE_MISSING]
-    fields: ["Q7_*.amount", "Q7_*.unit"]
-    text: "어떤 술이었는지"
-  - reasons: [OTHER_BEVERAGE]
-    fields: ["Q7_*.amount", "Q7_*.unit"]
-    text: "그 술이 소주·맥주·막걸리·와인·양주 중 어떤 술과 비슷한지(도수를 알면 도수)"
-  - reasons: [CONFLICT_MAX_BELOW_USUAL]
-    fields: ["Q7_2[*].*"]
-    text: "가장 많이 마신 날의 양이 맞는지(평소보다 적게 나옴)"
-  # CONFLICT_WITH_PREVIOUS reads the same for every field; one entry per key shape
-  # (item.field, item.number.field, item[beverage].field).
-  - reasons: [CONFLICT_WITH_PREVIOUS]
-    fields: ["*.*"]
-    text: &conflict_ask "이번에 말한 값(current)이 맞는지, 아까 말한 값(previous)이 맞는지"
-  - reasons: [CONFLICT_WITH_PREVIOUS]
-    fields: ["*.*.*"]
-    text: *conflict_ask
-  - reasons: [CONFLICT_WITH_PREVIOUS]
-    fields: ["*[*].*"]
-    text: *conflict_ask
-
-hold_overrides:
-  Q4_1:
-    - fields: [Q4_1.status]
-      text: "일반담배 중 지금 피우는지"
-  Q5_1:
-    - fields: [Q5_1.status]
-      text: "가열담배 중 지금 쓰는지"
-
-# MAX_BELOW_USUAL compares Q7_2 with the usual amount of the same beverage (§6).
-confirm_previous:
-  - reason: CONFLICT_MAX_BELOW_USUAL
-    source:
-      "Q7_2[*].amount": "Q7_1[*].amount"
-      "Q7_2[*].unit": "Q7_1[*].unit"
-    prefix: "평소 "
+    number: "주당 {value}일"
+    ask: 최근 1주일 동안 근력 운동을 한 날이 며칠인지
+    ask_by_reason:
+      OUT_OF_RANGE: *within_a_week

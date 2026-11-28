@@ -9,6 +9,10 @@ the form exactly; EXPECTED_CHOICES does too, except for the two
 beverage-unspecified unit fields noted there.
 """
 
+# The sentence above each of the two disease tables.
+Q1_SENTENCE = "다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까?"
+Q2_SENTENCE = "부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까?"
+
 Q1_DISEASES = (
     "뇌졸중(중풍)",
     "심근경색/협심증",
