@@ -1,6 +1,8 @@
 """`openit-serve` starts uvicorn on the app factory with JSON logs only (ruling R16)."""
 
 import importlib
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,8 +12,9 @@ from openit.interfaces import serve
 
 
 def _run(
-    monkeypatch: pytest.MonkeyPatch, argv: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]
 ) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    _settings_env(monkeypatch, tmp_path)
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     configured: list[bool] = []
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append((a, kw)))
@@ -22,8 +25,10 @@ def _run(
     return calls[0]
 
 
-def test_serve_runs_the_factory_without_uvicorn_logging(monkeypatch: pytest.MonkeyPatch) -> None:
-    args, kwargs = _run(monkeypatch, [])
+def test_serve_runs_the_factory_without_uvicorn_logging(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    args, kwargs = _run(monkeypatch, tmp_path, [])
 
     assert args == ("openit.interfaces.api.app:create_app_from_env",)
     assert kwargs == {
@@ -37,7 +42,63 @@ def test_serve_runs_the_factory_without_uvicorn_logging(monkeypatch: pytest.Monk
     assert callable(getattr(importlib.import_module(module), name))
 
 
-def test_serve_takes_host_and_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, kwargs = _run(monkeypatch, ["--host", "0.0.0.0", "--port", "9001"])
+def test_serve_takes_host_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _, kwargs = _run(monkeypatch, tmp_path, ["--host", "0.0.0.0", "--port", "9001"])
 
     assert (kwargs["host"], kwargs["port"]) == ("0.0.0.0", 9001)
+
+
+def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **override: str) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    env = {
+        "OPENIT_DATABASE_URL": "postgresql+asyncpg://u:SECRETPW@h/db",
+        "OPENIT_QUESTIONNAIRE_DIR": str(tmp_path),
+        "OPENIT_PROMPTS_DIR": str(tmp_path),
+        "OPENIT_VLLM_A_URL": "http://a",
+        "OPENIT_VLLM_B_URL": "http://b",
+        **override,
+    }
+    for name in [n for n in os.environ if n.startswith("OPENIT_")]:
+        monkeypatch.delenv(name)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
+def _refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> tuple[int | None, str]:
+    calls: list[object] = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append(a))
+    monkeypatch.setattr(serve, "configure_logging", lambda: None)
+    code = serve.main([])
+    assert calls == []
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def test_serve_with_bad_settings_prints_names_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _settings_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("OPENIT_VLLM_B_URL")
+
+    code, output = _refused(monkeypatch, capsys)
+
+    assert code == 2
+    assert "OPENIT_VLLM_B_URL: missing" in output
+    assert "SECRETPW" not in output
+    assert "Traceback" not in output
+
+
+def test_serve_with_an_invalid_value_does_not_print_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _settings_env(monkeypatch, tmp_path, OPENIT_TURN_CONCURRENCY="abc")
+
+    code, output = _refused(monkeypatch, capsys)
+
+    assert code == 2
+    assert "OPENIT_TURN_CONCURRENCY: invalid" in output
+    assert "abc" not in output
+    assert "SECRETPW" not in output
+    assert "Traceback" not in output

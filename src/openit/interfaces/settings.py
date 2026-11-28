@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,3 +31,15 @@ class AppSettings(DatabaseSettings):
     first_token_budget_seconds: float = 20.0
     turn_concurrency: int = 1
     stale_lock_seconds: float = 300.0
+
+
+def problem_lines(error: ValidationError) -> list[str]:
+    """One `OPENIT_<NAME>: missing|invalid` line per bad setting. Never the value, the
+    message, or the traceback: pydantic puts input values (a database password) there."""
+    lines: list[str] = []
+    for problem in error.errors():
+        if not problem["loc"]:
+            continue
+        name = f"OPENIT_{str(problem['loc'][0]).upper()}"
+        lines.append(f"{name}: {'missing' if problem['type'] == 'missing' else 'invalid'}")
+    return lines
