@@ -6,15 +6,16 @@ OpenAI-compatible servers, the real questionnaire and the real system prompts.
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
@@ -30,7 +31,7 @@ from openit.domain.types import (
     StoredModelError,
     StoredSession,
 )
-from openit.interfaces.api.app import create_app, vllm_health_url
+from openit.interfaces.api.app import _readiness, create_app, vllm_health_url
 from openit.interfaces.settings import AppSettings
 from tests.support.fake_openai import FakeOpenAIServer
 
@@ -209,3 +210,26 @@ async def test_readyz_reports_vllm_down(postgres_url: str) -> None:
 
     assert response.status_code == 503
     assert response.json()["checks"] == {"database": True, "vllm_a": True, "vllm_b": False}
+
+
+class _HangingEngine:
+    """An engine whose connection never comes, like a database host that drops packets."""
+
+    def connect(self) -> AbstractAsyncContextManager[None]:
+        @asynccontextmanager
+        async def hang() -> AsyncIterator[None]:
+            await asyncio.Event().wait()
+            yield
+
+        return hang()
+
+
+@pytest.mark.asyncio
+async def test_readiness_database_check_that_hangs_counts_as_down() -> None:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
+    readiness = _readiness(
+        cast(AsyncEngine, _HangingEngine()), http, "http://a/v1", "http://b/v1", timeout=0.05
+    )
+    async with http, asyncio.timeout(5):
+        checks = await readiness()
+    assert checks == {"database": False, "vllm_a": True, "vllm_b": True}

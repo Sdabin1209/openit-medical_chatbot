@@ -104,11 +104,18 @@ def _questionnaire_content(directory: Path) -> QuestionnaireContent:
 
 
 def _readiness(
-    engine: AsyncEngine, http: httpx.AsyncClient, a_url: str, b_url: str
+    engine: AsyncEngine,
+    http: httpx.AsyncClient,
+    a_url: str,
+    b_url: str,
+    *,
+    timeout: float = _HEALTH_TIMEOUT_SECONDS,
 ) -> Callable[[], Awaitable[dict[str, bool]]]:
     async def database() -> bool:
+        # An unreachable host would hold the probe for the driver's connect timeout
+        # (asyncpg: 60 s); past `timeout` the database counts as down.
         try:
-            async with engine.connect() as connection:
+            async with asyncio.timeout(timeout), engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
         except Exception:
             return False
