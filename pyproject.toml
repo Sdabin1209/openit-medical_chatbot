@@ -8,11 +8,14 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fhir-resources>=8.3.0",
     "langgraph>=1.2,<2",
     "openai>=3.60.0,<4",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
+    "sqlalchemy[asyncio]>=2.1.9",
 ]
 
 [build-system]
@@ -28,6 +31,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
     "starlette>=1.10.0",
+    "testcontainers>=4.15.0",
     "types-jsonschema>=4.26.0.20261006",
     "types-pyyaml>=6.0.12.20261122",
     "uvicorn>=0.55.0",
@@ -37,7 +41,7 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
-addopts = ["--strict-markers", "--strict-config", "-ra"]
+addopts = ["--strict-markers", "--strict-config", "-ra", "-m", "not integration"]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",
     "integration: needs containers or other heavy external services",
@@ -57,6 +61,11 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "tools"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# asyncpg ships no type information; only the test database fixture uses it directly.
+module = ["asyncpg"]
+ignore_missing_imports = true
 
 [tool.importlinter]
 root_package = "openit"
@@ -91,6 +100,27 @@ forbidden_modules = [
     "uvicorn",
     "httpx",
     "httpx2",
+    "sqlalchemy",
+    "asyncpg",
+    "alembic",
+    "testcontainers",
+]
+
+[[tool.importlinter.contracts]]
+name = "Application knows no I/O libraries"
+type = "forbidden"
+source_modules = ["openit.application"]
+forbidden_modules = [
+    "starlette",
+    "sqlalchemy",
+    "asyncpg",
+    "alembic",
+    "openai",
+    "httpx",
+    "httpx2",
+    "yaml",
+    "fhir",
+    "fhir_core",
 ]
 
 [[tool.importlinter.contracts]]
