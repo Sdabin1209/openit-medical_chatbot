@@ -56,7 +56,7 @@ Follow the superpowers flow: judge → design → review → execute (§13).
 
 ### Issue tracker
 
-Issues and specs are local markdown files under `.scratch/<feature>/` (no git remote). See `docs/agents/issue-tracker.md`.
+Issues and specs are local markdown files under `.scratch/<feature>/` (chosen before the GitHub remote existed; switch via `docs/agents/issue-tracker.md` if issues move to GitHub). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
