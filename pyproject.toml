@@ -1,0 +1,61 @@
+[project]
+name = "openit"
+version = "0.1.0"
+description = "Self-hosted health-screening intake service driven by two fine-tuned LLMs"
+readme = "README.md"
+authors = [
+    { name = "Sdabin1209", email = "99588729+Sdabin1209@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.17",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "dataset: needs OPENIT_DATASET_DIR training data",
+    "integration: needs containers or other heavy external services",
+    "e2e: full-flow tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+mypy_path = "src"
+
+[tool.importlinter]
+root_package = "openit"
+
+[[tool.importlinter.contracts]]
+name = "Layers: interfaces -> (application | adapters) -> domain"
+type = "layers"
+containers = ["openit"]
+layers = [
+    "interfaces",
+    "application | adapters",
+    "domain",
+]
+# Every top-level module under openit must belong to a layer, so a new
+# openit/<module>.py cannot become an unchecked side door into domain.
+exhaustive = true
