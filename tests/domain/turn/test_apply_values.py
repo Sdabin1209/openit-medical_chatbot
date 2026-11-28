@@ -179,3 +179,14 @@ def test_unknown_saved_key_is_not_stored() -> None:
     with pytest.raises(KeyError) as caught:
         apply_values(session, output, MINI)
     assert caught.value.args == ("Q9.unknown",)
+
+
+def test_unknown_unsaved_non_target_key_is_ignored() -> None:
+    """A key that is neither saved nor a target is not looked up, so it cannot make the
+    turn UNBUILDABLE and nothing of it is stored (Q64)."""
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True})
+    output = a_output(Action.NEXT, a_value("Q4_1.years", 10), a_value("Q9.unknown", 1, save=False))
+    new = apply_values(session, output, MINI)
+    assert new.saved["Q4_1.years"] == 10
+    assert "Q9.unknown" not in new.saved
+    assert "Q9.unknown" not in new.blank_reasons

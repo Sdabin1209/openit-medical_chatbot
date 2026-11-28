@@ -254,12 +254,20 @@ def _category(
     by_training = _next_type(action, a_output["next_item"])
     by_q79 = _next_type(action, engine_next)
     # END's `next` is {"type": "END"} alone, so a split that reaches END on one side only
-    # also differs in the keys of `next`, and in nothing else of it.
+    # also differs in the keys of `next`: exactly question_id and text, which the other
+    # side has beyond `type`, and in nothing else of it.
     form = {d for d in differences if d.startswith(("missing next.", "extra next."))}
+    other_side_keys = {"question_id", "text"}
+    if by_training == "END" and by_q79 != "END":
+        expected_form = {f"extra next.{key}" for key in other_side_keys}
+    elif by_q79 == "END" and by_training != "END":
+        expected_form = {f"missing next.{key}" for key in other_side_keys}
+    else:
+        expected_form = set()
     if (
         differences - form == {f"next.type: {by_q79} for {by_training}"}
         and training["next"]["type"] == by_training
-        and (not form or "END" in (by_q79, by_training))
+        and form == expected_form
     ):
         return "b"
     return None
@@ -539,5 +547,19 @@ def test_category_b_allows_the_end_form_of_next_only() -> None:
     assert _category(differences, training, a_output, snapshot, "Q5") == "b"
 
     ours["known"] = "words"
+    differences = _differences(ours, training)
+    assert _category(differences, training, a_output, snapshot, "Q5") is None
+
+
+def test_category_b_end_form_requires_exact_next_on_other_side() -> None:
+    """The non-END side's `next` is exactly question_id, text and type: a stranger key
+    there is not the END form, so the row is outside category (b)."""
+    snapshot = SessionState(questionnaire_url="u", questionnaire_version="v")
+    training = {"action": "NEXT", "next": {"type": "END"}}
+    a_output = {"next_item": "END"}
+    ours: dict[str, object] = {
+        "action": "NEXT",
+        "next": {"question_id": "Q5", "stranger": "words", "text": "words", "type": "NEXT"},
+    }
     differences = _differences(ours, training)
     assert _category(differences, training, a_output, snapshot, "Q5") is None
