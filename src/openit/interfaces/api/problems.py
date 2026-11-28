@@ -6,6 +6,7 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from openit.application.errors import (
     InvalidUtterance,
@@ -68,6 +69,16 @@ async def _version_conflict(_request: Request, _exc: Exception) -> JSONResponse:
     )
 
 
+async def _http_error(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, StarletteHTTPException)
+    response = problem(
+        exc.status_code, "요청을 처리할 수 없음", "요청한 주소나 방법이 올바르지 않습니다."
+    )
+    for name, value in (exc.headers or {}).items():
+        response.headers[name] = value
+    return response
+
+
 async def _internal(_request: Request, exc: Exception) -> JSONResponse:
     # Only the class name is logged; the message and traceback can carry patient words.
     log.log(logging.ERROR, "unhandled_exception", error_kind=f"internal:{type(exc).__name__}")
@@ -83,4 +94,5 @@ def register_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _validation)
     app.add_exception_handler(NoActiveQuestionnaire, _no_questionnaire)
     app.add_exception_handler(QuestionnaireVersionConflict, _version_conflict)
+    app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(Exception, _internal)

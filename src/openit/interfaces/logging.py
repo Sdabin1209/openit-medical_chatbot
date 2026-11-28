@@ -54,5 +54,14 @@ def configure_logging() -> None:
         wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=False,
     )
+    # uvicorn configures its own loggers at startup (non-JSON handlers, tracebacks). Take them
+    # over: no handlers of their own, records go to the root JSON handler.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
+    # HTTP client libraries log request URLs at INFO; keep them quiet.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     # The access log carries addresses, paths and IPs; it stays off.
     logging.getLogger("uvicorn.access").disabled = True

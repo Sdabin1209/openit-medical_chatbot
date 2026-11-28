@@ -181,3 +181,21 @@ async def test_request_validation_error_is_422_problem() -> None:
     assert response.status_code == 422
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["status"] == 422
+
+
+@pytest.mark.asyncio
+async def test_unknown_route_is_problem_json() -> None:
+    async for client in _client(create_api(_services())):
+        response = await client.get("/nope")
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["status"] == 404
+
+
+@pytest.mark.asyncio
+async def test_method_not_allowed_is_problem_json() -> None:
+    async for client in _client(create_api(_services())):
+        response = await client.post("/healthz")
+    assert response.status_code == 405
+    assert response.headers["content-type"] == "application/problem+json"
+    assert "GET" in response.headers["Allow"]

@@ -1,7 +1,7 @@
 """The FastAPI app factory."""
 
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import cast
 
@@ -14,6 +14,7 @@ from openit.interfaces.api.auth import current_patient
 from openit.interfaces.api.health import router as health_router
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.request_id import RequestIdMiddleware
+from openit.interfaces.logging import configure_logging
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
@@ -23,6 +24,21 @@ class Services:
     sessions: SessionService
     turns: TurnService
     readiness: Callable[[], Awaitable[dict[str, bool]]]
+
+
+def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
+    """Re-apply the log setup at startup, after uvicorn has configured its own loggers."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging()
+        if inner is None:
+            yield
+        else:
+            async with inner(app):
+                yield
+
+    return lifespan
 
 
 def get_services(request: Request) -> Services:
@@ -36,7 +52,7 @@ def create_api(
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`."""
-    app = FastAPI(lifespan=lifespan)
+    app = FastAPI(lifespan=logging_lifespan(lifespan))
     if services is not None:
         app.state.services = services
     if patient_dependency is not None:
