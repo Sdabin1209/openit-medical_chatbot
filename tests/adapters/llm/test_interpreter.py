@@ -2,10 +2,13 @@ import json
 import logging
 import socket
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NoReturn
 
+import httpx2
+import openai
 import pytest
 from openai import AsyncOpenAI
+from openai.resources.chat.completions import AsyncCompletions
 
 from openit.adapters.llm.interpreter import VllmInterpreter
 from openit.adapters.llm.serialization import dump_model_input
@@ -146,6 +149,35 @@ async def test_status_error_is_server_error() -> None:
             await _interpreter(client).interpret(A_INPUT)
     assert info.value.kind is FailureKind.SERVER_ERROR
     assert info.value.raw is None
+
+
+@pytest.mark.asyncio
+async def test_no_choices_is_server_error() -> None:
+    body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m", "choices": []}
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=[], body=body))
+        with pytest.raises(InterpreterError) as info:
+            await _interpreter(client).interpret(A_INPUT)
+    assert info.value.kind is FailureKind.SERVER_ERROR
+    assert info.value.raw is None
+
+
+@pytest.mark.asyncio
+async def test_other_api_error_is_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An openai.APIError that is neither a status nor a connection error, such as
+    # APIResponseValidationError. with_options drops strict validation, so the SDK
+    # call is replaced to raise it directly.
+    error = openai.APIError("scripted", httpx2.Request("POST", "http://test/v1"), body=None)
+
+    async def raise_api_error(*args: object, **kwargs: object) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(AsyncCompletions, "create", raise_api_error)
+    async with AsyncOpenAI(base_url="http://127.0.0.1:1/v1", api_key="test") as client:
+        with pytest.raises(InterpreterError) as info:
+            await _interpreter(client).interpret(A_INPUT)
+    assert info.value.kind is FailureKind.SERVER_ERROR
+    assert info.value.__cause__ is error
 
 
 @pytest.mark.asyncio

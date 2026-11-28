@@ -146,3 +146,12 @@ async def test_error_frame_mid_stream() -> None:
     assert texts == ["a", "b"]
     assert type(info.value) is openai.APIError
     assert not isinstance(info.value, openai.APIConnectionError | openai.APIStatusError)
+
+
+@pytest.mark.asyncio
+async def test_non_stream_body_override() -> None:
+    body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m", "choices": []}
+    async with FakeOpenAIServer() as server, _client(server) as client:
+        server.queue(FakeReply(chunks=[], body=body))
+        resp = await client.chat.completions.create(model="m", messages=MESSAGES)
+    assert resp.choices == []

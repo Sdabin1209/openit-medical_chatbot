@@ -36,6 +36,8 @@ class FakeReply:
     first_delay: float = 0.0
     chunk_delay: float = 0.0
     prompt_tokens: int = 10
+    # A non-stream reply's whole JSON body, sent as is instead of one built from the fields.
+    body: dict[str, Any] | None = None
 
 
 @dataclass
@@ -98,7 +100,7 @@ class FakeOpenAIServer:
         if body.get("stream"):
             include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
             return StreamingResponse(_sse(reply, include_usage), media_type="text/event-stream")
-        return JSONResponse(_completion(reply))
+        return JSONResponse(reply.body if reply.body is not None else _completion(reply))
 
 
 def _error(status: int, message: str) -> JSONResponse:

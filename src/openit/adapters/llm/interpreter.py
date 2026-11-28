@@ -50,7 +50,8 @@ class VllmInterpreter:
             )
         except openai.APIConnectionError as error:
             raise InterpreterError(FailureKind.NO_RESPONSE) from error
-        except openai.APIStatusError as error:
+        except openai.APIError as error:
+            # Status errors and every other SDK error the server's reply caused.
             raise InterpreterError(FailureKind.SERVER_ERROR) from error
 
         usage = response.usage
@@ -60,6 +61,8 @@ class VllmInterpreter:
                 usage.prompt_tokens,
                 self._prompt_token_warning,
             )
+        if not response.choices:
+            raise InterpreterError(FailureKind.SERVER_ERROR)
         raw = response.choices[0].message.content
         if not raw:
             raise InterpreterError(FailureKind.FORMAT_VIOLATION)
