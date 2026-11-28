@@ -1,9 +1,18 @@
 """Ports the domain calls out through. Implementations live in openit.adapters."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
-from openit.domain.questionnaire import SavedValue, ValueOut
+from openit.domain.types import (
+    AInput,
+    AOutput,
+    FailureKind,
+    ModelErrorRecord,
+    Questionnaire,
+    SavedValue,
+    ValueOut,
+)
 
 
 class PhraseRenderError(Exception):
@@ -25,6 +34,10 @@ class PhraseBook(Protocol):
     def question(self, item_id: str) -> str: ...
 
     def label(self, item_id: str) -> str: ...
+
+    def closing(self) -> str:
+        """The data's fixed closing sentence, as written."""
+        ...
 
     def value_phrase(self, value: ValueOut) -> str:
         """The field's phrase for the value, with the data's approximate marker after
@@ -57,3 +70,56 @@ class PhraseBook(Protocol):
     def display(self, field_key: str, value: SavedValue) -> str:
         """The value phrase for the questionnaire page, without the approximate marker."""
         ...
+
+
+class InterpreterError(Exception):
+    """A's call failed. `kind` is FORMAT_VIOLATION, SERVER_ERROR or NO_RESPONSE.
+
+    `raw` is the model's output when there was one. `records` carries the
+    model-error records for format violations the interpreter already retried.
+    """
+
+    def __init__(
+        self,
+        kind: FailureKind,
+        raw: str | None = None,
+        records: tuple[ModelErrorRecord, ...] = (),
+    ) -> None:
+        super().__init__(kind.value)
+        self.kind = kind
+        self.raw = raw
+        self.records = records
+
+
+class Interpreter(Protocol):
+    async def interpret(self, a_input: AInput) -> tuple[AOutput, str]:
+        """A's parsed output and the original output string."""
+        ...
+
+
+class CounselorError(Exception):
+    """B's call failed. `kind` is SERVER_ERROR, NO_RESPONSE or TRUNCATED from the adapter,
+    or TIMEOUT_AFTER_FIRST_TOKEN from the application's wrapper around the port, which
+    measures the 30 s budget after the first token (design 10.1)."""
+
+    def __init__(self, kind: FailureKind) -> None:
+        super().__init__(kind.value)
+        self.kind = kind
+
+
+class Counselor(Protocol):
+    def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
+        """B's reply as text chunks; raises CounselorError on failure.
+
+        The application may wrap the port to time the stream after its first chunk; the
+        wrapper raises CounselorError(TIMEOUT_AFTER_FIRST_TOKEN) when that budget runs out.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class Ports:
+    interpreter: Interpreter
+    counselor: Counselor
+    phrase_book: PhraseBook
+    questionnaire: Questionnaire

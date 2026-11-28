@@ -286,6 +286,7 @@ _VERBATIM_PHRASES = [
     ("  Q4: 현재 담배를 피우십니까?", "  Q4: {text}", "questions.Q4"),
     ('join: ", "', "join: {text}", "join"),
     ("approximate_marker: 쯤", "approximate_marker: {text}", "approximate_marker"),
+    ("closing: 문진이 끝났습니다.", "closing: {text}", "closing"),
 ]
 _VERBATIM_TABLES = [
     ("topic: 흡연 기간", "topic: {text}", "items.Q4_1.topic"),
@@ -303,6 +304,16 @@ def test_value_slot_or_empty_verbatim_phrase_rejected(
 ) -> None:
     message = reject(with_phrases(old, new.format(text=text)))
     assert f"phrases.yaml: {location}" in message
+
+
+def test_empty_closing_rejected() -> None:
+    message = reject(with_phrases("closing: 문진이 끝났습니다.", "closing: ''"))
+    assert "phrases.yaml: closing" in message
+
+
+def test_closing_with_value_slot_rejected() -> None:
+    message = reject(with_phrases("closing: 문진이 끝났습니다.", "closing: '끝 {value}'"))
+    assert "phrases.yaml: closing" in message
 
 
 @pytest.mark.parametrize(

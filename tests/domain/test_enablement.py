@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 
 from openit.domain.enablement import enablement
-from openit.domain.questionnaire import (
+from openit.domain.types import (
     EnableBehavior,
     EnableCondition,
     Enablement,

@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import TypeGuard
 
-from openit.domain.questionnaire import (
+from openit.domain.types import (
     EnableBehavior,
     EnableCondition,
     Enablement,

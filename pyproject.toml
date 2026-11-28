@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fhir-resources>=8.3.0",
+    "langgraph>=1.2,<2",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
 ]
@@ -22,12 +23,15 @@ dev = [
     "import-linter>=2.17",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
     "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",
@@ -72,3 +76,21 @@ type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
 forbidden_modules = ["fhir", "fhir_core", "yaml"]
+
+[[tool.importlinter.contracts]]
+# Domain modules meet only through their input and output schemas (requirements §11).
+# What several of them share lives outside openit.domain.turn: types.py, enablement.py,
+# progress.py, and the stream events in turn/events.py, which is not a node.
+name = "Turn nodes do not import each other"
+type = "independence"
+modules = [
+    "openit.domain.turn.account_failure",
+    "openit.domain.turn.apply_values",
+    "openit.domain.turn.counsel",
+    "openit.domain.turn.counselor_input",
+    "openit.domain.turn.count_reasks",
+    "openit.domain.turn.interpret",
+    "openit.domain.turn.interpreter_input",
+    "openit.domain.turn.next_item",
+    "openit.domain.turn.record_unbuildable",
+]

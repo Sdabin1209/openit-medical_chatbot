@@ -2,7 +2,7 @@
 
 The framework does no language work (Q80): it picks the data's string for a value
 and puts a number into the string's `{value}` slot, nothing more. Only value phrases
-are format strings; topic, label, question, ask, join and marker are used verbatim.
+are format strings; topic, label, question, ask, join, marker and closing are used verbatim.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -15,7 +15,7 @@ from openit.adapters.questionnaire.phrase_models import (
     key_matches,
 )
 from openit.domain.ports import PhraseRenderError
-from openit.domain.questionnaire import Field, SavedValue, ValueKind, ValueOut
+from openit.domain.types import Field, SavedValue, ValueKind, ValueOut
 
 
 def _number_text(number: int | float) -> str:
@@ -68,6 +68,9 @@ class DataPhraseBook:
 
     def label(self, item_id: str) -> str:
         return self._item_phrases(item_id).label
+
+    def closing(self) -> str:
+        return self._phrases.closing
 
     # --- field phrases --------------------------------------------------------------
 

@@ -3,6 +3,7 @@ questionnaire:
   version: 1.0.0
 join: ", "
 approximate_marker: 쯤
+closing: 문진이 끝났습니다.
 questions:
   Q4: 현재 담배를 피우십니까?
   Q4_1: 흡연 기간은 몇 년입니까?

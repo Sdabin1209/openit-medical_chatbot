@@ -8,7 +8,7 @@ import pytest
 from openit.adapters.questionnaire.loader import load_questionnaire, read_questionnaire_dir
 from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import PhraseBook, PhraseRenderError
-from openit.domain.questionnaire import SavedValue, ValueOut
+from openit.domain.types import SavedValue, ValueOut
 
 MINI = Path(__file__).parent / "fixtures" / "mini"
 SOJU = "Q7_1[soju].amount"
@@ -35,6 +35,10 @@ def test_item_phrases(book: DataPhraseBook) -> None:
     assert book.topic("Q4_1") == "흡연 기간"
     assert book.question("Q4_1") == "흡연 기간은 몇 년입니까?"
     assert book.label("Q4_1") == "흡연 기간"
+
+
+def test_closing_is_verbatim(book: DataPhraseBook) -> None:
+    assert book.closing() == "문진이 끝났습니다."
 
 
 def test_value_phrase_boolean(book: DataPhraseBook) -> None:

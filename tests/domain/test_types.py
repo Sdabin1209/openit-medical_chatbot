@@ -1,11 +1,18 @@
 import pytest
 from pydantic import ValidationError
 
-from openit.domain.questionnaire import (
+from openit.domain.types import (
+    COUNTED_FAILURES,
+    Action,
+    AOutput,
     Choice,
+    FailureKind,
     Field,
     Item,
     Questionnaire,
+    SessionState,
+    SessionStatus,
+    TurnFailure,
     ValueKind,
 )
 
@@ -68,3 +75,51 @@ def test_frozen() -> None:
     q = make_questionnaire()
     with pytest.raises(ValidationError):
         q.title = "other"
+
+
+# --- turn and session types ---
+
+
+def test_counted_failures_exclude_no_response() -> None:
+    assert FailureKind.NO_RESPONSE not in COUNTED_FAILURES
+    assert frozenset(FailureKind) - {FailureKind.NO_RESPONSE} == COUNTED_FAILURES
+    assert len(COUNTED_FAILURES) == 5
+
+
+@pytest.mark.parametrize("kind", list(FailureKind))
+def test_turn_failure_counted_property(kind: FailureKind) -> None:
+    assert TurnFailure(kind=kind).counted is (kind is not FailureKind.NO_RESPONSE)
+
+
+def test_session_state_defaults() -> None:
+    state = SessionState(questionnaire_url="u", questionnaire_version="1.2.0")
+    assert state.saved == {}
+    assert state.blank_reasons == {}
+    assert state.closed == frozenset()
+    assert state.current_item is None
+    assert state.last_reply is None
+    assert state.reask_item is None
+    assert state.reask_count == 0
+    assert state.pending is None
+    assert state.failure_streak == 0
+    assert state.status is SessionStatus.ACTIVE
+    with pytest.raises(ValidationError):
+        state.failure_streak = 1
+
+
+def test_a_output_ignores_nothing_it_receives() -> None:
+    out = AOutput.model_validate(
+        {
+            "values": [
+                {"key": "q1.a", "value": 3, "precision": "exact", "status": "ok", "save": True}
+            ],
+            "action": "NEXT",
+            "reason": None,
+            "targets": None,
+            "note": None,
+            "next_item": "q2",
+        }
+    )
+    assert out.next_item == "q2"
+    assert out.action is Action.NEXT
+    assert out.values[0].value == 3

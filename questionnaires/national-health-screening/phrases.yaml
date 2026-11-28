@@ -14,11 +14,13 @@
 # - Per-item topic and label are in phrase-tables.yaml, which the extraction tool writes.
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
-  version: 1.1.0
+  version: 1.2.0
 
 join: ", "
 # Put after the phrase of an approximate value.
 approximate_marker: 쯤
+# Said at the end of the questionnaire. The official form has none, so this is a short fixed sentence (design 6.6).
+closing: 문진이 모두 끝났습니다. 협조해 주셔서 감사합니다.
 
 questions:
   Q1.D01: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 뇌졸중(중풍)

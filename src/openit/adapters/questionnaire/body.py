@@ -9,7 +9,7 @@ from fhir.resources.R4B.questionnaire import QuestionnaireItem
 from pydantic import ValidationError
 
 from openit.adapters.questionnaire.errors import ContractProblem, QuestionnaireContractError
-from openit.domain.questionnaire import (
+from openit.domain.types import (
     Choice,
     EnableBehavior,
     EnableCondition,
