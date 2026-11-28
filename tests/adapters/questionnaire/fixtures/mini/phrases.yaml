@@ -2,70 +2,45 @@ questionnaire:
   url: https://openit.local/fhir/Questionnaire/mini
   version: 1.0.0
 join: ", "
-item_prefix: "{{ item.label }}: "
-approximate_suffix: 쯤
+approximate_marker: 쯤
+questions:
+  Q4: 현재 담배를 피우십니까?
+  Q4_1: 흡연 기간은 몇 년입니까?
+  Q7_1: 술 종류별로 한 번에 얼마나 드십니까?
+  Q7_2: 가장 많이 마신 날 얼마나 드셨습니까?
 reference_items:
   Q4_1: [Q4]
-item_vars:
-  Q4_1:
-    thing: 담배
-beverages:
-  soju: 소주
-units:
-  glass: 잔
-  bottle: 병
+compare_items:
+  CONFLICT_MAX_BELOW_USUAL: {Q7_2: Q7_1}
 fields:
   "*.answer":
-    render: '{{ "담배를 피움" if value else "담배를 피우지 않음" }}'
-    display: '{{ "예" if value else "아니오" }}'
+    "true": 피움
+    "false": 안 피움
+    ask: 담배를 피우는지
   "*.years":
-    render: "{{ n | num }}년"
-    display: "{{ n | num }}년"
-    approximate_suffix: true
-    ask:
-      "MISSING|UNCLEAR_TARGET": "{{ item.vars.thing }}{{ item.vars.thing | josa('을/를') }} 몇 년 피우셨는지"
+    number: "{value}년"
+    ask: 몇 년 피웠는지
   "*.period":
-    render: '{{ {"short": "짧게", "long": "길게"}[value] }}'
-    display: '{{ {"short": "짧음", "long": "김"}[value] }}'
-    ask:
-      UNCLEAR_TARGET: "기간이 짧은지 긴지"
-      VAGUE_QUANTITY: "{{ '몇 년인지 모름' if values.years is none else values.years ~ '년' }}"
-  "Q7_1[*].amount":
-    render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}{{ ' (단위는 아직 모름)' if pair is none else '' }}"
-    display: "{{ beverage }} {{ n | num }}"
-    pair: unit
-    pair_from_saved: true
-    approximate_suffix: true
-    ask:
-      MISSING: "{{ beverage }}{{ beverage | josa('을/를') }} 몇 {{ unit_name if pair is not none else '단위' }} 드시는지"
-  "Q7_1[*].unit":
-    render: "{{ beverage }}, 단위 {{ unit_name }} (양은 아직 모름)"
-    display: "{{ unit_name }}"
-    ask:
-      MISSING: "{{ beverage }} {{ values.amount | num }}{{ values.amount | num_josa('이/가') }} 어느 단위인지"
-      UNKNOWN_UNIT: "{{ beverage }} {{ unit_name if unit_name is not none else '단위 모름' }}"
+    choices:
+      short: 짧음
+      long: 김
+    ask: 기간이 짧은지 긴지
+    ask_by_reason:
+      VAGUE_QUANTITY: 기간을 하나로
+  "Q7_1[soju].amount":
+    number: "소주 {value}"
+    ask: 평소 소주를 얼마나 마시는지
+  "Q7_1[soju].unit":
+    choices: &units
+      glass: 잔
+      bottle: 병
+    ask: 소주 단위
   "Q7_1.amount":
-    render: "{{ value | num }}"
-    display: "{{ value | num }}"
-  "Q7_2[*].amount":
-    # Places the approximate mark itself, before the missing-unit note.
-    render: "{{ beverage }} {{ n | num }}{{ unit_name if pair is not none else '' }}{{ '쯤' if approximate else '' }}{{ ' (단위는 아직 모름)' if pair is none else '' }}"
-    display: "{{ beverage }} {{ n | num }}"
-    pair: unit
-  "Q7_2[*].unit":
-    render: "{{ beverage }}, 단위 {{ unit_name }}"
-    display: "{{ unit_name }}"
-ask_sets:
-  - reasons: [MISSING]
-    fields: ["Q7_1[*].amount", "Q7_1[*].unit"]
-    text: "{{ beverage }}을 몇 잔 드십니까?"
-hold_overrides:
-  Q7_1:
-    - fields: ["Q7_1[*].amount"]
-      text: "{{ beverage }} 양은 보류합니다."
-confirm_previous:
-  - reason: CONFLICT_MAX_BELOW_USUAL
-    source:
-      "Q7_2[*].amount": "Q7_1[*].amount"
-      "Q7_2[*].unit": "Q7_1[*].unit"
-    prefix: "평소 "
+    number: "{value}"
+    ask: 어떤 술인지
+  "Q7_2[soju].amount":
+    number: "소주 {value}"
+    ask: 가장 많이 마신 날 소주 양
+  "Q7_2[soju].unit":
+    choices: *units
+    ask: 가장 많이 마신 날 소주 단위

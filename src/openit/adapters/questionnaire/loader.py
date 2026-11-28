@@ -1,32 +1,24 @@
 """Load the three questionnaire files, cross-check them, and hash the version."""
 
 import hashlib
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from string import Formatter
 from typing import Any
 
 import yaml
-from jinja2 import Template, TemplateError, meta, nodes
 from pydantic import BaseModel, ValidationError
 
 from openit.adapters.questionnaire.body import parse_body
 from openit.adapters.questionnaire.errors import ContractProblem, QuestionnaireContractError
 from openit.adapters.questionnaire.phrase_models import (
+    VALUE_SLOT,
     Phrases,
     PhraseTables,
     QuestionnaireRef,
     key_matches,
 )
-from openit.adapters.questionnaire.rendering import (
-    TEMPLATE_ITEM_ATTRIBUTES,
-    UNBUILDABLE_ERRORS,
-    TemplateRole,
-    field_rule,
-    make_environment,
-    sample_points,
-)
-from openit.domain.questionnaire import Field, Item, Questionnaire
+from openit.domain.questionnaire import Field, Questionnaire, ValueKind
 
 BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"
@@ -87,10 +79,8 @@ class _Checker:
         self.questionnaire = questionnaire
         self.phrases = phrases
         self.tables = tables
-        self.environment = make_environment()
         self.problems: list[ContractProblem] = []
-        self.fields = [(item, field) for item in questionnaire.items for field in item.fields]
-        self._compiled: dict[str, tuple[nodes.Template, Template] | TemplateError] = {}
+        self.fields = [field for item in questionnaire.items for field in item.fields]
 
     def problem(self, location: str, message: str, file: str = PHRASES_FILE) -> None:
         self.problems.append(ContractProblem(file, location, message))
@@ -112,235 +102,124 @@ class _Checker:
         known = {item.id for item in self.questionnaire.items}
         for item in self.questionnaire.items:
             if item.id not in self.tables.items:
-                self.problem(
-                    f"items.{item.id}", "문항의 topic, question, label이 없다", TABLES_FILE
-                )
+                self.problem(f"items.{item.id}", "문항의 topic, label이 없다", TABLES_FILE)
+            if item.id not in self.phrases.questions:
+                self.problem(f"questions.{item.id}", "문항의 question이 없다")
         for item_id in self.tables.items:
             if item_id not in known:
                 self.problem(f"items.{item_id}", "본체에 없는 문항이다", TABLES_FILE)
+        for item_id in self.phrases.questions:
+            if item_id not in known:
+                self.problem(f"questions.{item_id}", "본체에 없는 문항이다")
         for source, targets in self.phrases.reference_items.items():
             for item_id in (source, *targets):
                 if item_id not in known:
                     self.problem(f"reference_items.{source}", f"본체에 없는 문항: {item_id}")
-        for pattern in self.phrases.item_vars:
-            if not any(key_matches(pattern, item_id) for item_id in known):
-                self.problem(f"item_vars['{pattern}']", "맞는 문항이 없다")
-        for item_id in self.phrases.hold_overrides:
-            if item_id not in known:
-                self.problem(f"hold_overrides.{item_id}", "본체에 없는 문항이다")
+        for reason, pairs in self.phrases.compare_items.items():
+            for target, compared in pairs.items():
+                self.check_compare_pair(f"compare_items.{reason}", target, compared, known)
 
-    def matching_fields(self, pattern: str) -> list[tuple[Item, Field]]:
-        return [(item, field) for item, field in self.fields if key_matches(pattern, field.key)]
+    def check_compare_pair(
+        self, location: str, target: str, compared: str, known: set[str]
+    ) -> None:
+        """Both items exist, and the compared item has each of the target's fields
+        under the same name (the key with the item part replaced)."""
+        missing = [item_id for item_id in (target, compared) if item_id not in known]
+        if missing:
+            self.problem(location, f"본체에 없는 문항: {', '.join(missing)}")
+            return
+        compared_keys = {field.key for field in self.questionnaire.item(compared).fields}
+        for field in self.questionnaire.item(target).fields:
+            key = compared + field.key.removeprefix(target)
+            if key not in compared_keys:
+                self.problem(location, f"{field.key}와 견줄 칸 {key}이 {compared} 문항에 없다")
 
     def check_field_patterns(self) -> None:
-        for _item, field in self.fields:
+        for field in self.fields:
             hits = [p for p in self.phrases.fields if key_matches(p, field.key)]
             if not hits:
                 self.problem(f"fields[{field.key}]", "칸에 맞는 무늬가 없다")
             elif len(hits) > 1:
                 self.problem(f"fields[{field.key}]", f"맞는 무늬가 둘 이상이다: {hits}")
+            else:
+                self.check_value_phrases(hits[0], field)
         for pattern in self.phrases.fields:
-            if not self.matching_fields(pattern):
+            if not any(key_matches(pattern, field.key) for field in self.fields):
                 self.problem(f"fields['{pattern}']", "맞는 칸이 없다")
 
-    def compiled(self, text: str) -> tuple[nodes.Template, Template] | TemplateError:
-        if text not in self._compiled:
-            try:
-                self._compiled[text] = (
-                    self.environment.parse(text),
-                    self.environment.from_string(text),
-                )
-            except TemplateError as error:
-                self._compiled[text] = error
-        return self._compiled[text]
-
-    def check_template(
-        self,
-        location: str,
-        text: str,
-        item: Item,
-        field: Field,
-        role: TemplateRole,
-        *,
-        ask_text: bool = False,
-    ) -> bool:
-        """Check one template in the contexts `field` gives it in `role`; False and a
-        problem if it fails.
-
-        A static pass rejects names the contexts never offer and attribute names the
-        sandbox or the context cannot serve, wherever they sit in the template, taken
-        branch or not. Then the template renders over the role's sample grid.
-        `ask_text` marks an ask phrase, which the runtime renders through its
-        unbuildable-means-None path.
-        """
-        location = f"{location} ({field.key})"
-        compiled = self.compiled(text)
-        if isinstance(compiled, TemplateError):
-            self.problem(location, f"틀을 컴파일할 수 없다: {compiled}")
-            return False
-        tree, template = compiled
-        points = sample_points(field, item, self.questionnaire, self.phrases, self.tables, role)
-        if not points:
-            return True
-        offered = set(self.environment.globals).union(*(point.context for point in points))
-        unknown = meta.find_undeclared_variables(tree) - offered
-        if unknown:
-            self.problem(location, f"틀 문맥에 없는 이름을 쓴다: {', '.join(sorted(unknown))}")
-            return False
-        static = self.static_problems(tree, points[0].context)
-        if static:
-            self.problem(location, "; ".join(dict.fromkeys(static)))
-            return False
-        for point in points:
-            try:
-                template.render(point.context)
-            except Exception as error:
-                # An ask missing another field's value this turn is unbuildable at
-                # runtime (None, Q64), not broken.
-                if ask_text and not point.complete and isinstance(error, UNBUILDABLE_ERRORS):
-                    continue
-                self.problem(
-                    location,
-                    f"견본 값으로 그릴 수 없다({point.description}): "
-                    f"{type(error).__name__}: {error}",
-                )
-                return False
-        return True
-
-    def static_problems(self, tree: nodes.Template, context: Mapping[str, Any]) -> list[str]:
-        """Attribute, key, filter and test names the template cannot use."""
-        problems: list[str] = []
-        for node in tree.find_all((nodes.Getattr, nodes.Getitem)):
-            assert isinstance(node, nodes.Getattr | nodes.Getitem)
-            key = _constant_key(node)
-            if key is None:
-                continue
-            base: nodes.Node = node.node
-            if key.startswith("_"):
-                problems.append(f"샌드박스가 막는 속성이다(보안): '{key}'")
-            elif _is_name(base, "item") and key not in TEMPLATE_ITEM_ATTRIBUTES:
-                names = ", ".join(sorted(TEMPLATE_ITEM_ATTRIBUTES))
-                problems.append(f"item에는 {names}만 있다: '{key}'")
-            elif (
-                isinstance(base, nodes.Getattr | nodes.Getitem)
-                and _is_name(base.node, "item")
-                and _constant_key(base) == "vars"
-                and key not in context["item"].vars
-            ):
-                problems.append(f"이 문항의 item.vars에 없는 이름이다: '{key}'")
-            elif _is_name(base, "values") and key not in context["values"]:
-                problems.append(f"이 문항의 values에 없는 칸이다: '{key}'")
-        for node in tree.find_all(nodes.Filter):
-            assert isinstance(node, nodes.Filter)
-            if node.name not in self.environment.filters:
-                problems.append(f"없는 필터다: '{node.name}'")
-            elif node.name == "attr" and node.args:
-                argument = node.args[0]
-                if isinstance(argument, nodes.Const) and str(argument.value).startswith("_"):
-                    problems.append(f"샌드박스가 막는 속성이다(보안): '{argument.value}'")
-        for node in tree.find_all(nodes.Test):
-            assert isinstance(node, nodes.Test)
-            if node.name not in self.environment.tests:
-                problems.append(f"없는 test다: '{node.name}'")
-        return problems
-
-    def check_templates(self) -> None:
-        for pattern, rule in self.phrases.fields.items():
-            base = f"fields['{pattern}']"
-            texts = [
-                (f"{base}.render", rule.render, TemplateRole.RENDER),
-                (f"{base}.display", rule.display, TemplateRole.DISPLAY),
-                *((f"{base}.ask['{k}']", v, TemplateRole.ASK) for k, v in rule.ask.items()),
-            ]
-            for item, field in self.matching_fields(pattern):
-                for location, text, role in texts:
-                    self.check_template(
-                        location, text, item, field, role, ask_text=role is TemplateRole.ASK
-                    )
-        self.check_globals()
-        for index, ask_set in enumerate(self.phrases.ask_sets):
-            where = f"ask_sets[{index}]"
-            for item, field in self.check_patterns(f"{where}.fields", ask_set.fields):
-                self.check_template(
-                    f"{where}.text", ask_set.text, item, field, TemplateRole.ASK, ask_text=True
-                )
-        for item_id, overrides in self.phrases.hold_overrides.items():
-            for index, override in enumerate(overrides):
-                where = f"hold_overrides.{item_id}[{index}]"
-                hits = self.check_patterns(f"{where}.fields", override.fields)
-                for item, field in hits:
-                    if item.id != item_id:
+    def check_value_phrases(self, pattern: str, field: Field) -> None:
+        """The pattern's phrases have a value phrase for every value the field can take."""
+        phrases = self.phrases.fields[pattern]
+        where = f"fields['{pattern}']"
+        match field.kind:
+            case ValueKind.BOOLEAN:
+                for name, text in (("true", phrases.true), ("false", phrases.false)):
+                    if text is None:
                         self.problem(
-                            f"{where}.fields",
-                            f"칸 '{field.key}'은 {item_id} 문항에 속하지 않는다",
+                            f"{where}.{name} ({field.key})", f"boolean 칸에 {name} 문구가 없다"
                         )
-                    else:
-                        self.check_template(
-                            f"{where}.text", override.text, item, field, TemplateRole.HOLD
-                        )
-        for index, previous in enumerate(self.phrases.confirm_previous):
-            compared: list[tuple[Item, Field]] = []
-            for source, target in previous.source.items():
-                if source.count("*") != target.count("*"):
+            case ValueKind.CHOICE:
+                missing = [c.code for c in field.choices if c.code not in phrases.choices]
+                if missing:
                     self.problem(
-                        f"confirm_previous[{index}]",
-                        f"두 무늬의 '*' 개수가 다르다: {source} -> {target}",
+                        f"{where}.choices ({field.key})",
+                        f"선택지 문구가 없다: {', '.join(missing)}",
                     )
-                for pattern in (source, target):
-                    if not self.matching_fields(pattern):
-                        self.problem(f"confirm_previous[{index}]", f"맞는 칸이 없다: {pattern}")
-                compared.extend(self.matching_fields(target))
-            # The prefix goes before the phrase of a compared (target-pattern) field.
-            self.check_each(
-                f"confirm_previous[{index}].prefix", previous.prefix, compared, TemplateRole.RENDER
-            )
+            case ValueKind.INTEGER | ValueKind.DECIMAL:
+                if phrases.number is None:
+                    self.problem(f"{where}.number ({field.key})", "숫자 칸에 number 문구가 없다")
 
-    def check_patterns(self, location: str, patterns: tuple[str, ...]) -> list[tuple[Item, Field]]:
-        hits: list[tuple[Item, Field]] = []
-        for pattern in patterns:
-            found = self.matching_fields(pattern)
-            if not found:
-                self.problem(location, f"맞는 칸이 없다: {pattern}")
-            hits.extend(hit for hit in found if hit not in hits)
-        return hits
-
-    def check_each(
-        self, location: str, text: str, hits: list[tuple[Item, Field]], *roles: TemplateRole
-    ) -> None:
-        """Check a template shared by many fields; report only the first failing one."""
-        for item, field in hits:
-            for role in roles:
-                if not self.check_template(location, text, item, field, role):
-                    return
-
-    def check_globals(self) -> None:
-        # join goes between any two phrases, ask phrases included; item_prefix before
-        # any known phrase; approximate_suffix after a flagged field's phrase.
-        flagged = [
-            (item, field)
-            for item, field in self.fields
-            if (rule := field_rule(self.phrases, field.key)) is not None and rule.approximate_suffix
+    def check_placeholders(self) -> None:
+        """Every phrase reads as a format string; only a number phrase has a slot, and
+        it has exactly one `{value}`."""
+        fixed: list[tuple[str, str, str]] = [
+            (PHRASES_FILE, "join", self.phrases.join),
+            (PHRASES_FILE, "approximate_marker", self.phrases.approximate_marker),
+            *((PHRASES_FILE, f"questions.{k}", v) for k, v in self.phrases.questions.items()),
         ]
-        self.check_each(
-            "join", self.phrases.join, self.fields, TemplateRole.RENDER, TemplateRole.ASK
-        )
-        self.check_each("item_prefix", self.phrases.item_prefix, self.fields, TemplateRole.RENDER)
-        self.check_each(
-            "approximate_suffix", self.phrases.approximate_suffix, flagged, TemplateRole.RENDER
-        )
+        for item_id, entry in self.tables.items.items():
+            fixed.append((TABLES_FILE, f"items.{item_id}.topic", entry.topic))
+            fixed.append((TABLES_FILE, f"items.{item_id}.label", entry.label))
+        for pattern, phrases in self.phrases.fields.items():
+            where = f"fields['{pattern}']"
+            for name, text in (("true", phrases.true), ("false", phrases.false)):
+                if text is not None:
+                    fixed.append((PHRASES_FILE, f"{where}.{name}", text))
+            fixed.extend(
+                (PHRASES_FILE, f"{where}.choices.{k}", v) for k, v in phrases.choices.items()
+            )
+            fixed.append((PHRASES_FILE, f"{where}.ask", phrases.ask))
+            fixed.extend(
+                (PHRASES_FILE, f"{where}.ask_by_reason.{k}", v)
+                for k, v in phrases.ask_by_reason.items()
+            )
+            if phrases.number is not None:
+                self.check_slots(PHRASES_FILE, f"{where}.number", phrases.number, slots=1)
+        for file, location, text in fixed:
+            self.check_slots(file, location, text, slots=0)
 
-
-def _constant_key(node: nodes.Getattr | nodes.Getitem) -> str | None:
-    """The attribute name, or the constant string key, `node` reads; else None."""
-    if isinstance(node, nodes.Getattr):
-        return node.attr
-    if isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str):
-        return node.arg.value
-    return None
-
-
-def _is_name(node: nodes.Node, name: str) -> bool:
-    return isinstance(node, nodes.Name) and node.name == name
+    def check_slots(self, file: str, location: str, text: str, *, slots: int) -> None:
+        try:
+            parsed = list(Formatter().parse(text))
+        except ValueError as error:
+            self.problem(location, f"자리표를 읽을 수 없다: {error}", file)
+            return
+        found = 0
+        for _literal, name, spec, conversion in parsed:
+            if name is None:
+                continue
+            if name != VALUE_SLOT or spec or conversion is not None:
+                written = "{" + name + (f"!{conversion}" if conversion else "")
+                written += (f":{spec}" if spec else "") + "}"
+                self.problem(location, f"자리표는 {{{VALUE_SLOT}}}만 쓸 수 있다: {written}", file)
+                return
+            found += 1
+        if found != slots:
+            if slots:
+                message = f"number 문구에는 {{{VALUE_SLOT}}}가 하나 있어야 한다({found}개)"
+            else:
+                message = f"{{{VALUE_SLOT}}}는 number 문구에만 쓸 수 있다"
+            self.problem(location, message, file)
 
 
 def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
@@ -362,7 +241,7 @@ def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
         checker.check_refs()
         checker.check_items()
         checker.check_field_patterns()
-        checker.check_templates()
+        checker.check_placeholders()
         problems.extend(checker.problems)
     if problems or questionnaire is None or phrases is None or tables is None:
         raise QuestionnaireContractError(tuple(problems))
