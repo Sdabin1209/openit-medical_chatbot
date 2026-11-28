@@ -33,7 +33,7 @@ pydantic 2.14.4
 | `add_node(name, fn, input_schema=X)` | 존재한다. 노드는 `X` 인스턴스(TypedDict면 dict, Pydantic이면 모델)를 받는다. |
 | 옛 `input=` | 아직 동작하지만 `LangGraphDeprecatedSinceV05` 경고가 난다. "Deprecated in LangGraph V0.5 to be removed in V2.0." |
 | 함수 타입 어노테이션에서 추론 | 된다. `def n1(s: InA)`는 `input_schema` 없이도 `{'a': 1}`만 받았다(전체 상태에는 a,b,c,d가 있었음). |
-| TypedDict 노드 입력 | 해당 키만 담긴 dict를 받는다. **값을 검증하지 않고, 키가 있는지도 보장하지 않는다.**. |
+| TypedDict 노드 입력 | 해당 키만 담긴 dict를 받는다. **값을 검증하지 않고, 키가 있는지도 보장하지 않는다.** |
 | Pydantic 노드 입력 | 노드 직전에 모델로 만들어 **검증·강제변환** 한다. 상태에 `'7'`이 있고 입력이 `a: int`면 노드는 `int 7`을 받는다. `'zz'`나 `None`이면 `ValidationError`. |
 | 상태 채널 값 | 강제변환되지 않는다. `invoke({"a": "5"})` 결과 상태는 `'5'`로 남고(노드는 5를 봄), 노드가 반환한 값만 갱신된다. |
 | 상태가 Pydantic일 때 | 노드가 `PIn`만 받고(`p1_type: PIn`, 필드 `a`만) `POut(b="hi")`를 반환해도 된다. 입력의 알 수 없는 키(`zzz`)는 조용히 무시된다. |

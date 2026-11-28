@@ -10,7 +10,7 @@ The project is a self-hosted 문진 (medical intake questionnaire) service. Two 
 - **A (interpreter):** takes one patient utterance plus state and returns JSON (`values[]`, `action`, `next_item`, `targets`, ...).
 - **B (counselor):** takes A's decided action and values and streams the reply text.
 
-Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model input and output are defined by their shape (the keys and the kind of content under each key), and the training data is the authority on that shape. Neither is reinterpreted, and neither is copied string for string.
+Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model input and output are defined by their shape (the keys and the kind of content under each key), and the training data is the authority on that shape. Build model input in that shape, with each key holding the right kind of content, and do not copy the training strings.
 
 ## Commands
 
@@ -25,10 +25,10 @@ uv run lint-imports                             # layer dependency direction
 
 ## Data and path rules
 
-- Training data: `NoneCommit/openit-dataset1118/lora_{a,b}_{train,val,test}.jsonl`. These files are read-only and large (the A train file is about 137 MB). Stream them; never load a whole file at once. They are the only authoritative definition of model inputs and outputs.
+- Training data: `NoneCommit/openit-dataset1118/lora_{a,b}_{train,val,test}.jsonl`. These files are read-only and large (the A train file is about 137 MB). Stream them; never load a whole file at once. They define the shape of model input and output, plus the model's field keys and value codes. The questionnaire itself (items, sentences, choices, branching) comes from the official form (Q80, Q81).
 - Model weights on this PC: `/home/user/sdabin/models/merged_{A,B}_1118_w4a16`. In deployment, the weights come from the private HF repo `Sdabin1209/OpenitModel`, pinned by commit hash.
 - Code and tests take every external location (dataset, weights) from config or environment variables. Never write a path outside the repo into code, absolute or relative.
-- `NoneCommit/` is never committed. The questionnaire data file extracted from the training data is a service artifact and is committed.
+- `NoneCommit/` is never committed. The questionnaire data file is built from the official form (Q81) and is a service artifact that is committed.
 
 ## Architectural invariants
 
