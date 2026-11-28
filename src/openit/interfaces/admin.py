@@ -63,7 +63,9 @@ def _build_parser() -> argparse.ArgumentParser:
     delete = errors.add_parser("delete", help="delete one record, or all of a session's")
     delete.add_argument("id", type=int, nargs="?")
     delete.add_argument("--session", type=_uuid)
-    errors.add_parser("purge", help="delete records past the 180-day retention")
+    errors.add_parser(
+        "purge", help="delete records past the retention (OPENIT_MODEL_ERROR_RETENTION_DAYS)"
+    )
 
     db = groups.add_parser("db", help="the database schema").add_subparsers(
         dest="action", required=True
@@ -87,10 +89,12 @@ def _json(record: StoredModelError) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
-async def _errors(args: argparse.Namespace, database_url: str) -> int:
-    engine = create_async_engine(database_url)
+async def _errors(args: argparse.Namespace, settings: DatabaseSettings) -> int:
+    engine = create_async_engine(settings.database_url)
     try:
-        service = ModelErrorService(sql_uow_factory(engine), SystemClock())
+        service = ModelErrorService(
+            sql_uow_factory(engine), SystemClock(), settings.model_error_retention_days
+        )
         if args.action == "list":
             for record in await service.list(session_id=args.session, since=args.since):
                 print(_line(record))
@@ -115,12 +119,12 @@ async def _errors(args: argparse.Namespace, database_url: str) -> int:
         await engine.dispose()
 
 
-async def _run(args: argparse.Namespace, database_url: str) -> int:
+async def _run(args: argparse.Namespace, settings: DatabaseSettings) -> int:
     if args.group == "db":
-        await upgrade_to_head(database_url)
+        await upgrade_to_head(settings.database_url)
         print("database is at the latest schema")
         return EXIT_OK
-    return await _errors(args, database_url)
+    return await _errors(args, settings)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -137,10 +141,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return stop.code if isinstance(stop.code, int) else EXIT_USAGE
     try:
         settings = DatabaseSettings()  # type: ignore[call-arg]  # read from the environment
-    except ValidationError:
-        print("OPENIT_DATABASE_URL is not set", file=sys.stderr)
+    except ValidationError as error:
+        names = ", ".join(f"OPENIT_{str(e['loc'][0]).upper()}" for e in error.errors() if e["loc"])
+        print(f"invalid or missing settings: {names}", file=sys.stderr)
         return EXIT_USAGE
-    return asyncio.run(_run(args, settings.database_url))
+    return asyncio.run(_run(args, settings))
 
 
 if __name__ == "__main__":

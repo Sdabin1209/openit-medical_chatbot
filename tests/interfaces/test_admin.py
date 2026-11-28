@@ -138,6 +138,21 @@ async def test_errors_purge_uses_retention(
 
 
 @pytest.mark.asyncio
+async def test_errors_purge_reads_the_configured_retention(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", "400")
+    now = datetime.now(UTC)
+    ids = await _seed(postgres_url, _at(now - timedelta(days=401)), _at(now - timedelta(days=200)))
+
+    assert await _run(["errors", "purge"]) == 0
+    assert "purged 1 record(s)" in capsys.readouterr().out
+    assert await _run(["errors", "list"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split()[0] for line in lines] == [str(ids[1])]
+
+
+@pytest.mark.asyncio
 async def test_missing_id_exit_code_1(
     postgres_url: str, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -6,11 +6,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class DatabaseSettings(BaseSettings):
-    """What the operator commands need: the database only."""
+    """What the operator commands need: the database and the model-error retention, which
+    the app and `openit-admin errors purge` must agree on (ruling R20)."""
 
     model_config = SettingsConfigDict(env_prefix="OPENIT_", env_file=".env", extra="ignore")
 
     database_url: str
+    model_error_retention_days: int = 180
 
 
 class AppSettings(DatabaseSettings):
@@ -27,5 +29,4 @@ class AppSettings(DatabaseSettings):
     after_first_token_seconds: float = 30.0
     first_token_budget_seconds: float = 20.0
     turn_concurrency: int = 1
-    model_error_retention_days: int = 180
     stale_lock_seconds: float = 300.0

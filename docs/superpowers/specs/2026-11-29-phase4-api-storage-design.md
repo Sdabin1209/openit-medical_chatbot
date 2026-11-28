@@ -277,7 +277,7 @@ app이 시작할 때 설정의 문진표 폴더를 읽어 `(url, version)`을 �
     - 20초 설정은 [D]다. 시험과 운영을 위해 바꿀 수 있게 두고, 기본값은 요구사항의 20이다.
     - §2의 "대기열 크기"는 "동시 턴 수(`turn_concurrency`)"다.
     - 시험 DB 이미지는 환경 변수 `OPENIT_TEST_POSTGRES_IMAGE`(기본 `postgres:18`)로 받는다.
-    - 설정은 둘로 나눈다. `DatabaseSettings`(`database_url`)는 운영자 명령이 쓴다. `AppSettings`는 그것에 나머지를 더한다(17).
+    - 설정은 둘로 나눈다. `DatabaseSettings`(`database_url`)는 운영자 명령이 쓴다. `AppSettings`는 그것에 나머지를 더한다(17). (→ 최종 검토 R20: `model_error_retention_days`도 `DatabaseSettings`에 둔다. app과 `openit-admin errors purge`가 같은 보존 기간을 읽어야 하기 때문이다.)
 14. **첫 턴 판정(14)** 은 엔진과 같게 `state.last_reply is None`이다.
 15. **모델 오류 기록에 문진 상태를 더한다(15) [R Q22, Q60 "문진 상태"].** `model_errors`에 `session_state`(JSONB, 그 턴 시작 때의 상태 사본) 열을 둔다. B 입력에는 문진 상태가 없기 때문이다.
 16. **로그에 들어가는 것(16) [R §9].**

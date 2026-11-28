@@ -49,3 +49,14 @@ def test_database_settings_needs_only_url(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("OPENIT_UNRELATED_KEY", "ignored")
     settings = DatabaseSettings(_env_file=None)  # type: ignore[call-arg]
     assert settings.database_url == "postgresql+asyncpg://u:p@h/db"
+
+
+def test_database_settings_carry_the_model_error_retention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The app and openit-admin read the retention from one place (ruling R20).
+    monkeypatch.setenv("OPENIT_DATABASE_URL", "postgresql+asyncpg://u:p@h/db")
+    monkeypatch.delenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", raising=False)
+    assert DatabaseSettings(_env_file=None).model_error_retention_days == 180  # type: ignore[call-arg]
+    monkeypatch.setenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", "400")
+    assert DatabaseSettings(_env_file=None).model_error_retention_days == 400  # type: ignore[call-arg]
