@@ -257,15 +257,57 @@ def test_braces_in_tool_written_text_load(old: str, new: str) -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("ask: 담배를 피우는지", "ask: 담배를 {value}번 피우는지"),
+        ("ask: 담배를 피우는지", "ask: 담배를 {x}번 피우는지"),
         ("VAGUE_QUANTITY: 기간을 하나로", "VAGUE_QUANTITY: '{x}'"),
-        ('join: ", "', 'join: "{value}"'),
+        ('join: ", "', 'join: "{}"'),
         ("approximate_marker: 쯤", "approximate_marker: '{'"),
-        ("  Q4: 현재 담배를", "  Q4: 현재 {value} 담배를"),
+        ("  Q4: 현재 담배를", "  Q4: 현재 {0} 담배를"),
     ],
 )
 def test_braces_outside_value_phrases_load(old: str, new: str) -> None:
     load_questionnaire(with_phrases(old, new))
+
+
+# Verbatim texts are never formatted, so a `{value}` in one would reach the model
+# unreplaced; an empty one gives the model nothing.
+_VERBATIM_PHRASES = [
+    ("ask: 담배를 피우는지", "ask: {text}", "fields['*.answer'].ask"),
+    (
+        "VAGUE_QUANTITY: 기간을 하나로",
+        "VAGUE_QUANTITY: {text}",
+        "fields['*.period'].ask_by_reason.VAGUE_QUANTITY",
+    ),
+    ("  Q4: 현재 담배를 피우십니까?", "  Q4: {text}", "questions.Q4"),
+    ('join: ", "', "join: {text}", "join"),
+    ("approximate_marker: 쯤", "approximate_marker: {text}", "approximate_marker"),
+]
+_VERBATIM_TABLES = [
+    ("topic: 흡연 기간", "topic: {text}", "items.Q4_1.topic"),
+    ("label: 흡연 여부", "label: {text}", "items.Q4.label"),
+]
+_TEXT_IDS = ["slot", "slot-in-text", "empty"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"), _VERBATIM_PHRASES, ids=[case[2] for case in _VERBATIM_PHRASES]
+)
+@pytest.mark.parametrize("text", ["'{value}'", "'담배를 {value}번'", "''"], ids=_TEXT_IDS)
+def test_value_slot_or_empty_verbatim_phrase_rejected(
+    old: str, new: str, location: str, text: str
+) -> None:
+    message = reject(with_phrases(old, new.format(text=text)))
+    assert f"phrases.yaml: {location}" in message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"), _VERBATIM_TABLES, ids=[case[2] for case in _VERBATIM_TABLES]
+)
+@pytest.mark.parametrize("text", ["'{value}'", "'흡연 {value}'", "''"], ids=_TEXT_IDS)
+def test_value_slot_or_empty_table_text_rejected(
+    old: str, new: str, location: str, text: str
+) -> None:
+    message = reject(with_tables(old, new.format(text=text)))
+    assert f"phrase-tables.yaml: {location}" in message
 
 
 @pytest.mark.parametrize(

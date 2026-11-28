@@ -195,6 +195,37 @@ class _Checker:
             if phrases.number is not None:
                 self.check_slots(f"{where}.number", phrases.number, slots=1)
 
+    def check_verbatim(self) -> None:
+        """Verbatim texts (topic, label, question, ask, ask_by_reason, join, marker)
+        are never formatted, so a `{value}` in one would reach the model unreplaced.
+        Other braces are plain text. None may be empty."""
+        texts: list[tuple[str, str, str]] = [
+            (TABLES_FILE, f"items.{item_id}.{name}", text)
+            for item_id, item in self.tables.items.items()
+            for name, text in (("topic", item.topic), ("label", item.label))
+        ]
+        texts += [
+            (PHRASES_FILE, "join", self.phrases.join),
+            (PHRASES_FILE, "approximate_marker", self.phrases.approximate_marker),
+        ]
+        texts += [
+            (PHRASES_FILE, f"questions.{item_id}", text)
+            for item_id, text in self.phrases.questions.items()
+        ]
+        for pattern, phrases in self.phrases.fields.items():
+            where = f"fields['{pattern}']"
+            texts.append((PHRASES_FILE, f"{where}.ask", phrases.ask))
+            texts += [
+                (PHRASES_FILE, f"{where}.ask_by_reason.{reason}", text)
+                for reason, text in phrases.ask_by_reason.items()
+            ]
+        slot = "{" + VALUE_SLOT + "}"
+        for file, location, text in texts:
+            if not text:
+                self.problem(location, "비어 있다", file)
+            elif slot in text:
+                self.problem(location, f"{slot}는 number 문구에만 쓸 수 있다", file)
+
     def check_slots(self, location: str, text: str, *, slots: int) -> None:
         try:
             parsed = list(Formatter().parse(text))
@@ -239,6 +270,7 @@ def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
         checker.check_items()
         checker.check_field_patterns()
         checker.check_placeholders()
+        checker.check_verbatim()
         problems.extend(checker.problems)
     if problems or questionnaire is None or phrases is None or tables is None:
         raise QuestionnaireContractError(tuple(problems))

@@ -3,7 +3,8 @@
 Every phrase is a plain string. Value phrases (true, false, choices, number) are read
 as `str.format` strings: `{{` and `}}` are literal braces, and a number phrase holds
 the one slot `{value}`. All other text (topic, label, question, ask, join, marker) is
-used verbatim. There are no conditions, loops or calculations (correction design §3).
+used verbatim; it may not be empty or hold `{value}`, which would reach the model
+unreplaced. There are no conditions, loops or calculations (correction design §3).
 """
 
 import re

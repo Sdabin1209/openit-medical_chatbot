@@ -195,14 +195,14 @@ def test_item_phrases_and_asks_are_verbatim() -> None:
         phrases_yaml=files.phrases_yaml.replace(
             "Q4_1: 흡연 기간은 몇 년입니까?", "Q4_1: '흡연 기간은 {}년입니까?'"
         )
-        .replace("ask: 몇 년 피웠는지", "ask: '{value}년 피웠는지 }'")
+        .replace("ask: 몇 년 피웠는지", "ask: '{x}년 피웠는지 }'")
         .replace('join: ", "', 'join: " {} "'),
     )
     book = DataPhraseBook(load_questionnaire(files))
     assert book.topic("Q4_1") == "{x} 흡연 기간 {{"
     assert book.question("Q4_1") == "흡연 기간은 {}년입니까?"
     assert book.ask("MISSING", ["Q4_1.years", "Q4_1.period"]) == (
-        "{value}년 피웠는지 } {} 기간이 짧은지 긴지"
+        "{x}년 피웠는지 } {} 기간이 짧은지 긴지"
     )
 
 
