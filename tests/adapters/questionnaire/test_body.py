@@ -1,0 +1,222 @@
+import copy
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from openit.adapters.questionnaire.body import parse_body
+from openit.adapters.questionnaire.errors import QuestionnaireContractError
+from openit.domain.questionnaire import (
+    Choice,
+    EnableBehavior,
+    EnableCondition,
+    Operator,
+    ValueKind,
+)
+
+FIXTURE = Path(__file__).parent / "fixtures" / "mini" / "questionnaire.json"
+
+Doc = dict[str, Any]
+
+
+def load() -> Doc:
+    data: Doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return data
+
+
+def parse(doc: Doc) -> Any:
+    return parse_body(json.dumps(doc, ensure_ascii=False))
+
+
+def section(doc: Doc) -> Doc:
+    result: Doc = doc["item"][0]
+    return result
+
+
+def node(doc: Doc, link_id: str) -> Doc:
+    def find(items: list[Doc]) -> Doc | None:
+        for entry in items:
+            if entry["linkId"] == link_id:
+                return entry
+            found = find(entry.get("item", []))
+            if found is not None:
+                return found
+        return None
+
+    found = find(doc["item"])
+    assert found is not None
+    return found
+
+
+def test_mini_fixture_parses() -> None:
+    body = parse_body(FIXTURE.read_text(encoding="utf-8"))
+
+    assert body.url == "https://openit.local/fhir/Questionnaire/mini"
+    assert body.version == "1.0.0"
+    assert body.title == "미니 문진표"
+    assert [item.id for item in body.items] == ["Q4", "Q4_1", "Q7_1"]
+    assert [item.prefix for item in body.items] == ["4", "4-1", "7-1"]
+    assert body.items[0].text == "현재 담배를 피우십니까?"
+    assert {item.section for item in body.items} == {"section.habit"}
+
+    q4, q4_1, q7_1 = body.items
+    assert [(f.key, f.kind, f.text) for f in q4.fields] == [
+        ("Q4.answer", ValueKind.BOOLEAN, "흡연 여부")
+    ]
+    assert q4_1.conditions == (
+        EnableCondition(field_key="Q4.answer", operator=Operator.EQ, value=True),
+    )
+    assert q4_1.behavior is EnableBehavior.ALL
+    assert q4.conditions == ()
+    assert [(f.key, f.kind) for f in q7_1.fields] == [
+        ("Q7_1[soju].amount", ValueKind.DECIMAL),
+        ("Q7_1[soju].unit", ValueKind.CHOICE),
+        ("Q7_1.amount", ValueKind.DECIMAL),
+    ]
+    assert body.field("Q7_1[soju].unit").choices == (
+        Choice(code="glass", display="잔"),
+        Choice(code="bottle", display="병"),
+    )
+    assert body.field("Q7_1.amount").text == "술 종류 모름"
+
+
+def _status(doc: Doc) -> None:
+    doc["status"] = "draft"
+
+
+def _dup(doc: Doc) -> None:
+    node(doc, "Q4_1")["linkId"] = "Q4"
+
+
+def _bad_type(doc: Doc) -> None:
+    node(doc, "Q4.answer")["type"] = "string"
+
+
+def _field_at_depth_2(doc: Doc) -> None:
+    section(doc)["item"].append({"linkId": "Q9.x", "type": "integer", "text": "x"})
+
+
+def _bad_prefix(doc: Doc) -> None:
+    node(doc, "Q4_1.years")["linkId"] = "Q5.years"
+
+
+def _missing_target(doc: Doc) -> None:
+    node(doc, "Q4_1")["enableWhen"][0]["question"] = "Q4.nothing"
+
+
+def _later_target(doc: Doc) -> None:
+    node(doc, "Q4")["enableWhen"] = [
+        {"question": "Q4_1.years", "operator": ">", "answerInteger": 0}
+    ]
+
+
+def _self_reference(doc: Doc) -> None:
+    node(doc, "Q4_1")["enableWhen"][0]["question"] = "Q4_1.years"
+
+
+def _not_equal(doc: Doc) -> None:
+    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "!="
+
+
+def _no_behavior(doc: Doc) -> None:
+    node(doc, "Q4_1")["enableWhen"].append(
+        {"question": "Q4.answer", "operator": "=", "answerBoolean": False}
+    )
+
+
+def _when_on_field(doc: Doc) -> None:
+    node(doc, "Q4_1.years")["enableWhen"] = [
+        {"question": "Q4.answer", "operator": "=", "answerBoolean": True}
+    ]
+
+
+def _when_on_beverage_group(doc: Doc) -> None:
+    node(doc, "Q7_1[soju]")["enableWhen"] = [
+        {"question": "Q4.answer", "operator": "=", "answerBoolean": True}
+    ]
+
+
+def _no_options(doc: Doc) -> None:
+    del node(doc, "Q7_1[soju].unit")["answerOption"]
+
+
+def _empty_code(doc: Doc) -> None:
+    node(doc, "Q7_1[soju].unit")["answerOption"][0]["valueCoding"]["code"] = ""
+
+
+def _missing_code(doc: Doc) -> None:
+    del node(doc, "Q7_1[soju].unit")["answerOption"][0]["valueCoding"]["code"]
+
+
+def _no_url(doc: Doc) -> None:
+    del doc["url"]
+
+
+def _no_version(doc: Doc) -> None:
+    del doc["version"]
+
+
+def _bad_version(doc: Doc) -> None:
+    doc["version"] = "1.0"
+
+
+def _note_at_depth_3(doc: Doc) -> None:
+    node(doc, "Q4")["item"].append({"linkId": "note.x", "type": "display", "text": "x"})
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_status, "status"),
+        (_dup, "중복"),
+        (_bad_type, "허용되지 않는 type"),
+        (_field_at_depth_2, "깊이 2"),
+        (_bad_prefix, "접두"),
+        (_missing_target, "대상 칸이 없다"),
+        (_later_target, "뒤에 있다"),
+        (_self_reference, "자기 참조"),
+        (_not_equal, "허용되지 않는 연산자"),
+        (_no_behavior, "enableBehavior"),
+        (_when_on_field, "칸에는 enableWhen"),
+        (_when_on_beverage_group, "술 종류 묶음에는 enableWhen"),
+        (_no_options, "answerOption"),
+        (_empty_code, "pattern"),
+        (_missing_code, "code가 비어"),
+        (_no_url, "url이 없다"),
+        (_no_version, "version이 없다"),
+        (_bad_version, "SemVer"),
+        (_note_at_depth_3, "안내 문장"),
+    ],
+)
+def test_contract_violation(mutate: Callable[[Doc], None], expected: str) -> None:
+    doc = copy.deepcopy(load())
+    mutate(doc)
+
+    with pytest.raises(QuestionnaireContractError) as caught:
+        parse(doc)
+
+    assert any(expected in problem.message for problem in caught.value.problems)
+    assert all(problem.file == "questionnaire.json" for problem in caught.value.problems)
+
+
+def test_invalid_structure_is_reported_as_problems() -> None:
+    with pytest.raises(QuestionnaireContractError) as caught:
+        parse_body('{"resourceType": "Questionnaire"}', file="x.json")
+
+    assert caught.value.problems
+    assert all(problem.file == "x.json" for problem in caught.value.problems)
+
+
+def test_all_problems_reported_together() -> None:
+    doc = copy.deepcopy(load())
+    doc["status"] = "draft"
+    doc["version"] = "one"
+    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "!="
+
+    with pytest.raises(QuestionnaireContractError) as caught:
+        parse(doc)
+
+    assert len(caught.value.problems) == 3
+    assert len(str(caught.value).splitlines()) == 3
