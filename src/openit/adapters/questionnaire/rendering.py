@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jinja2 import StrictUndefined, Template, UndefinedError
+from jinja2 import StrictUndefined, Template, TemplateError, UndefinedError
 from jinja2.sandbox import SandboxedEnvironment
 
 from openit.adapters.questionnaire.korean import hm, josa, num, num_josa
@@ -21,6 +21,7 @@ from openit.adapters.questionnaire.phrase_models import (
     key_matches,
     map_key,
 )
+from openit.domain.ports import PhraseRenderError
 from openit.domain.questionnaire import (
     Field,
     Item,
@@ -203,8 +204,18 @@ class _Phrase:
     context: dict[str, Any]
 
 
+# What a template render raises: the engine's errors, and errors of filters and
+# operators applied to unsuitable values (num(None), None + 1, ...).
+_RENDER_ERRORS = (TemplateError, TypeError, ValueError, ArithmeticError)
+# Render failures that make an ask unbuildable (Q64) rather than an error.
+_UNBUILDABLE = (UndefinedError, TypeError, ValueError)
+
+
 class JinjaPhraseBook:
-    """PhraseBook drawing every phrase from the questionnaire's phrase data."""
+    """PhraseBook drawing every phrase from the questionnaire's phrase data.
+
+    Render failures raise PhraseRenderError with the engine's error as its cause.
+    """
 
     def __init__(self, loaded: "LoadedQuestionnaire") -> None:
         self._questionnaire = loaded.questionnaire
@@ -429,16 +440,23 @@ class JinjaPhraseBook:
         """An ask template rendered, or None when this turn's data cannot fill it.
 
         Q64: an ask the phrase data cannot build is the caller's logged error, not a
-        crash. SecurityError is not caught: a sandbox escape is never "unbuildable".
+        crash. A SecurityError still raises: a sandbox escape is never "unbuildable".
         """
         try:
             return self._render(text, context)
-        except (UndefinedError, TypeError, ValueError):
-            return None
+        except PhraseRenderError as error:
+            if isinstance(error.__cause__, _UNBUILDABLE):
+                return None
+            raise
 
     def _render(self, text: str, context: Mapping[str, Any]) -> str:
-        template = self._templates.get(text)
-        if template is None:
-            template = self._environment.from_string(text)
-            self._templates[text] = template
-        return template.render(context)
+        try:
+            template = self._templates.get(text)
+            if template is None:
+                template = self._environment.from_string(text)
+                self._templates[text] = template
+            return template.render(context)
+        except _RENDER_ERRORS as error:
+            raise PhraseRenderError(
+                f"cannot render {text!r}: {type(error).__name__}: {error}"
+            ) from error

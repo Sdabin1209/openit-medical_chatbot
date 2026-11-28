@@ -1,5 +1,7 @@
 import dataclasses
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jinja2.exceptions import SecurityError, UndefinedError
@@ -10,9 +12,9 @@ from openit.adapters.questionnaire.loader import (
     load_questionnaire,
     read_questionnaire_dir,
 )
-from openit.adapters.questionnaire.phrase_models import map_key
+from openit.adapters.questionnaire.phrase_models import HoldOverride, map_key
 from openit.adapters.questionnaire.rendering import JinjaPhraseBook, make_environment
-from openit.domain.ports import PhraseBook
+from openit.domain.ports import PhraseBook, PhraseRenderError
 from openit.domain.questionnaire import SavedValue, ValueOut
 
 
@@ -184,16 +186,62 @@ def test_ask_unit_name_is_none_without_a_unit_code(book: JinjaPhraseBook) -> Non
     assert book.ask("UNKNOWN_UNIT", [SOJU_UNIT], [out(SOJU_UNIT, "glass")], {}) == "소주 잔"
 
 
-def test_ask_does_not_swallow_a_sandbox_escape() -> None:
-    # The loader rejects such a template; build the book past it to probe ask() alone.
+def _book_with(pattern: str, **rule: Any) -> JinjaPhraseBook:
+    """A book whose field rule `pattern` is changed past the loader's checks, to probe
+    the runtime behaviour alone."""
     loaded = load_questionnaire(read_questionnaire_dir(MINI))
-    rule = loaded.phrases.fields["*.years"]
-    escaped = rule.model_copy(update={"ask": {"MISSING": "{{ ''.__class__.__mro__ }}"}})
-    fields = {**loaded.phrases.fields, "*.years": escaped}
+    changed = loaded.phrases.fields[pattern].model_copy(update=rule)
+    fields = {**loaded.phrases.fields, pattern: changed}
     phrases = loaded.phrases.model_copy(update={"fields": fields})
-    book = JinjaPhraseBook(dataclasses.replace(loaded, phrases=phrases))
-    with pytest.raises(SecurityError):
+    return JinjaPhraseBook(dataclasses.replace(loaded, phrases=phrases))
+
+
+ESCAPE = "{{ ''.__class__.__mro__ }}"
+
+
+def test_ask_does_not_swallow_a_sandbox_escape() -> None:
+    book = _book_with("*.years", ask={"MISSING": ESCAPE})
+    with pytest.raises(PhraseRenderError) as caught:
         book.ask("MISSING", ["Q4_1.years"], [], {})
+    assert isinstance(caught.value.__cause__, SecurityError)
+
+
+def test_ask_still_none_when_its_template_cannot_render() -> None:
+    book = _book_with("*.years", ask={"MISSING": "{{ nope }}"})
+    assert book.ask("MISSING", ["Q4_1.years"], [], {}) is None
+
+
+RENDER_CALLS: dict[str, Callable[[JinjaPhraseBook], object]] = {
+    "known": lambda book: book.known([out("Q4_1.years", 3)], {}),
+    "current": lambda book: book.current(["Q4_1.years"], [out("Q4_1.years", 3)], {}),
+    "previous": lambda book: book.previous(
+        "CONFLICT_WITH_PREVIOUS", ["Q4_1.years"], {"Q4_1.years": 3}
+    ),
+    "display": lambda book: book.display("Q4_1.years", 3),
+}
+
+
+@pytest.mark.parametrize("call", list(RENDER_CALLS))
+@pytest.mark.parametrize(
+    ("template", "cause"), [("{{ nope }}", UndefinedError), (ESCAPE, SecurityError)]
+)
+def test_render_failures_raise_phrase_render_error(
+    call: str, template: str, cause: type[Exception]
+) -> None:
+    book = _book_with("*.years", render=template, display=template)
+    with pytest.raises(PhraseRenderError) as caught:
+        RENDER_CALLS[call](book)
+    assert isinstance(caught.value.__cause__, cause)
+
+
+def test_hold_render_failure_raises_phrase_render_error() -> None:
+    loaded = load_questionnaire(read_questionnaire_dir(MINI))
+    overrides = {"Q7_1": (HoldOverride(fields=(SOJU,), text=ESCAPE),)}
+    phrases = loaded.phrases.model_copy(update={"hold_overrides": overrides})
+    book = JinjaPhraseBook(dataclasses.replace(loaded, phrases=phrases))
+    with pytest.raises(PhraseRenderError) as caught:
+        book.hold([SOJU], limit_reached=False)
+    assert isinstance(caught.value.__cause__, SecurityError)
 
 
 def test_ask_none_when_unbuildable(book: JinjaPhraseBook) -> None:

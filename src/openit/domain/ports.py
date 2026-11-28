@@ -6,10 +6,20 @@ from typing import Protocol
 from openit.domain.questionnaire import SavedValue, ValueOut
 
 
+class PhraseRenderError(Exception):
+    """The phrase data could not render a phrase for the given values.
+
+    Raised by `known`, `current`, `previous`, `display` and `hold`; the template
+    engine's error, a sandbox refusal included, is chained as `__cause__`.
+    """
+
+
 class PhraseBook(Protocol):
     """B-input phrases drawn from the questionnaire's phrase data. Every method is pure.
 
-    `saved` maps field keys to the session's saved values.
+    `saved` maps field keys to the session's saved values. A phrase the data cannot
+    render raises PhraseRenderError, except in `ask`, which returns None instead
+    (Q64); a sandbox refusal raises PhraseRenderError there too.
     """
 
     def topic(self, item_id: str) -> str: ...
@@ -19,7 +29,10 @@ class PhraseBook(Protocol):
     def label(self, item_id: str) -> str: ...
 
     def known(self, values: Sequence[ValueOut], saved: Mapping[str, SavedValue]) -> str:
-        """This turn's values to save as one phrase. Filtering is the caller's job."""
+        """This turn's values to save as one phrase. Filtering is the caller's job.
+
+        Raises PhraseRenderError when a template cannot render.
+        """
         ...
 
     def ask(
@@ -29,7 +42,10 @@ class PhraseBook(Protocol):
         values: Sequence[ValueOut],
         saved: Mapping[str, SavedValue],
     ) -> str | None:
-        """The ask phrase, or None when the phrase data cannot build one."""
+        """The ask phrase, or None when the phrase data cannot build one.
+
+        Raises PhraseRenderError only for a sandbox refusal.
+        """
         ...
 
     def hold(self, targets: Sequence[str], *, limit_reached: bool) -> str:
@@ -37,20 +53,23 @@ class PhraseBook(Protocol):
 
         `targets` must not be empty: the item is found from it. A caller with no
         targets (for example LIMIT_REACHED) uses `label(item_id)` instead.
+        Raises PhraseRenderError when an override template cannot render.
         """
         ...
 
-    def previous(
-        self, reason: str, targets: Sequence[str], saved: Mapping[str, SavedValue]
-    ) -> str: ...
+    def previous(self, reason: str, targets: Sequence[str], saved: Mapping[str, SavedValue]) -> str:
+        """Saved values of `targets` as one phrase. Raises PhraseRenderError."""
+        ...
 
     def current(
         self,
         targets: Sequence[str],
         values: Sequence[ValueOut],
         saved: Mapping[str, SavedValue],
-    ) -> str: ...
+    ) -> str:
+        """This turn's values of `targets` as one phrase. Raises PhraseRenderError."""
+        ...
 
     def display(self, field_key: str, value: SavedValue) -> str:
-        """A saved value as the questionnaire page shows it."""
+        """A saved value as the questionnaire page shows it. Raises PhraseRenderError."""
         ...
