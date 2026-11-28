@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fhir-resources>=8.3.0",
     "langgraph>=1.2,<2",
+    "openai>=3.60.0",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
 ]
@@ -26,8 +27,10 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
+    "starlette>=1.10.0",
     "types-jsonschema>=4.26.0.20261006",
     "types-pyyaml>=6.0.12.20261122",
+    "uvicorn>=0.55.0",
 ]
 
 [tool.pytest.ini_options]
@@ -77,7 +80,8 @@ name = "Domain knows no I/O or file-format libraries"
 type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
-forbidden_modules = ["fhir", "fhir_core", "yaml"]
+# openai, starlette, uvicorn and httpx are the model-server client and its test server.
+forbidden_modules = ["fhir", "fhir_core", "yaml", "openai", "starlette", "uvicorn", "httpx"]
 
 [[tool.importlinter.contracts]]
 # Domain modules meet only through their input and output schemas (requirements §11).
