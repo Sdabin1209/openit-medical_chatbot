@@ -33,10 +33,11 @@ LIMIT_SCENARIO = re.compile(r"^c_(?P<item>.+?)_P\d+_")
 SHOWN = 20
 
 # Row counts from research §1 and §6, so a run that reads fewer rows cannot pass.
+# "a_only" counts the A rows left without a B row after pairing.
 EXPECTED_COUNTS = {
-    "train": {"pairs": 53_335, "limit": 657, "start": 94, "confirm_redirect": 812},
-    "val": {"pairs": 5_939, "limit": 84, "start": 12, "confirm_redirect": 102},
-    "test": {"pairs": 6_543, "limit": 86, "start": 13, "confirm_redirect": 93},
+    "train": {"pairs": 53_335, "limit": 657, "start": 94, "confirm_redirect": 812, "a_only": 2_400},
+    "val": {"pairs": 5_939, "limit": 84, "start": 12, "confirm_redirect": 102, "a_only": 300},
+    "test": {"pairs": 6_543, "limit": 86, "start": 13, "confirm_redirect": 93, "a_only": 300},
 }
 
 MISSING = "<no key>"
@@ -134,6 +135,7 @@ def test_phrases_reproduce_training_pairs(
             continue
         differences.extend(_compare(scenario_id, expected, b_input))
 
+    counts["a_only"] = len(a_rows)
     rows = len({difference.scenario_id for difference in differences})
     shown = "\n".join(
         f"{d.scenario_id} {d.key}: expected {d.expected!r}, actual {d.actual!r}"
