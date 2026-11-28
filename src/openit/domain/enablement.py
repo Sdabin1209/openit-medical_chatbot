@@ -20,8 +20,10 @@ def enablement(
     if not item.conditions:
         return Enablement.ENABLED
     states = [_condition_state(c, questionnaire, saved) for c in item.conditions]
+    # Kleene three-valued logic, with PARENT_UNANSWERED as unknown: in ALL a definite
+    # false (NOT_APPLICABLE) decides, in ANY a definite true (ENABLED) decides.
     if item.behavior is EnableBehavior.ALL:
-        for blocking in (Enablement.PARENT_UNANSWERED, Enablement.NOT_APPLICABLE):
+        for blocking in (Enablement.NOT_APPLICABLE, Enablement.PARENT_UNANSWERED):
             if blocking in states:
                 return blocking
         return Enablement.ENABLED
@@ -41,6 +43,9 @@ def _condition_state(
     if parent_state is not Enablement.ENABLED:
         return parent_state
     if condition.field_key not in saved:
+        # R5: != holds when the field has no value; the others wait for one.
+        if condition.operator is Operator.NE:
+            return Enablement.ENABLED
         return Enablement.PARENT_UNANSWERED
     if _holds(condition, saved[condition.field_key]):
         return Enablement.ENABLED
@@ -52,12 +57,18 @@ def _is_number(value: SavedValue) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
+def _equals(value: SavedValue, expected: SavedValue) -> bool:
+    if _is_number(value) and _is_number(expected):
+        return value == expected  # 3 == 3.0: integer and decimal compare by value
+    return type(value) is type(expected) and value == expected
+
+
 def _holds(condition: EnableCondition, value: SavedValue) -> bool:
     expected = condition.value
     if condition.operator is Operator.EQ:
-        if _is_number(value) and _is_number(expected):
-            return value == expected  # 3 == 3.0: integer and decimal compare by value
-        return type(value) is type(expected) and value == expected
+        return _equals(value, expected)
+    if condition.operator is Operator.NE:
+        return not _equals(value, expected)
     if _is_number(value) and _is_number(expected):
         return value > expected
     return False

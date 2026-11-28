@@ -1,9 +1,20 @@
-"""Pydantic models for phrases.yaml and phrase-tables.yaml, and key-pattern matching."""
+"""Pydantic models for phrases.yaml and phrase-tables.yaml, and key-pattern matching.
+
+Every phrase is a plain string. Value phrases (true, false, choices, number) are read
+as `str.format` strings: `{{` and `}}` are literal braces, and a number phrase holds
+the one slot `{value}`. All other text (topic, label, question, ask, join, marker) is
+used verbatim; it may not be empty or hold `{value}`, which would reach the model
+unreplaced. There are no conditions, loops or calculations (correction design §3).
+"""
 
 import re
 from functools import cache
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict
+
+# The one placeholder a phrase may hold, and only in a number phrase.
+VALUE_SLOT: Final = "value"
 
 
 class _Model(BaseModel):
@@ -17,7 +28,6 @@ class QuestionnaireRef(_Model):
 
 class ItemPhrases(_Model):
     topic: str
-    question: str
     label: str
 
 
@@ -26,45 +36,29 @@ class PhraseTables(_Model):
     items: dict[str, ItemPhrases]
 
 
-class FieldRule(_Model):
-    render: str
-    display: str
-    ask: dict[str, str] = {}
-    pair: str | None = None
-    pair_from_saved: bool = False
-    approximate_suffix: bool = False
+class FieldPhrases(_Model):
+    """Value phrases by kind (boolean: true and false; choice: one per code; number:
+    `number`) and ask phrases: `ask` by default, `ask_by_reason` for a reason."""
 
-
-class AskSet(_Model):
-    reasons: tuple[str, ...]
-    fields: tuple[str, ...]
-    text: str
-
-
-class HoldOverride(_Model):
-    fields: tuple[str, ...]
-    text: str
-
-
-class ConfirmPrevious(_Model):
-    reason: str
-    source: dict[str, str]
-    prefix: str
+    true: str | None = None
+    false: str | None = None
+    choices: dict[str, str] = {}
+    number: str | None = None
+    ask: str
+    ask_by_reason: dict[str, str] = {}
 
 
 class Phrases(_Model):
     questionnaire: QuestionnaireRef
     join: str
-    item_prefix: str
-    approximate_suffix: str
+    approximate_marker: str
+    # Item ID -> the official form's sentence.
+    questions: dict[str, str]
     reference_items: dict[str, tuple[str, ...]]
-    item_vars: dict[str, dict[str, str]] = {}
-    beverages: dict[str, str]
-    units: dict[str, str]
-    fields: dict[str, FieldRule]
-    ask_sets: tuple[AskSet, ...] = ()
-    hold_overrides: dict[str, tuple[HoldOverride, ...]] = {}
-    confirm_previous: tuple[ConfirmPrevious, ...] = ()
+    # Reason -> {target item -> compare item}, for `previous`.
+    compare_items: dict[str, dict[str, str]]
+    # Field key or pattern (`*` is one segment) -> phrases; each field fits exactly one.
+    fields: dict[str, FieldPhrases]
 
 
 @cache
@@ -77,24 +71,3 @@ def key_matches(pattern: str, key: str) -> bool:
     """True if `key` fits `pattern`, where each `*` stands for one segment
     (an item number such as D03, or a beverage code) and never spans `.`, `[` or `]`."""
     return _compile(pattern).fullmatch(key) is not None
-
-
-@cache
-def _compile_capturing(pattern: str) -> re.Pattern[str]:
-    parts = (re.escape(part) for part in pattern.split("*"))
-    return re.compile(r"([^.\[\]]+)".join(parts))
-
-
-def map_key(source: str, target: str, key: str) -> str | None:
-    """Rewrite `key`, which fits pattern `source`, into pattern `target` by carrying
-    each `*` segment over in order; None if `key` does not fit `source`.
-
-    `map_key("B[*].x", "A[*].x", "B[k].x")` is `"A[k].x"`.
-    """
-    if source.count("*") != target.count("*"):
-        raise ValueError(f"patterns differ in '*' count: {source!r} -> {target!r}")
-    found = _compile_capturing(source).fullmatch(key)
-    if found is None:
-        return None
-    segments = iter(found.groups())
-    return re.sub(r"\*", lambda _: next(segments), target)

@@ -1,7 +1,9 @@
-"""Build phrase-tables.yaml (per-item topic, question and label) from the training data.
+"""Build phrase-tables.yaml (per-item topic and label) from the training data.
 
-Reads only the train split, streaming both files. The dataset directory comes from
-OPENIT_DATASET_DIR. Output is deterministic: sorted keys, UTF-8, same input -> same bytes.
+The question is the official form's sentence, written by hand in phrases.yaml
+(correction design §9.3), so it is not extracted. Reads only the train split,
+streaming both files. The dataset directory comes from OPENIT_DATASET_DIR. Output is
+deterministic: sorted keys, UTF-8, same input -> same bytes.
 """
 
 import argparse
@@ -9,18 +11,13 @@ import json
 import os
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import yaml
-
-# Run as a script, sys.path starts at tools/; the repo root is needed for `tests.support`.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from tests.support.dataset import DATASET_ENV, resolve_dataset_dir
 
 from openit.adapters.questionnaire.phrase_models import (
     ItemPhrases,
@@ -28,7 +25,7 @@ from openit.adapters.questionnaire.phrase_models import (
     QuestionnaireRef,
 )
 
-END_ITEM = "END"
+DATASET_ENV: Final = "OPENIT_DATASET_DIR"
 STATUS_FIELD = "status"
 _BRACKETS = re.compile(r"\[[^\]]*\]")
 
@@ -73,23 +70,15 @@ def _only(item: str, what: str, found: set[str]) -> str:
 def extract(pairs: Iterable[Pair], b_only: Iterable[Mapping[str, Any]]) -> dict[str, ItemPhrases]:
     """Build the per-item phrases. `pairs` is consumed before `b_only` is iterated."""
     topics: defaultdict[str, set[str]] = defaultdict(set)
-    questions: defaultdict[str, Counter[str]] = defaultdict(Counter)
     labels: defaultdict[str, set[str]] = defaultdict(set)
     limit_labels: defaultdict[str, set[str]] = defaultdict(set)
     topic_to_item: dict[str, str] = {}
-
-    def count_question(b_input: Mapping[str, Any]) -> None:
-        nxt = b_input["next"]
-        question_id = nxt.get("question_id")  # END rows carry only {"type": "END"}
-        if question_id is not None and question_id != END_ITEM:
-            questions[question_id][nxt["text"]] += 1
 
     for pair in pairs:
         item = topic_item(pair.a_input, pair.a_output)
         topic = pair.b_input["topic"]
         topics[item].add(topic)
         topic_to_item[topic] = item
-        count_question(pair.b_input)
         if pair.b_input["action"] in ("HOLD", "SKIP") and "hold" in pair.b_input:
             targets = [t for t in pair.a_output.get("targets") or [] if _key_item(t) == item]
             fields = {_segments(t)[-1] for t in targets}
@@ -97,7 +86,6 @@ def extract(pairs: Iterable[Pair], b_only: Iterable[Mapping[str, Any]]) -> dict[
                 labels[item].add(pair.b_input["hold"])
 
     for row in b_only:
-        count_question(row)
         if row.get("reason") == "LIMIT_REACHED":
             topic = row["topic"]
             if topic not in topic_to_item:
@@ -106,11 +94,8 @@ def extract(pairs: Iterable[Pair], b_only: Iterable[Mapping[str, Any]]) -> dict[
 
     result: dict[str, ItemPhrases] = {}
     for item in sorted(topics):
-        if item not in questions:
-            raise ValueError(f"item {item}: no next.text found")
         result[item] = ItemPhrases(
             topic=_only(item, "topic", topics[item]),
-            question=min(questions[item].items(), key=lambda kv: (-kv[1], kv[0]))[0],
             label=_only(item, "label", limit_labels.get(item) or labels[item]),
         )
     return result
@@ -174,9 +159,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", required=True)
     parser.add_argument("--version", required=True)
     args = parser.parse_args(argv)
-    root = resolve_dataset_dir(os.environ)
-    if root is None:
+    raw = os.environ.get(DATASET_ENV, "")
+    if not raw:
         print(f"{DATASET_ENV} is not set", file=sys.stderr)
+        return 2
+    root = Path(raw)
+    if not root.is_dir():
+        print(f"{DATASET_ENV}={raw!r} is not a directory", file=sys.stderr)
         return 2
     items = build_from_dataset(root)
     write_tables(args.out, args.url, args.version, items)

@@ -11,7 +11,6 @@ from openit.adapters.questionnaire.loader import (
 )
 
 MINI = Path(__file__).parent / "fixtures" / "mini"
-RULES = "fields:\n"
 
 
 def mini() -> QuestionnaireFiles:
@@ -26,9 +25,17 @@ def reject(files: QuestionnaireFiles) -> str:
 
 def with_phrases(old: str, new: str) -> QuestionnaireFiles:
     files = mini()
-    assert old in files.phrases_yaml
+    assert files.phrases_yaml.count(old) == 1, old
     return QuestionnaireFiles(
-        files.questionnaire_json, files.phrases_yaml.replace(old, new, 1), files.phrase_tables_yaml
+        files.questionnaire_json, files.phrases_yaml.replace(old, new), files.phrase_tables_yaml
+    )
+
+
+def with_tables(old: str, new: str) -> QuestionnaireFiles:
+    files = mini()
+    assert files.phrase_tables_yaml.count(old) == 1, old
+    return QuestionnaireFiles(
+        files.questionnaire_json, files.phrases_yaml, files.phrase_tables_yaml.replace(old, new)
     )
 
 
@@ -36,7 +43,9 @@ def test_mini_loads() -> None:
     loaded = load_questionnaire(mini())
     assert loaded.questionnaire.version == "1.0.0"
     assert loaded.tables.items["Q4"].topic == "흡연"
-    assert loaded.phrases.units["glass"] == "잔"
+    assert loaded.phrases.questions["Q4"] == "현재 담배를 피우십니까?"
+    assert loaded.phrases.compare_items == {"CONFLICT_MAX_BELOW_USUAL": {"Q7_2": "Q7_1"}}
+    assert loaded.phrases.fields["*.answer"].true == "피움"
     assert len(loaded.content_hash) == 64
 
 
@@ -73,16 +82,29 @@ def test_hash_changes_when_any_file_changes(which: str) -> None:
     assert load_questionnaire(changed).content_hash != load_questionnaire(files).content_hash
 
 
-def test_ref_mismatch_rejected() -> None:
+# --- the three files ---------------------------------------------------------------
+
+
+def test_version_mismatch_rejected() -> None:
     files = mini()
     bad = QuestionnaireFiles(
         files.questionnaire_json,
-        files.phrases_yaml.replace("version: 1.0.0", "version: 2.0.0", 1),
-        files.phrase_tables_yaml.replace("mini", "other", 1),
+        files.phrases_yaml.replace("version: 1.0.0", "version: 1.1.0", 1),
+        files.phrase_tables_yaml.replace("version: 1.0.0", "version: 0.9.0", 1),
     )
     message = reject(bad)
     assert "phrases.yaml: questionnaire" in message
     assert "phrase-tables.yaml: questionnaire" in message
+    assert "1.1.0" in message
+    assert "0.9.0" in message
+
+
+def test_url_mismatch_rejected() -> None:
+    message = reject(with_tables("Questionnaire/mini", "Questionnaire/other"))
+    assert "phrase-tables.yaml: questionnaire" in message
+
+
+# --- items -------------------------------------------------------------------------
 
 
 def test_missing_item_phrases_rejected() -> None:
@@ -92,30 +114,14 @@ def test_missing_item_phrases_rejected() -> None:
     assert "phrase-tables.yaml: items.Q7_1" in message
 
 
-def test_field_without_rule_rejected() -> None:
-    message = reject(with_phrases('  "Q7_1.amount":', '  "Q7_9.amount":'))
-    assert "Q7_1.amount" in message
-    assert "맞는 무늬가 없다" in message
+def test_missing_question_rejected() -> None:
+    message = reject(with_phrases("  Q4_1: 흡연 기간은 몇 년입니까?\n", ""))
+    assert "phrases.yaml: questions.Q4_1" in message
 
 
-def test_field_matching_two_patterns_rejected() -> None:
-    message = reject(
-        with_phrases(
-            '  "*.years":',
-            '  "Q4_1.*":\n    render: x\n    display: x\n  "*.years":',
-        )
-    )
-    assert "Q4_1.years" in message
-    assert "둘 이상" in message
-
-
-def test_pattern_matching_no_field_rejected() -> None:
-    message = reject(
-        with_phrases(
-            '  "Q7_1.amount":', '  "Q9.*":\n    render: x\n    display: x\n  "Q7_1.amount":'
-        )
-    )
-    assert "Q9.*" in message
+def test_question_of_unknown_item_rejected() -> None:
+    message = reject(with_phrases("  Q4: 현재", "  Q9: 없는 문항\n  Q4: 현재"))
+    assert "phrases.yaml: questions.Q9" in message
 
 
 def test_unknown_reference_item_rejected() -> None:
@@ -124,44 +130,231 @@ def test_unknown_reference_item_rejected() -> None:
     assert "Q99" in message
 
 
-def test_unknown_hold_override_item_rejected() -> None:
-    message = reject(with_phrases("  Q7_1:\n    - fields", "  Q8:\n    - fields"))
-    assert "hold_overrides.Q8" in message
+@pytest.mark.parametrize(
+    ("compare", "unknown"), [("{Q7_2: Q7_9}", "Q7_9"), ("{Q7_8: Q7_1}", "Q7_8")]
+)
+def test_unknown_compare_item_rejected(compare: str, unknown: str) -> None:
+    message = reject(with_phrases("{Q7_2: Q7_1}", compare))
+    assert "phrases.yaml: compare_items.CONFLICT_MAX_BELOW_USUAL" in message
+    assert unknown in message
 
 
-def test_template_syntax_error_rejected() -> None:
-    message = reject(with_phrases('render: "{{ n | num }}년"', 'render: "{% if %}"'))
-    assert "fields['*.years'].render" in message
+def test_compare_item_without_the_targets_field_rejected() -> None:
+    # Q7_1 has no Q7_1.years, so Q4_1.years has nothing to be compared with.
+    message = reject(with_phrases("{Q7_2: Q7_1}", "{Q4_1: Q7_1}"))
+    assert "compare_items.CONFLICT_MAX_BELOW_USUAL" in message
+    assert "Q7_1.years" in message
 
 
-def test_template_undefined_name_rejected() -> None:
-    message = reject(with_phrases('render: "{{ n | num }}년"', 'render: "{{ nn | num }}년"'))
-    assert "phrases.yaml: fields['*.years'].render" in message
-    assert "nn" in message
+# --- field patterns ----------------------------------------------------------------
 
 
-def test_template_using_name_unavailable_for_the_kind_rejected() -> None:
-    # `n` exists only for numeric fields; the boolean field must not use it.
-    message = reject(with_phrases("render: '{{ \"담배를", "render: '{{ n }}{{ \"담배를"))
-    assert "fields['*.answer'].render" in message
+def test_field_without_pattern_rejected() -> None:
+    message = reject(with_phrases('  "Q7_1.amount":', '  "Q7_9.amount":'))
+    assert "Q7_1.amount" in message
+    assert "맞는 무늬가 없다" in message
 
 
-def test_ask_template_error_located_at_its_key() -> None:
-    message = reject(with_phrases("{{ item.vars.thing | josa", "{{ item.vars.nothing | josa"))
-    assert "fields['*.years'].ask['MISSING|UNCLEAR_TARGET']" in message
+def test_field_matching_two_patterns_rejected() -> None:
+    message = reject(
+        with_phrases('  "*.years":', '  "Q4_1.*":\n    ask: x\n  "*.years":'),
+    )
+    assert "Q4_1.years" in message
+    assert "둘 이상" in message
+
+
+def test_pattern_matching_no_field_rejected() -> None:
+    message = reject(with_phrases('  "Q7_1.amount":', '  "Q9.*":\n    ask: x\n  "Q7_1.amount":'))
+    assert "Q9.*" in message
+
+
+# --- value phrases by kind ---------------------------------------------------------
+
+
+def test_missing_choice_phrase_rejected_at_load() -> None:
+    message = reject(with_phrases("      long: 김\n", ""))
+    assert "phrases.yaml: fields['*.period'].choices (Q4_1.period)" in message
+    assert "long" in message
+
+
+def test_choice_phrase_for_a_code_the_field_does_not_offer_rejected() -> None:
+    message = reject(with_phrases("      long: 김\n", "      long: 김\n      botle: 병\n"))
+    assert "phrases.yaml: fields['*.period'].choices (Q4_1.period)" in message
+    assert "botle" in message
+
+
+def test_missing_boolean_phrase_rejected_at_load() -> None:
+    message = reject(with_phrases('    "false": 안 피움\n', ""))
+    assert "phrases.yaml: fields['*.answer'].false (Q4.answer)" in message
+
+
+def test_missing_number_phrase_rejected_at_load() -> None:
+    message = reject(with_phrases('    number: "{value}년"\n', ""))
+    assert "phrases.yaml: fields['*.years'].number (Q4_1.years)" in message
+
+
+def test_unquoted_boolean_key_rejected() -> None:
+    # YAML reads a bare `true:` as a boolean key, not the field name "true".
+    message = reject(with_phrases('    "true": 피움', "    true: 피움"))
+    assert "phrases.yaml: fields.*.answer" in message
+    assert "Keys should be strings" in message
+
+
+def test_ask_is_required() -> None:
+    message = reject(with_phrases("    ask: 담배를 피우는지\n", ""))
+    assert "phrases.yaml" in message
+    assert "ask" in message
+
+
+# --- placeholders ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "what"),
+    [
+        ("{unit}년", "{unit}"),
+        ("{value}{unit}년", "{unit}"),
+        ("{value년", "읽을 수 없다"),
+        ("{value}}년", "읽을 수 없다"),
+        ("{value!r}년", "{value}"),
+        ("{value:>3}년", "{value}"),
+        ("{}년", "{value}"),
+    ],
+)
+def test_placeholder_other_than_value_rejected(text: str, what: str) -> None:
+    message = reject(with_phrases('number: "{value}년"', f'number: "{text}"'))
+    assert "phrases.yaml: fields['*.years'].number" in message
+    assert what in message
+
+
+def test_number_phrase_needs_exactly_one_value() -> None:
+    for text in ("년", "{value}~{value}년"):
+        message = reject(with_phrases('number: "{value}년"', f'number: "{text}"'))
+        assert "fields['*.years'].number" in message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"),
+    [
+        ('"true": 피움', '"true": "{value}"', "fields['*.answer'].true"),
+        ('"false": 안 피움', '"false": "{x}"', "fields['*.answer'].false"),
+        ("      short: 짧음", "      short: 짧음{", "fields['*.period'].choices.short"),
+    ],
+)
+def test_placeholder_in_a_boolean_or_choice_phrase_rejected(
+    old: str, new: str, location: str
+) -> None:
+    message = reject(with_phrases(old, new))
+    assert f"phrases.yaml: {location}" in message
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("topic: 흡연 기간", "topic: '{x} 기간'"),
+        ("label: 흡연 여부", "label: '흡연 {'"),
+    ],
+)
+def test_braces_in_tool_written_text_load(old: str, new: str) -> None:
+    # Topic and label are returned verbatim, so a brace in them is plain text.
+    load_questionnaire(with_tables(old, new))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("ask: 담배를 피우는지", "ask: 담배를 {x}번 피우는지"),
+        ("VAGUE_QUANTITY: 기간을 하나로", "VAGUE_QUANTITY: '{x}'"),
+        ('join: ", "', 'join: "{}"'),
+        ("approximate_marker: 쯤", "approximate_marker: '{'"),
+        ("  Q4: 현재 담배를", "  Q4: 현재 {0} 담배를"),
+    ],
+)
+def test_braces_outside_value_phrases_load(old: str, new: str) -> None:
+    load_questionnaire(with_phrases(old, new))
+
+
+# Verbatim texts are never formatted, so a `{value}` in one would reach the model
+# unreplaced; an empty one gives the model nothing.
+_VERBATIM_PHRASES = [
+    ("ask: 담배를 피우는지", "ask: {text}", "fields['*.answer'].ask"),
+    (
+        "VAGUE_QUANTITY: 기간을 하나로",
+        "VAGUE_QUANTITY: {text}",
+        "fields['*.period'].ask_by_reason.VAGUE_QUANTITY",
+    ),
+    ("  Q4: 현재 담배를 피우십니까?", "  Q4: {text}", "questions.Q4"),
+    ('join: ", "', "join: {text}", "join"),
+    ("approximate_marker: 쯤", "approximate_marker: {text}", "approximate_marker"),
+]
+_VERBATIM_TABLES = [
+    ("topic: 흡연 기간", "topic: {text}", "items.Q4_1.topic"),
+    ("label: 흡연 여부", "label: {text}", "items.Q4.label"),
+]
+_TEXT_IDS = ["slot", "slot-in-text", "empty"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"), _VERBATIM_PHRASES, ids=[case[2] for case in _VERBATIM_PHRASES]
+)
+@pytest.mark.parametrize("text", ["'{value}'", "'담배를 {value}번'", "''"], ids=_TEXT_IDS)
+def test_value_slot_or_empty_verbatim_phrase_rejected(
+    old: str, new: str, location: str, text: str
+) -> None:
+    message = reject(with_phrases(old, new.format(text=text)))
+    assert f"phrases.yaml: {location}" in message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"), _VERBATIM_TABLES, ids=[case[2] for case in _VERBATIM_TABLES]
+)
+@pytest.mark.parametrize("text", ["'{value}'", "'흡연 {value}'", "''"], ids=_TEXT_IDS)
+def test_value_slot_or_empty_table_text_rejected(
+    old: str, new: str, location: str, text: str
+) -> None:
+    message = reject(with_tables(old, new.format(text=text)))
+    assert f"phrase-tables.yaml: {location}" in message
+
+
+@pytest.mark.parametrize(
+    ("pattern", "extra", "kind", "location"),
+    [
+        ("*.period", 'number: "{value}"', "choice", "number (Q4_1.period)"),
+        ("*.answer", 'number: "{value}"', "boolean", "number (Q4.answer)"),
+        ("*.years", '"true": 예', "integer", "true (Q4_1.years)"),
+        ("*.period", '"false": 아니요', "choice", "false (Q4_1.period)"),
+        ("*.answer", "choices: {a: b}", "boolean", "choices (Q4.answer)"),
+        ("Q7_1.amount", "choices: {a: b}", "decimal", "choices (Q7_1.amount)"),
+    ],
+)
+def test_phrase_of_another_kind_rejected(
+    pattern: str, extra: str, kind: str, location: str
+) -> None:
+    message = reject(with_phrases(f'  "{pattern}":\n', f'  "{pattern}":\n    {extra}\n'))
+    assert f"phrases.yaml: fields['{pattern}'].{location}" in message
+    assert kind in message
+
+
+def test_escaped_braces_load() -> None:
+    loaded = load_questionnaire(with_phrases('number: "{value}년"', 'number: "{{{value}}}년"'))
+    assert loaded.phrases.fields["*.years"].number == "{{{value}}}년"
+
+
+# --- reporting ---------------------------------------------------------------------
 
 
 def test_all_problems_are_collected() -> None:
     files = mini()
     bad = QuestionnaireFiles(
         files.questionnaire_json,
-        files.phrases_yaml.replace("Q4_1: [Q4]", "Q4_1: [Q99]"),
+        files.phrases_yaml.replace("Q4_1: [Q4]", "Q4_1: [Q99]").replace("      long: 김\n", ""),
         files.phrase_tables_yaml.split("  Q7_1:")[0],
     )
     with pytest.raises(QuestionnaireContractError) as caught:
         load_questionnaire(bad)
     locations = {(problem.file, problem.location) for problem in caught.value.problems}
     assert ("phrases.yaml", "reference_items.Q4_1") in locations
+    assert ("phrases.yaml", "fields['*.period'].choices (Q4_1.period)") in locations
     assert ("phrase-tables.yaml", "items.Q7_1") in locations
 
 
@@ -171,230 +364,16 @@ def test_extra_yaml_key_rejected() -> None:
     assert "surprise" in message
 
 
+def test_extra_table_key_rejected() -> None:
+    # The tables hold topic and label only; the question lives in phrases.yaml.
+    message = reject(with_tables("    topic: 흡연\n", "    topic: 흡연\n    question: 질문\n"))
+    assert "phrase-tables.yaml" in message
+    assert "question" in message
+
+
 def test_invalid_yaml_rejected() -> None:
     message = reject(with_phrases("join:", "join: [\njoin2:"))
     assert "phrases.yaml" in message
-
-
-def test_non_unit_choice_field_keyed_by_its_own_codes_loads() -> None:
-    loaded = load_questionnaire(mini())
-    assert loaded.questionnaire.field("Q4_1.period").choices[0].code == "short"
-
-
-def test_unit_name_without_pair_guard_rejected() -> None:
-    message = reject(
-        with_phrases(
-            "{{ unit_name if pair is not none else '' }}",
-            "{{ unit_name }}",
-        )
-    )
-    assert "fields['Q7_1[*].amount'].render" in message
-    assert "unit_name" in message
-
-
-def test_confirm_previous_star_count_mismatch_rejected() -> None:
-    message = reject(
-        with_phrases('"Q7_2[*].unit": "Q7_1[*].unit"', '"Q7_2[*].unit": "Q7_1.amount"')
-    )
-    assert "confirm_previous[0]" in message
-    assert "Q7_2[*].unit" in message
-
-
-def test_template_failing_only_when_approximate_rejected() -> None:
-    message = reject(
-        with_phrases(
-            'render: "{{ n | num }}년"',
-            "render: \"{{ n | num }}{{ nope if approximate else '' }}년\"",
-        )
-    )
-    assert "fields['*.years'].render" in message
-    assert "nope" in message
-
-
-# --- static and AST checks ---------------------------------------------------------
-
-
-def test_undeclared_name_in_an_untaken_branch_rejected() -> None:
-    message = reject(
-        with_phrases('render: "{{ n | num }}년"', 'render: "{{ n | num if true else nope }}년"')
-    )
-    assert "fields['*.years'].render (Q4_1.years)" in message
-    assert "틀 문맥에 없는 이름" in message
-    assert "nope" in message
-
-
-@pytest.mark.parametrize(
-    "expression",
-    ["n.__class__", "n['__class__']", "n | attr('__class__')", "n._private"],
-)
-def test_underscore_attribute_rejected_as_a_sandbox_problem(expression: str) -> None:
-    message = reject(
-        with_phrases(
-            'render: "{{ n | num }}년"', f'render: "{{{{ n | num if true else {expression} }}}}년"'
-        )
-    )
-    assert "fields['*.years'].render (Q4_1.years)" in message
-    assert "샌드박스" in message
-    assert "보안" in message
-
-
-def test_item_attribute_other_than_label_or_vars_rejected() -> None:
-    message = reject(
-        with_phrases(
-            'render: \'{{ "담배를 피움" if value else "담배를 피우지 않음" }}\'',
-            "render: '{{ \"담배를 피움\" if true else item.lable }}'",
-        )
-    )
-    assert "fields['*.answer'].render (Q4.answer)" in message
-    assert "'lable'" in message
-
-
-def test_item_vars_name_missing_for_the_item_rejected() -> None:
-    message = reject(with_phrases("{{ item.vars.thing | josa", "{{ item.vars.nothing | josa"))
-    assert "fields['*.years'].ask['MISSING|UNCLEAR_TARGET'] (Q4_1.years)" in message
-    assert "'nothing'" in message
-
-
-def test_values_name_not_in_the_item_rejected() -> None:
-    message = reject(with_phrases("else values.years ~ '년'", "else values.yeras ~ '년'"))
-    assert "fields['*.period'].ask['VAGUE_QUANTITY'] (Q4_1.period)" in message
-    assert "'yeras'" in message
-
-
-@pytest.mark.parametrize(("expression", "what"), [("n | nmu", "필터"), ("n is nmu", "test")])
-def test_unknown_filter_or_test_in_an_untaken_branch_rejected(expression: str, what: str) -> None:
-    message = reject(
-        with_phrases(
-            'render: "{{ n | num }}년"', f'render: "{{{{ n | num if true else {expression} }}}}년"'
-        )
-    )
-    assert what in message
-    assert "nmu" in message
-
-
-# --- sample grid -------------------------------------------------------------------
-
-PERIOD_RENDER = '{{ {"short": "짧게", "long": "길게"}[value] }}'
-
-
-def test_every_choice_code_is_sampled() -> None:
-    message = reject(with_phrases(PERIOD_RENDER, '{{ {"short": "짧게", "lng": "길게"}[value] }}'))
-    assert "fields['*.period'].render (Q4_1.period)" in message
-    assert "'long'" in message
-
-
-def test_boolean_false_is_sampled() -> None:
-    message = reject(
-        with_phrases(
-            'render: \'{{ "담배를 피움" if value else "담배를 피우지 않음" }}\'',
-            "render: '{{ \"담배를 피움\" if value else none | num }}'",
-        )
-    )
-    assert "fields['*.answer'].render (Q4.answer)" in message
-    assert "value=False" in message
-
-
-@pytest.mark.parametrize("failing", ["0", "2"])
-def test_integer_samples(failing: str) -> None:
-    message = reject(
-        with_phrases(
-            'render: "{{ n | num }}년"',
-            f'render: "{{{{ none | num if n == {failing} else n | num }}}}년"',
-        )
-    )
-    assert "fields['*.years'].render (Q4_1.years)" in message
-    assert f"value={failing}" in message
-
-
-@pytest.mark.parametrize("failing", ["0", "0.5", "3", "2.5"])
-def test_decimal_samples(failing: str) -> None:
-    message = reject(
-        with_phrases(
-            'display: "{{ beverage }} {{ n | num }}"\n    pair: unit\n    pair_from_saved',
-            f'display: "{{{{ none | num if n == {failing} else n }}}}"\n'
-            "    pair: unit\n    pair_from_saved",
-        )
-    )
-    assert "fields['Q7_1[*].amount'].display (Q7_1[soju].amount)" in message
-    assert f"value={failing}" in message
-
-
-def test_every_pair_code_is_sampled() -> None:
-    message = reject(
-        with_phrases(
-            "{{ unit_name if pair is not none else '' }}{{ ' (단위는",
-            "{{ {'glass': '잔'}[pair] if pair is not none else '' }}{{ ' (단위는",
-        )
-    )
-    assert "fields['Q7_1[*].amount'].render (Q7_1[soju].amount)" in message
-    assert "pair='bottle'" in message
-
-
-def test_absent_values_are_sampled_for_render() -> None:
-    message = reject(with_phrases(PERIOD_RENDER, PERIOD_RENDER + "{{ values.years | num }}"))
-    assert "fields['*.period'].render (Q4_1.period)" in message
-    assert "values=없음" in message
-
-
-def test_ask_must_render_when_every_other_value_is_present() -> None:
-    message = reject(
-        with_phrases('UNCLEAR_TARGET: "기간이 짧은지 긴지"', 'UNCLEAR_TARGET: "{{ none | num }}"')
-    )
-    assert "fields['*.period'].ask['UNCLEAR_TARGET'] (Q4_1.period)" in message
-
-
-def test_ask_needing_another_fields_value_loads() -> None:
-    # The unit ask reads this turn's amount; without it the ask is unbuildable (None),
-    # which is not a load error.
-    loaded = load_questionnaire(mini())
-    assert "values.amount" in loaded.phrases.fields["Q7_1[*].unit"].ask["MISSING"]
-
-
-def test_ask_set_checked_for_every_matched_field() -> None:
-    message = reject(
-        with_phrases('text: "{{ beverage }}을 몇 잔 드십니까?"', 'text: "{{ values.unit }}"')
-    )
-    assert "ask_sets[0].text (Q7_1[soju].unit)" in message
-    assert "(Q7_1[soju].amount)" not in message
-
-
-def test_hold_override_checked_for_every_matched_field() -> None:
-    message = reject(
-        with_phrases(
-            '    - fields: ["Q7_1[*].amount"]\n      text: "{{ beverage }} 양은 보류합니다."',
-            '    - fields: ["Q7_1[*].amount", "Q7_1[*].unit"]\n      text: "{{ values.unit }}"',
-        )
-    )
-    assert "hold_overrides.Q7_1[0].text (Q7_1[soju].unit)" in message
-
-
-def test_hold_override_field_of_another_item_rejected() -> None:
-    message = reject(
-        with_phrases('    - fields: ["Q7_1[*].amount"]', '    - fields: ["Q7_2[*].amount"]')
-    )
-    assert "hold_overrides.Q7_1[0].fields" in message
-    assert "Q7_2[soju].amount" in message
-    assert "문항에 속하지 않는다" in message
-
-
-@pytest.mark.parametrize(
-    ("old", "new", "location"),
-    [
-        ('join: ", "', 'join: "{{ beverage }}"', "join"),
-        ('item_prefix: "{{ item.label }}: "', 'item_prefix: "{{ item.lable }}: "', "item_prefix"),
-        ('prefix: "평소 "', 'prefix: "평소 {{ unit_name }} "', "confirm_previous[0].prefix"),
-    ],
-)
-def test_global_templates_checked(old: str, new: str, location: str) -> None:
-    message = reject(with_phrases(old, new))
-    assert f"phrases.yaml: {location} (" in message
-
-
-def test_confirm_prefix_rendered_with_the_compared_fields() -> None:
-    # The prefix runs in the context of the compared fields (Q7_1[*]), which have
-    # a beverage.
-    files = with_phrases('prefix: "평소 "', 'prefix: "평소 {{ beverage }} "')
-    assert load_questionnaire(files).phrases.confirm_previous[0].prefix == "평소 {{ beverage }} "
 
 
 def test_body_and_yaml_problems_reported_together() -> None:

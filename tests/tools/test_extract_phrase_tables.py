@@ -1,10 +1,11 @@
+import ast
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from tools.extract_phrase_tables import Pair, extract, topic_item, write_tables
+from tools.extract_phrase_tables import Pair, extract, main, topic_item, write_tables
 
 from openit.adapters.questionnaire.phrase_models import PhraseTables
 
@@ -21,18 +22,10 @@ def _a_out(*targets: str, values: tuple[str, ...] = (), action: str = "NEXT") ->
     }
 
 
-def _b_in(
-    topic: str,
-    next_id: str = "Q2",
-    text: str = "next?",
-    action: str = "NEXT",
-    hold: str | None = None,
-) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "action": action,
-        "topic": topic,
-        "next": {"question_id": next_id, "text": text, "type": "NEXT"},
-    }
+def _b_in(topic: str, action: str = "NEXT", hold: str | None = None) -> dict[str, Any]:
+    """A B input with only the keys the tool reads (no `next`: the question is not
+    extracted)."""
+    row: dict[str, Any] = {"action": action, "topic": topic}
     if hold is not None:
         row["hold"] = hold
     return row
@@ -45,13 +38,11 @@ def _pair(
     targets: tuple[str, ...] = (),
     action: str = "NEXT",
     hold: str | None = None,
-    next_id: str = "Q2",
-    text: str = "next?",
 ) -> Pair:
     return Pair(
         a_input=_a_in(question_id),
         a_output=_a_out(*targets, action=action),
-        b_input=_b_in(topic, next_id, text, action, hold),
+        b_input=_b_in(topic, action, hold),
     )
 
 
@@ -72,43 +63,19 @@ def test_topic_item_rule(
     assert topic_item(a_input, a_output) == expected
 
 
-def _complete(item: str, topic: str, label: str, text: str = "ask") -> list[Pair]:
-    """Rows that give `item` a topic, a question (via a self-pointing next) and a label."""
+def _complete(item: str, topic: str, label: str) -> list[Pair]:
+    """Rows that give `item` a topic and a label."""
     fields = (f"{item}.a", f"{item}.b")
     return [
-        _pair(item, topic, next_id=item, text=text),
-        _pair(item, topic, targets=fields, action="HOLD", hold=label, next_id=item, text=text),
+        _pair(item, topic),
+        _pair(item, topic, targets=fields, action="HOLD", hold=label),
     ]
-
-
-def test_question_most_frequent() -> None:
-    pairs = [
-        *_complete("Q3", "t3", "l3"),
-        *[_pair("Q3", "t3", next_id="Q4", text="common") for _ in range(3)],
-        _pair("Q3", "t3", next_id="Q4", text="rare"),
-        *_complete("Q4", "t4", "l4", text="zzz"),
-    ]
-    start = _b_in("t3", "Q3", "first")
-    start2 = _b_in("t3", "Q3", "first")
-    tables = extract(pairs, [start, start2, start])
-    assert tables["Q4"].question == "common"
-    assert tables["Q3"].question == "first"
-
-
-def test_question_tie_breaks_lexicographically() -> None:
-    pairs = [
-        *_complete("Q3", "t3", "l3"),
-        *_complete("Q4", "t4", "l4", text="zzz"),
-        *[_pair("Q3", "t3", next_id="Q4", text="b") for _ in range(2)],
-        *[_pair("Q3", "t3", next_id="Q4", text="a") for _ in range(2)],
-    ]
-    assert extract(pairs, [])["Q4"].question == "a"
 
 
 def test_topic_and_label_per_item() -> None:
     pairs = [
-        _pair("Q3", "topic3", next_id="Q3", text="q3"),
-        _pair("Q4_1", "topic4_1", next_id="Q4_1", text="q41"),
+        _pair("Q3", "topic3"),
+        _pair("Q4_1", "topic4_1"),
         # status-only target: not a label for the whole item
         _pair("Q4_1", "topic4_1", targets=("Q4_1.status",), action="HOLD", hold="partial"),
         _pair(
@@ -122,7 +89,7 @@ def test_topic_and_label_per_item() -> None:
         _pair("Q3", "topic3", targets=("Q3.a",), action="SKIP", hold="from pair"),
     ]
     limit = {
-        **_b_in("topic3", "Q4_1", "x", action="SKIP", hold="from limit"),
+        **_b_in("topic3", action="SKIP", hold="from limit"),
         "reason": "LIMIT_REACHED",
     }
     tables = extract(pairs, [limit])
@@ -149,12 +116,7 @@ def test_conflicting_label_raises() -> None:
 
 def test_item_without_label_raises() -> None:
     with pytest.raises(ValueError, match="Q3"):
-        extract([_pair("Q3", "t", next_id="Q3")], [])
-
-
-def test_end_is_not_an_item() -> None:
-    pairs = [*_complete("Q3", "t", "h"), _pair("Q3", "t", next_id="END", text="")]
-    assert set(extract(pairs, [])) == {"Q3"}
+        extract([_pair("Q3", "t")], [])
 
 
 def test_output_is_deterministic(tmp_path: Path) -> None:
@@ -171,10 +133,49 @@ def test_output_is_deterministic(tmp_path: Path) -> None:
     assert "한글 주제" in first.read_text(encoding="utf-8")
 
 
-def test_end_row_without_next_question_is_skipped() -> None:
-    end_row = Pair(
-        a_input=_a_in("Q3"),
-        a_output=_a_out(),
-        b_input={"action": "NEXT", "topic": "t", "next": {"type": "END"}},
-    )
-    assert set(extract([*_complete("Q3", "t", "l"), end_row], [])) == {"Q3"}
+def test_tool_emits_topic_and_label_only(tmp_path: Path) -> None:
+    # Correction design §9.3: the question is the form's sentence, written by hand
+    # in phrases.yaml; the tool takes only topic and label from the training data.
+    tables = extract(_complete("Q3", "t3", "l3"), [])
+    out = tmp_path / "tables.yaml"
+    write_tables(out, "https://example.test/Q", "1.0.0", tables)
+    data = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert data["items"] == {"Q3": {"label": "l3", "topic": "t3"}}
+
+
+def test_tool_does_not_import_the_tests_package() -> None:
+    source = Path(__file__).resolve().parents[2] / "tools" / "extract_phrase_tables.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    imported = [
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+        )
+    ]
+    assert not [name for name in imported if name.split(".")[0] == "tests"], imported
+    assert "sys.path" not in source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_tool_needs_the_dataset_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("OPENIT_DATASET_DIR", raising=False)
+    else:
+        monkeypatch.setenv("OPENIT_DATASET_DIR", value)
+    args = ["--out", str(tmp_path / "t.yaml"), "--url", "u", "--version", "1.0.0"]
+    assert main(args) == 2
+    assert not (tmp_path / "t.yaml").exists()
+
+
+def test_tool_rejects_a_dataset_variable_that_is_not_a_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("OPENIT_DATASET_DIR", str(tmp_path / "missing"))
+    args = ["--out", str(tmp_path / "t.yaml"), "--url", "u", "--version", "1.0.0"]
+    assert main(args) == 2

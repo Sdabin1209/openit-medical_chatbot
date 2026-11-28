@@ -44,6 +44,10 @@ def _gt(field_key: str, value: SavedValue = 0) -> EnableCondition:
     return EnableCondition(field_key=field_key, operator=Operator.GT, value=value)
 
 
+def _ne(field_key: str, value: SavedValue = True) -> EnableCondition:
+    return EnableCondition(field_key=field_key, operator=Operator.NE, value=value)
+
+
 def _state(
     questionnaire: Questionnaire, item_id: str, saved: Mapping[str, SavedValue]
 ) -> Enablement:
@@ -102,8 +106,10 @@ def _three_way(behavior: EnableBehavior) -> tuple[Questionnaire, Item]:
 
 
 def test_all_combination_order() -> None:
+    # Kleene AND: a definite false decides, whatever is still unanswered.
     q, b = _three_way(EnableBehavior.ALL)
-    assert enablement(b, q, {"p": True, "n": False}) is Enablement.PARENT_UNANSWERED
+    assert enablement(b, q, {"p": True, "n": False}) is Enablement.NOT_APPLICABLE
+    assert enablement(b, q, {"p": True, "n": True}) is Enablement.PARENT_UNANSWERED
     assert enablement(b, q, {"p": True, "n": False, "u": True}) is Enablement.NOT_APPLICABLE
     assert enablement(b, q, {"p": True, "n": True, "u": True}) is Enablement.ENABLED
 
@@ -131,3 +137,35 @@ def test_eq_keeps_bool_apart_from_numbers() -> None:
     assert _state(q, "B", {"a": 1}) is Enablement.NOT_APPLICABLE
     q = _questionnaire(_item("A", "n", kind=ValueKind.INTEGER), _item("B", "b", (_eq("n", 1),)))
     assert _state(q, "B", {"n": True}) is Enablement.NOT_APPLICABLE
+
+
+def test_ne_missing_value_is_enabled() -> None:
+    # R5: a != condition holds when the field it names has no value.
+    q = _questionnaire(_item("A", "a"), _item("B", "b", (_ne("a"),)))
+    assert _state(q, "B", {}) is Enablement.ENABLED
+
+
+def test_ne_equal_value_not_applicable() -> None:
+    q = _questionnaire(_item("A", "a"), _item("B", "b", (_ne("a"),)))
+    assert _state(q, "B", {"a": True}) is Enablement.NOT_APPLICABLE
+    decimal = _item("A", "amount", kind=ValueKind.DECIMAL)
+    q = _questionnaire(decimal, _item("B", "b", (_ne("amount", 3),)))
+    assert _state(q, "B", {"amount": 3.0}) is Enablement.NOT_APPLICABLE
+
+
+def test_ne_different_value_enabled() -> None:
+    q = _questionnaire(_item("A", "a"), _item("B", "b", (_ne("a"),)))
+    assert _state(q, "B", {"a": False}) is Enablement.ENABLED
+    # bool and numbers stay apart, as with =.
+    assert _state(q, "B", {"a": 1}) is Enablement.ENABLED
+
+
+def test_ne_inherits_parent_state() -> None:
+    q = _questionnaire(
+        _item("A", "x"),
+        _item("B", "y", (_eq("x"),)),
+        _item("C", "z", (_ne("y"),)),
+    )
+    # The parent rule comes first: B not applicable or unanswered passes to C.
+    assert _state(q, "C", {"x": False}) is Enablement.NOT_APPLICABLE
+    assert _state(q, "C", {}) is Enablement.PARENT_UNANSWERED

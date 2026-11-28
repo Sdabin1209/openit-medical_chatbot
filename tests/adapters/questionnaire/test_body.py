@@ -116,8 +116,8 @@ def _self_reference(doc: Doc) -> None:
     node(doc, "Q4_1")["enableWhen"][0]["question"] = "Q4_1.years"
 
 
-def _not_equal(doc: Doc) -> None:
-    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "!="
+def _less_than(doc: Doc) -> None:
+    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "<"
 
 
 def _no_behavior(doc: Doc) -> None:
@@ -275,6 +275,34 @@ def test_condition_values_fitting_the_target_kind_parse() -> None:
     assert body.item("Q7_2").conditions[0].value == 3
 
 
+def test_not_equal_operator_parses() -> None:
+    doc = copy.deepcopy(load())
+    node(doc, "Q7_1")["enableWhen"] = [
+        {"question": "Q4.answer", "operator": "!=", "answerBoolean": True},
+        {"question": "Q4_1.years", "operator": "!=", "answerInteger": 0},
+        {"question": "Q4_1.period", "operator": "!=", "answerCoding": {"code": "long"}},
+    ]
+    node(doc, "Q7_1")["enableBehavior"] = "all"
+
+    body = parse(doc)
+
+    assert body.item("Q7_1").conditions == (
+        EnableCondition(field_key="Q4.answer", operator=Operator.NE, value=True),
+        EnableCondition(field_key="Q4_1.years", operator=Operator.NE, value=0),
+        EnableCondition(field_key="Q4_1.period", operator=Operator.NE, value="long"),
+    )
+
+
+def test_not_equal_value_must_fit_the_target_kind() -> None:
+    doc = copy.deepcopy(load())
+    _when(doc, "Q4_1", question="Q4.answer", operator="!=", answerInteger=1)
+
+    with pytest.raises(QuestionnaireContractError) as caught:
+        parse(doc)
+
+    assert any("boolean 칸에는 answerBoolean만" in p.message for p in caught.value.problems)
+
+
 @pytest.mark.parametrize(
     ("mutate", "expected"),
     [
@@ -286,7 +314,7 @@ def test_condition_values_fitting_the_target_kind_parse() -> None:
         (_missing_target, "대상 칸이 없다"),
         (_later_target, "뒤에 있다"),
         (_self_reference, "자기 참조"),
-        (_not_equal, "허용되지 않는 연산자"),
+        (_less_than, "허용되지 않는 연산자"),
         (_no_behavior, "enableBehavior"),
         (_when_on_field, "칸에는 enableWhen"),
         (_when_on_beverage_group, "술 종류 묶음에는 enableWhen"),
@@ -327,7 +355,7 @@ def test_all_problems_reported_together() -> None:
     doc = copy.deepcopy(load())
     doc["status"] = "draft"
     doc["version"] = "one"
-    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "!="
+    node(doc, "Q4_1")["enableWhen"][0]["operator"] = "<"
 
     with pytest.raises(QuestionnaireContractError) as caught:
         parse(doc)
