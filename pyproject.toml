@@ -24,6 +24,11 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "dataset: needs OPENIT_DATASET_DIR training data",
+    "integration: needs containers or other heavy external services",
+    "e2e: full-flow tests",
+]
 
 [tool.ruff]
 line-length = 100

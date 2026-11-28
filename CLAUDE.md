@@ -38,13 +38,15 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 - **The framework, not model A, decides the next item.** A's `next_item` is a model-building mistake: it stays in A's schema (to keep the trained output shape) but the service ignores it. The next item follows the questionnaire data's order and enable conditions (requirements §4 "다음 문항"). All questionnaire-specific rules (order, branching, wording) live in the questionnaire data file; none are hard-coded in the framework. The training data stays untouched.
 - **Call the models under training conditions:** `enable_thinking=false`, generation settings from the model folder's `generation_config.json`, the chat template from `chat_template.jinja`, and output caps of A = 800 tokens and B = 1.5 × the maximum output length measured in the training data.
 - **One domain module = one file = one LangGraph node function.** Each module has its own input and output schemas, sees only its own input, and has one reason to change. External systems (DB, model server) sit behind ports, and adapters live in the outer layer. Persistence and commit happen once, outside the graph, after it finishes. Types used by two or more modules live in a single shared-types file. Before relying on LangGraph's per-node input schema filtering, verify it against the installed version.
+- **Layer direction is enforced by `lint-imports`:** `interfaces` → (`application` | `adapters`) → `domain`, and `application`/`adapters` never import each other. When a phase adds an external I/O library (fastapi, sqlalchemy, openai, httpx, authlib, jinja2, ...), add it in the same commit to an import-linter `forbidden` contract for `openit.domain` (create that contract with the first such library).
 - **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice.
 
 ## Testing
 
 - Write tests first (TDD). The TDD tests together form the E2E.
 - Model-free tests run on this PC (WSL2). Run heavy tests one at a time with CPU and memory limits.
-- Real-model tests run on a rented massedcompute GPU server, only after the non-model parts pass. Shut the server down as soon as the tests finish.
+- Real-model tests run on a rented massedcompute GPU server, only after the non-model parts pass. The user opens the instance; agents never open one, and terminate it as soon as the tests finish.
+- Dataset-backed tests read `OPENIT_DATASET_DIR` and skip when it is unset; select heavy tests with `-m dataset`, `-m integration`, or `-m e2e` and run them one at a time.
 
 ## Working process
 
