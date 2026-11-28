@@ -86,7 +86,7 @@
 | 5번, 5-1번 | Q5, Q5_1(Q4와 같은 칸) | 같다 |
 | 6번, 6-1번 | Q6 `.answer`, Q6_1 `.use_pattern` = days_1_2/days_3_9/days_10_29/daily | **원문 6-1의 ① 아니요(최근 한 달 사용 안 함)에 해당하는 값 코드가 학습 데이터에 없다** |
 | 7번 | Q7 `.frequency`, `.unit`(week/month/year), `.does_not_drink` | 같다 |
-| 7-1번, 7-2번 | Q7_1·Q7_2 `[soju/beer/spirits/makgeolli/wine].amount`, `.unit`(glass/bottle/can/cc) | 같다(양주 = spirits) |
+| 7-1번, 7-2번 | Q7_1·Q7_2 `[soju/beer/spirits/makgeolli/wine].amount`, `.unit`(glass/bottle/can/cc) | 술 종류는 같다(양주 = spirits). **단위는 술마다 학습된 것만 있다**: 소주·양주·막걸리 잔·병, 와인 잔·병·cc, 맥주 넷 다 |
 | 8-1, 9-1, 10 | Q8_1·Q9_1·Q10 `.days` | 같다 |
 | 8-2, 9-2 | Q8_2·Q9_2 `.duration_minutes` | 원문은 시간과 분 두 칸, 학습 데이터는 분 하나 |
 | 분기 | 원문: 4번·5번 "아니요"면 다음 번호로, 4·5·6번 "예"면 하위 문항으로 | 학습 데이터 A 지시문은 여기에 "Q7 안 마심 → Q7_1·Q7_2 건너뜀", "Q8_1·Q9_1 0일 → Q8_2·Q9_2 건너뜀"을 더한다 |

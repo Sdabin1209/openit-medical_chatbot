@@ -7,7 +7,12 @@ authors = [
     { name = "Sdabin1209", email = "99588729+Sdabin1209@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fhir-resources>=8.3.0",
+    "jinja2>=3.1.6",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -19,6 +24,7 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.pytest.ini_options]
@@ -33,7 +39,7 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
@@ -41,11 +47,12 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 mypy_path = "src"
 
 [tool.importlinter]
 root_package = "openit"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Layers: interfaces -> (application | adapters) -> domain"
@@ -59,3 +66,10 @@ layers = [
 # Every top-level module under openit must belong to a layer, so a new
 # openit/<module>.py cannot become an unchecked side door into domain.
 exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Domain knows no I/O or file-format libraries"
+type = "forbidden"
+source_modules = ["openit.domain"]
+# fhir.resources installs the top-level packages fhir and fhir_core.
+forbidden_modules = ["fhir", "fhir_core", "yaml", "jinja2"]

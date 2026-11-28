@@ -1,0 +1,1171 @@
+{
+  "resourceType": "Questionnaire",
+  "url": "https://openit.local/fhir/Questionnaire/national-health-screening",
+  "version": "1.0.0",
+  "name": "NationalHealthScreening",
+  "title": "건강검진 문진표",
+  "status": "active",
+  "description": "국가건강검진 문진표(보건복지부 고시 「건강검진 실시기준」 [별지 제1호 서식], 2026. 1. 1. 개정)의 문진 문항이다. 문항 번호, 문항 문장, 칸과 선택지 이름은 양식을 따르고, 문항 ID, 칸 키, 값 종류, 선택지 코드는 상담 모델의 학습 데이터를 따른다.\n\n양식과 다른 점:\n\n- **1번, 2번:** 양식에서는 번호 하나 아래의 표다. 여기서는 질병마다 문항 하나다(같은 번호, 문항 문장은 질병 이름). 양식의 1번·2번 문장은 안내 문장(`note.q1`, `note.q2`)으로 둔다.\n- **6-1번:** 양식의 \"① 아니요\"(최근 한 달 동안 사용 안 함)는 선택지에 없다. 학습 데이터에 해당하는 값 코드가 없다.\n- **7-1번, 7-2번:** 술 종류마다 학습 데이터에 있는 단위만 선택지로 둔다(소주·양주·막걸리는 잔·병, 와인은 잔·병·cc, 맥주는 잔·병·캔·cc). 술 종류를 모르는 양과 단위 칸(`Q7_1.amount`, `Q7_1.unit`, `Q7_2.amount`, `Q7_2.unit`)을 더 둔다. 상담 모델이 술 종류를 되물을 때 가리키는 칸이고, 값은 저장되지 않는다.\n- **8-2번, 9-2번:** 양식은 \"( )시간 ( )분\" 두 칸이고, 여기서는 분(`duration_minutes`) 한 칸에 저장한다. 페이지에는 \"N시간 M분\"으로 보인다.\n- **분기:** 양식의 4·5·6번 분기에 두 가지를 더한다. 7번에서 \"술을 마시지 않는다\"면 7-1·7-2번을 건너뛰고(`Q7.does_not_drink` = false일 때만 적용), 8-1·9-1번이 0일이면 8-2·9-2번을 건너뛴다.\n",
+  "item": [
+    {
+      "linkId": "section.history",
+      "type": "group",
+      "text": "질환력(과거력, 가족력)",
+      "item": [
+        {
+          "linkId": "note.q1",
+          "type": "display",
+          "text": "다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까?"
+        },
+        {
+          "linkId": "Q1.D01",
+          "type": "group",
+          "prefix": "1",
+          "text": "뇌졸중(중풍)",
+          "item": [
+            {
+              "linkId": "Q1.D01.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D01.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D02",
+          "type": "group",
+          "prefix": "1",
+          "text": "심근경색/협심증",
+          "item": [
+            {
+              "linkId": "Q1.D02.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D02.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D03",
+          "type": "group",
+          "prefix": "1",
+          "text": "고혈압",
+          "item": [
+            {
+              "linkId": "Q1.D03.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D03.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D04",
+          "type": "group",
+          "prefix": "1",
+          "text": "당뇨병",
+          "item": [
+            {
+              "linkId": "Q1.D04.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D04.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D05",
+          "type": "group",
+          "prefix": "1",
+          "text": "이상지질혈증",
+          "item": [
+            {
+              "linkId": "Q1.D05.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D05.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D06",
+          "type": "group",
+          "prefix": "1",
+          "text": "폐결핵",
+          "item": [
+            {
+              "linkId": "Q1.D06.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D06.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D07",
+          "type": "group",
+          "prefix": "1",
+          "text": "우울증",
+          "item": [
+            {
+              "linkId": "Q1.D07.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D07.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D08",
+          "type": "group",
+          "prefix": "1",
+          "text": "조기정신증",
+          "item": [
+            {
+              "linkId": "Q1.D08.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D08.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D09",
+          "type": "group",
+          "prefix": "1",
+          "text": "C형간염",
+          "item": [
+            {
+              "linkId": "Q1.D09.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D09.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D10",
+          "type": "group",
+          "prefix": "1",
+          "text": "만성폐쇄성폐질환",
+          "item": [
+            {
+              "linkId": "Q1.D10.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D10.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "Q1.D11",
+          "type": "group",
+          "prefix": "1",
+          "text": "기타(암포함)",
+          "item": [
+            {
+              "linkId": "Q1.D11.diagnosed",
+              "type": "boolean",
+              "text": "진단"
+            },
+            {
+              "linkId": "Q1.D11.on_medication",
+              "type": "boolean",
+              "text": "약물치료"
+            }
+          ]
+        },
+        {
+          "linkId": "note.q2",
+          "type": "display",
+          "text": "부모, 형제, 자매 중에 다음 질환을 앓았거나 해당 질환으로 사망한 경우가 있으십니까?"
+        },
+        {
+          "linkId": "Q2.D01",
+          "type": "group",
+          "prefix": "2",
+          "text": "뇌졸중(중풍)",
+          "item": [
+            {
+              "linkId": "Q2.D01.family_history",
+              "type": "boolean",
+              "text": "가족력"
+            }
+          ]
+        },
+        {
+          "linkId": "Q2.D02",
+          "type": "group",
+          "prefix": "2",
+          "text": "심근경색/협심증",
+          "item": [
+            {
+              "linkId": "Q2.D02.family_history",
+              "type": "boolean",
+              "text": "가족력"
+            }
+          ]
+        },
+        {
+          "linkId": "Q2.D03",
+          "type": "group",
+          "prefix": "2",
+          "text": "고혈압",
+          "item": [
+            {
+              "linkId": "Q2.D03.family_history",
+              "type": "boolean",
+              "text": "가족력"
+            }
+          ]
+        },
+        {
+          "linkId": "Q2.D04",
+          "type": "group",
+          "prefix": "2",
+          "text": "당뇨병",
+          "item": [
+            {
+              "linkId": "Q2.D04.family_history",
+              "type": "boolean",
+              "text": "가족력"
+            }
+          ]
+        },
+        {
+          "linkId": "Q2.D05",
+          "type": "group",
+          "prefix": "2",
+          "text": "기타(암포함)",
+          "item": [
+            {
+              "linkId": "Q2.D05.family_history",
+              "type": "boolean",
+              "text": "가족력"
+            }
+          ]
+        },
+        {
+          "linkId": "Q3",
+          "type": "group",
+          "prefix": "3",
+          "text": "B형간염 바이러스 보유자입니까?",
+          "item": [
+            {
+              "linkId": "Q3.answer",
+              "type": "choice",
+              "text": "응답",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q3.answer",
+                    "code": "yes",
+                    "display": "예"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q3.answer",
+                    "code": "no",
+                    "display": "아니요"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q3.answer",
+                    "code": "unknown",
+                    "display": "모름"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "linkId": "section.smoking",
+      "type": "group",
+      "text": "흡연 및 전자담배",
+      "item": [
+        {
+          "linkId": "Q4",
+          "type": "group",
+          "prefix": "4",
+          "text": "지금까지 평생 총 5갑(100개비) 이상의 일반담배(궐련)를 피운 적이 있습니까?",
+          "item": [
+            {
+              "linkId": "Q4.answer",
+              "type": "boolean",
+              "text": "응답"
+            }
+          ]
+        },
+        {
+          "linkId": "Q4_1",
+          "type": "group",
+          "prefix": "4-1",
+          "text": "현재 일반담배(궐련)을 피우십니까?",
+          "enableWhen": [
+            {
+              "question": "Q4.answer",
+              "operator": "=",
+              "answerBoolean": true
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q4_1.status",
+              "type": "choice",
+              "text": "응답",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q4_1.status",
+                    "code": "current",
+                    "display": "현재 피움"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q4_1.status",
+                    "code": "former",
+                    "display": "과거에는 피웠으나 현재 피우지 않음"
+                  }
+                }
+              ]
+            },
+            {
+              "linkId": "Q4_1.total_years",
+              "type": "integer",
+              "text": "총 ( )년"
+            },
+            {
+              "linkId": "Q4_1.daily_count",
+              "type": "decimal",
+              "text": "하루평균 ( )개비"
+            },
+            {
+              "linkId": "Q4_1.years_since_quit",
+              "type": "decimal",
+              "text": "끊은 지 ( )년"
+            }
+          ]
+        },
+        {
+          "linkId": "Q5",
+          "type": "group",
+          "prefix": "5",
+          "text": "지금까지 궐련형 전자담배(가열담배, 예) 아이코스, 글로, 릴 등)을 사용한 적 있습니까?",
+          "item": [
+            {
+              "linkId": "Q5.answer",
+              "type": "boolean",
+              "text": "응답"
+            }
+          ]
+        },
+        {
+          "linkId": "Q5_1",
+          "type": "group",
+          "prefix": "5-1",
+          "text": "현재 궐련형 전자담배(가열담배) 사용하십니까?",
+          "enableWhen": [
+            {
+              "question": "Q5.answer",
+              "operator": "=",
+              "answerBoolean": true
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q5_1.status",
+              "type": "choice",
+              "text": "응답",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q5_1.status",
+                    "code": "current",
+                    "display": "현재 피움"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q5_1.status",
+                    "code": "former",
+                    "display": "과거에는 피웠으나 현재 피우지 않음"
+                  }
+                }
+              ]
+            },
+            {
+              "linkId": "Q5_1.total_years",
+              "type": "integer",
+              "text": "총 ( )년"
+            },
+            {
+              "linkId": "Q5_1.daily_count",
+              "type": "decimal",
+              "text": "하루평균 ( )개비"
+            },
+            {
+              "linkId": "Q5_1.years_since_quit",
+              "type": "decimal",
+              "text": "끊은 지 ( )년"
+            }
+          ]
+        },
+        {
+          "linkId": "Q6",
+          "type": "group",
+          "prefix": "6",
+          "text": "액상형 전자담배를 사용한 경험이 있습니까?",
+          "item": [
+            {
+              "linkId": "Q6.answer",
+              "type": "boolean",
+              "text": "응답"
+            }
+          ]
+        },
+        {
+          "linkId": "Q6_1",
+          "type": "group",
+          "prefix": "6-1",
+          "text": "최근 한 달 동안 액상형 전자담배를 사용한 경험이 있습니까?",
+          "enableWhen": [
+            {
+              "question": "Q6.answer",
+              "operator": "=",
+              "answerBoolean": true
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q6_1.use_pattern",
+              "type": "choice",
+              "text": "응답",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q6_1.use_pattern",
+                    "code": "days_1_2",
+                    "display": "월 1-2일"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q6_1.use_pattern",
+                    "code": "days_3_9",
+                    "display": "월 3-9일"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q6_1.use_pattern",
+                    "code": "days_10_29",
+                    "display": "월 10-29일"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q6_1.use_pattern",
+                    "code": "daily",
+                    "display": "매일"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "linkId": "section.drinking",
+      "type": "group",
+      "text": "음주",
+      "item": [
+        {
+          "linkId": "note.drinking",
+          "type": "display",
+          "text": "※ 지난 1년간"
+        },
+        {
+          "linkId": "Q7",
+          "type": "group",
+          "prefix": "7",
+          "text": "술을 마시는 횟수는 어느 정도입니까? (1개만 응답)",
+          "item": [
+            {
+              "linkId": "Q7.does_not_drink",
+              "type": "boolean",
+              "text": "술을 마시지 않는다."
+            },
+            {
+              "linkId": "Q7.frequency",
+              "type": "decimal",
+              "text": "( )번"
+            },
+            {
+              "linkId": "Q7.unit",
+              "type": "choice",
+              "text": "기간",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7.unit",
+                    "code": "week",
+                    "display": "일주일에"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7.unit",
+                    "code": "month",
+                    "display": "한 달에"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7.unit",
+                    "code": "year",
+                    "display": "1년에"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "linkId": "Q7_1",
+          "type": "group",
+          "prefix": "7-1",
+          "text": "술을 마시는 날은 보통 어느 정도 마십니까?",
+          "enableWhen": [
+            {
+              "question": "Q7.does_not_drink",
+              "operator": "=",
+              "answerBoolean": false
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q7_1[soju]",
+              "type": "group",
+              "text": "소주",
+              "item": [
+                {
+                  "linkId": "Q7_1[soju].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_1[soju].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[soju].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[soju].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_1[beer]",
+              "type": "group",
+              "text": "맥주",
+              "item": [
+                {
+                  "linkId": "Q7_1[beer].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_1[beer].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[beer].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[beer].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[beer].unit",
+                        "code": "can",
+                        "display": "캔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[beer].unit",
+                        "code": "cc",
+                        "display": "cc"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_1[spirits]",
+              "type": "group",
+              "text": "양주",
+              "item": [
+                {
+                  "linkId": "Q7_1[spirits].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_1[spirits].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[spirits].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[spirits].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_1[makgeolli]",
+              "type": "group",
+              "text": "막걸리",
+              "item": [
+                {
+                  "linkId": "Q7_1[makgeolli].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_1[makgeolli].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[makgeolli].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[makgeolli].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_1[wine]",
+              "type": "group",
+              "text": "와인",
+              "item": [
+                {
+                  "linkId": "Q7_1[wine].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_1[wine].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[wine].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[wine].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_1[wine].unit",
+                        "code": "cc",
+                        "display": "cc"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_1.amount",
+              "type": "decimal",
+              "text": "술 종류 모름"
+            },
+            {
+              "linkId": "Q7_1.unit",
+              "type": "choice",
+              "text": "술 종류 모름",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_1.unit",
+                    "code": "glass",
+                    "display": "잔"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_1.unit",
+                    "code": "bottle",
+                    "display": "병"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_1.unit",
+                    "code": "can",
+                    "display": "캔"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_1.unit",
+                    "code": "cc",
+                    "display": "cc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "linkId": "note.q7_1",
+          "type": "display",
+          "text": "* 잔 또는 병 또는 캔 또는 cc 중 한 곳에만 작성해 주십시오.(술 종류는 복수응답 가능, 하루에 마신 총 양으로 합산, 기타 술 종류는 비슷한 술 종류에 표기)"
+        },
+        {
+          "linkId": "Q7_2",
+          "type": "group",
+          "prefix": "7-2",
+          "text": "하루 동안 가장 많이 마셨던 음주량은 어느 정도입니까?",
+          "enableWhen": [
+            {
+              "question": "Q7.does_not_drink",
+              "operator": "=",
+              "answerBoolean": false
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q7_2[soju]",
+              "type": "group",
+              "text": "소주",
+              "item": [
+                {
+                  "linkId": "Q7_2[soju].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_2[soju].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_2[beer]",
+              "type": "group",
+              "text": "맥주",
+              "item": [
+                {
+                  "linkId": "Q7_2[beer].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_2[beer].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[beer].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[beer].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[beer].unit",
+                        "code": "can",
+                        "display": "캔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[beer].unit",
+                        "code": "cc",
+                        "display": "cc"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_2[spirits]",
+              "type": "group",
+              "text": "양주",
+              "item": [
+                {
+                  "linkId": "Q7_2[spirits].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_2[spirits].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[spirits].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[spirits].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_2[makgeolli]",
+              "type": "group",
+              "text": "막걸리",
+              "item": [
+                {
+                  "linkId": "Q7_2[makgeolli].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_2[makgeolli].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[makgeolli].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[makgeolli].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_2[wine]",
+              "type": "group",
+              "text": "와인",
+              "item": [
+                {
+                  "linkId": "Q7_2[wine].amount",
+                  "type": "decimal",
+                  "text": "양"
+                },
+                {
+                  "linkId": "Q7_2[wine].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[wine].unit",
+                        "code": "glass",
+                        "display": "잔"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[wine].unit",
+                        "code": "bottle",
+                        "display": "병"
+                      }
+                    },
+                    {
+                      "valueCoding": {
+                        "system": "https://openit.local/fhir/CodeSystem/Q7_2[wine].unit",
+                        "code": "cc",
+                        "display": "cc"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "linkId": "Q7_2.amount",
+              "type": "decimal",
+              "text": "술 종류 모름"
+            },
+            {
+              "linkId": "Q7_2.unit",
+              "type": "choice",
+              "text": "술 종류 모름",
+              "answerOption": [
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_2.unit",
+                    "code": "glass",
+                    "display": "잔"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_2.unit",
+                    "code": "bottle",
+                    "display": "병"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_2.unit",
+                    "code": "can",
+                    "display": "캔"
+                  }
+                },
+                {
+                  "valueCoding": {
+                    "system": "https://openit.local/fhir/CodeSystem/Q7_2.unit",
+                    "code": "cc",
+                    "display": "cc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "linkId": "note.q7_2",
+          "type": "display",
+          "text": "* 잔 또는 병 또는 캔 또는 cc 중 한 곳에만 작성해 주십시오(술 종류는 복수응답 가능, 하루에 마신 총 양으로 합산, 기타 술 종류는 비슷한 술 종류에 표기)"
+        }
+      ]
+    },
+    {
+      "linkId": "section.activity",
+      "type": "group",
+      "text": "신체활동(운동)",
+      "item": [
+        {
+          "linkId": "Q8_1",
+          "type": "group",
+          "prefix": "8-1",
+          "text": "평소 1주일간, 숨이 많이 차게 만드는 고강도 신체활동을 며칠 하십니까?",
+          "item": [
+            {
+              "linkId": "Q8_1.days",
+              "type": "integer",
+              "text": "주당 ( )일"
+            }
+          ]
+        },
+        {
+          "linkId": "note.q8_1",
+          "type": "display",
+          "text": "* 고강도 신체활동의 예> 달리기, 에어로빅, 빠른 속도로 자전거 타기, 건설 현장 노동, 계단으로 물건 나르기 등"
+        },
+        {
+          "linkId": "Q8_2",
+          "type": "group",
+          "prefix": "8-2",
+          "text": "평소 하루에 숨이 많이 차게 만드는 고강도 신체활동을 몇 시간 하십니까?",
+          "enableWhen": [
+            {
+              "question": "Q8_1.days",
+              "operator": ">",
+              "answerInteger": 0
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q8_2.duration_minutes",
+              "type": "integer",
+              "text": "하루에 ( )시간 ( )분"
+            }
+          ]
+        },
+        {
+          "linkId": "Q9_1",
+          "type": "group",
+          "prefix": "9-1",
+          "text": "평소 1주일간, 숨이 약간 차게 만드는 중강도 신체활동을 며칠 하십니까?",
+          "item": [
+            {
+              "linkId": "Q9_1.days",
+              "type": "integer",
+              "text": "주당 ( )일"
+            }
+          ]
+        },
+        {
+          "linkId": "note.q9_1",
+          "type": "display",
+          "text": "* 8번 응답에 관련된 신체활동은 제외하고 답해주십시오.\n* 중강도 신체활동의 예> 빠르게 걷기, 복식 테니스, 보통 속도로 자전거 타기, 가벼운 물건 나르기, 청소 등"
+        },
+        {
+          "linkId": "Q9_2",
+          "type": "group",
+          "prefix": "9-2",
+          "text": "평소 하루에 숨이 약간 차게 만드는 중강도 신체활동을 몇 시간 하십니까?",
+          "enableWhen": [
+            {
+              "question": "Q9_1.days",
+              "operator": ">",
+              "answerInteger": 0
+            }
+          ],
+          "item": [
+            {
+              "linkId": "Q9_2.duration_minutes",
+              "type": "integer",
+              "text": "하루에 ( )시간 ( )분"
+            }
+          ]
+        },
+        {
+          "linkId": "Q10",
+          "type": "group",
+          "prefix": "10",
+          "text": "최근 1주일 동안 팔굽혀펴기, 윗몸일으키기, 아령, 역기, 철봉 등 근력 운동을 한 날은 며칠입니까?",
+          "item": [
+            {
+              "linkId": "Q10.days",
+              "type": "integer",
+              "text": "주당 ( )일"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

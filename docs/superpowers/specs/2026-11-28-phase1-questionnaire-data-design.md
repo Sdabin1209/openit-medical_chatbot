@@ -41,6 +41,7 @@
 - **코드는 저장소 밖 경로를 적지 않는다(§14).** 추출 도구와 재현 시험은 `OPENIT_DATASET_DIR`로 학습 데이터를 받는다.
 - **원문과 학습 데이터가 다른 곳 [설계 판단]**(양식 원문 마지막 표)
   - 6-1번 "① 아니요": 대응하는 값 코드가 학습 데이터에 없다. 그래서 선택지에 넣지 않는다. 페이지에는 학습된 선택지 네 개만 보인다. 원문과의 차이는 데이터 파일 주석에 남긴다.
+  - 7-1·7-2번 단위: 원문은 술마다 잔·병·캔·cc를 모두 허용하지만, 학습 데이터의 단위 코드는 술마다 다르다(소주·양주·막걸리는 잔·병, 와인은 잔·병·cc, 맥주는 넷 다). 학습되지 않은 코드를 넣지 않으므로 술마다 학습된 단위만 선택지로 둔다(Task 8, 데이터 파일 `description`에도 적음).
   - 8-2·9-2번: 원문은 "( )시간 ( )분"이고 저장은 분(`duration_minutes`) 하나다. 페이지에는 표시 틀로 "N시간 M분"을 그린다.
   - 분기: 원문에 있는 4·5·6번 분기에 A 지시문의 두 규칙을 더한다. 7번 "안 마심"이면 7-1·7-2를 건너뛰고, 8-1·9-1이 "0일"이면 8-2·9-2를 건너뛴다.
 
@@ -99,6 +100,7 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 **분기(`enableWhen`)**
 - 문항(깊이 2)에만 건다. 칸이나 술 묶음에는 걸지 않는다.
 - 쓸 수 있는 연산자는 `=`와 `>`이고, 묶음 규칙은 `enableBehavior: all|any`다. 조건이 둘 이상이면 `enableBehavior`가 반드시 있어야 한다(FHIR que-12).
+- `=`는 숫자끼리 값으로 비교한다(`answerInteger` 3과 저장 값 3.0은 같다). 참·거짓은 숫자가 아니다(`true`와 1은 다르다).
 - **뜻은 R5 정의를 따른다.** 가리키는 칸에 저장 값이 없으면 `=`와 `>`는 거짓이다. 그래서 Q78(조건 칸이 비면 하위 문항은 적용되지 않음)이 나온다. 다만 평가 결과는 참·거짓이 아니라 세 상태다(8장 `Enablement`). 그래야 "해당 없음"과 "앞 문항 답 없음"을 구별한다. `!=`는 값이 없을 때 참이 되어 이 뜻과 맞지 않으므로 쓰지 않는다.
 - 가리키는 칸은 이 문항보다 앞 문항의 칸이어야 한다. 가리키는 칸의 문항이 적용되지 않으면, 그 칸은 값이 없는 것으로 본다(조상에서 비활성이 이어짐).
 - 이 문진표의 분기 다섯 가지:
@@ -163,7 +165,7 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 | `openit.adapters.questionnaire` | 세 파일 읽기, 계약 검사, 도메인 타입 만들기(`fhir.resources` R4B로 파싱). `PhraseBook` 구현(Jinja2 샌드박스) |
 | `tools/extract_phrase_tables.py` | 학습 데이터 → `phrase-tables.yaml` |
 
-- **참조 문항**(문구 분석 11장: Q5→Q4, Q5_1→Q4_1, Q6→Q5, Q7_2→Q7_1, Q9_1→Q8_1, Q9_2→Q8_2, Q10→Q9_1)은 A state를 만들 때 쓰는 문진표 고유 정보다. 그래서 데이터에 둔다. **[설계 판단]** 표준에 맞는 요소가 없으므로 `phrases.yaml`의 `reference_items`에 둔다. 본체는 표준 요소만 쓰는 상태로 남긴다.
+- **참조 문항**(문구 분석 11장: Q5→Q4, Q5_1→Q4_1, Q6→Q5, Q7_2→Q7_1, Q9_1→Q8_1, Q9_2→Q8_2, Q10→Q9_1)은 A state를 만들 때 쓰는 문진표 고유 정보다. 그래서 데이터에 둔다. **[설계 판단]** 표준에 맞는 요소가 없으므로 `phrases.yaml`의 `reference_items`에 둔다. 본체는 표준 요소만 쓰는 상태로 남긴다. 불러오기가 이 값을 도메인 `Item.references`에 채우므로, 2단계 도메인 모듈은 adapters 없이 참조 문항을 읽는다.
 - **`PhraseBook` API(2단계가 씀)**: 모두 순수 함수이고, 입력은 도메인 타입이다.
   - `topic(item_id) -> str`
   - `question(item_id) -> str`
@@ -182,6 +184,7 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
   - `type`이 허용 집합 안인지
   - `enableWhen` 대상이 있는지, 앞에 있는지
   - 연산자가 `=`나 `>`인지
+  - 비교 값이 대상 칸의 값 종류에 맞는지: `boolean`은 `answerBoolean`, `integer`·`decimal`은 `answerInteger`·`answerDecimal`, `choice`는 대상 칸 선택지에 있는 `answerCoding`만. `>`는 `integer`·`decimal` 칸에만
   - 둘 이상이면 `enableBehavior`가 있는지
   - 자기 참조가 없는지
 - 계층 규칙(6장): 깊이별 역할, 칸 키의 접두, 선택지 `code`가 비어 있지 않은지
@@ -190,12 +193,22 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
   - 모든 칸에 `render`와 `display`가 있는지
   - 문구 파일이 가리키는 문항과 칸이 본체에 있는지
   - 모든 틀이 샌드박스에서 컴파일되는지
+  - 틀을 그리지 않고 보는 검사: 틀이 쓰는 이름(`jinja2.meta.find_undeclared_variables`)이 그 틀의 문맥이 주는 이름 안에 있는지, `_`로 시작하는 속성이나 상수 키가 없는지(샌드박스·보안 문제로 보고), `item`의 속성은 `label`·`vars`뿐인지, `item.vars`·`values`의 이름이 그 문항에 있는지, 필터와 test가 있는지. 그리지 않는 분기도 검사한다
+  - 견본 격자로 그리기: 틀이 런타임에 받을 수 있는 문맥 전부에서 그려지는지. 참·거짓 둘 다, 선택지와 짝 칸 선택지는 코드 전부, 숫자는 0·0.5·정수·x.5(값 종류가 허용하는 것), 짝 값과 `values`는 있음·없음, `approximate`는 둘 다. ask 문구는 이번 턴의 다른 칸 값이 없어서 못 그리는 경우만 허용한다(런타임에 `None`). `ask_sets`와 `hold_overrides` 문구는 맞는 칸 전부로, 전역 틀(`join`, `item_prefix`, `approximate_suffix`, `confirm_previous.prefix`)은 그 틀이 붙는 칸의 문맥으로 그린다
+  - `hold_overrides`의 칸 무늬가 그 문항의 칸에만 맞는지
   - 두 문구 파일의 `questionnaire`가 본체와 같은지
 - 오류는 한꺼번에 모아, 파일과 위치를 붙여 보고한다.
 
 ## 10. 추출 도구
 
-- `uv run python tools/extract_phrase_tables.py --out questionnaires/national-health-screening/phrase-tables.yaml`. 학습 데이터 위치는 `OPENIT_DATASET_DIR`로 받는다.
+- 명령:
+  ```
+  OPENIT_DATASET_DIR=<학습 데이터 디렉터리> uv run python tools/extract_phrase_tables.py \
+    --out questionnaires/national-health-screening/phrase-tables.yaml \
+    --url https://openit.local/fhir/Questionnaire/national-health-screening \
+    --version 1.0.0
+  ```
+  학습 데이터 위치는 `OPENIT_DATASET_DIR`로 받는다(없으면 종료 코드 2). `--url`과 `--version`은 표 첫머리의 `questionnaire`에 들어가며, 본체와 같아야 불러와진다(7장).
 - train만 읽어 표를 만든다(문구 분석과 같다). 결과는 결정적이어야 한다. 같은 입력이면 바이트까지 같은 출력을 내고, 키는 정렬한다.
 - 문구 분석의 `/tmp/openit-phrase/build.py`는 탐색용 참고일 뿐이다. 도구는 시험을 먼저 쓰며 새로 만든다.
 

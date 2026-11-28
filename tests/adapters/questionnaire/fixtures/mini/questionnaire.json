@@ -1,0 +1,98 @@
+{
+  "resourceType": "Questionnaire",
+  "url": "https://openit.local/fhir/Questionnaire/mini",
+  "version": "1.0.0",
+  "status": "active",
+  "title": "미니 문진표",
+  "item": [
+    {
+      "linkId": "section.habit",
+      "type": "group",
+      "text": "생활습관",
+      "item": [
+        {"linkId": "note.q4", "type": "display", "text": "흡연에 관한 질문입니다."},
+        {
+          "linkId": "Q4",
+          "type": "group",
+          "prefix": "4",
+          "text": "현재 담배를 피우십니까?",
+          "item": [
+            {"linkId": "Q4.answer", "type": "boolean", "text": "흡연 여부"}
+          ]
+        },
+        {
+          "linkId": "Q4_1",
+          "type": "group",
+          "prefix": "4-1",
+          "text": "흡연 기간은 몇 년입니까?",
+          "enableWhen": [
+            {"question": "Q4.answer", "operator": "=", "answerBoolean": true}
+          ],
+          "item": [
+            {"linkId": "Q4_1.years", "type": "integer", "text": "총 ( )년"},
+            {
+              "linkId": "Q4_1.period",
+              "type": "choice",
+              "text": "기간 구분",
+              "answerOption": [
+                {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q4_1.period", "code": "short", "display": "짧음"}},
+                {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q4_1.period", "code": "long", "display": "김"}}
+              ]
+            }
+          ]
+        },
+        {
+          "linkId": "Q7_1",
+          "type": "group",
+          "prefix": "7-1",
+          "text": "술 종류별 한 번에 마시는 양",
+          "item": [
+            {
+              "linkId": "Q7_1[soju]",
+              "type": "group",
+              "text": "소주",
+              "item": [
+                {"linkId": "Q7_1[soju].amount", "type": "decimal", "text": "양"},
+                {
+                  "linkId": "Q7_1[soju].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_1[soju].unit", "code": "glass", "display": "잔"}},
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_1[soju].unit", "code": "bottle", "display": "병"}}
+                  ]
+                }
+              ]
+            },
+            {"linkId": "Q7_1.amount", "type": "decimal", "text": "술 종류 모름"}
+          ]
+        },
+        {
+          "linkId": "Q7_2",
+          "type": "group",
+          "prefix": "7-2",
+          "text": "가장 많이 마신 날의 양",
+          "item": [
+            {
+              "linkId": "Q7_2[soju]",
+              "type": "group",
+              "text": "소주",
+              "item": [
+                {"linkId": "Q7_2[soju].amount", "type": "decimal", "text": "양"},
+                {
+                  "linkId": "Q7_2[soju].unit",
+                  "type": "choice",
+                  "text": "단위",
+                  "answerOption": [
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit", "code": "glass", "display": "잔"}},
+                    {"valueCoding": {"system": "https://openit.local/fhir/CodeSystem/Q7_2[soju].unit", "code": "bottle", "display": "병"}}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
