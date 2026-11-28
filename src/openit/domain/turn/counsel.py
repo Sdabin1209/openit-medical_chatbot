@@ -24,11 +24,12 @@ class CounselIn(BaseModel):
 
 
 class CounselOut(BaseModel):
-    """On success `reply` and the session with `last_reply` set; on failure `failure`."""
+    """On success `reply` and the session with `last_reply` set; on failure `failure`
+    alone, with no session, because a failed turn is thrown away (Q72)."""
 
     model_config = ConfigDict(frozen=True)
 
-    updated_session: SessionState
+    updated_session: SessionState | None = None
     reply: str | None = None
     failure: TurnFailure | None = None
     model_errors: list[ModelErrorRecord] = []
@@ -47,21 +48,25 @@ async def collect_reply(
 
 async def counsel_node(state: CounselIn, runtime: Runtime[Ports]) -> CounselOut:
     write = get_stream_writer()
+    partial: list[str] = []
+
+    def emit(text: str) -> None:
+        partial.append(text)
+        write(token_event(text))
+
     try:
-        reply = await collect_reply(
-            runtime.context.counselor, state.b_input, lambda text: write(token_event(text))
-        )
+        reply = await collect_reply(runtime.context.counselor, state.b_input, emit)
     except CounselorError as error:
         records: list[ModelErrorRecord] = []
         if error.kind in RECORDED_FAILURES:
-            record = ModelErrorRecord(kind=error.kind, raw_output=None, model_input=state.b_input)
+            record = ModelErrorRecord(
+                kind=error.kind,
+                raw_output="".join(partial) or None,  # what B produced before the failure
+                model_input=state.b_input,
+            )
             write(model_error_event(record))
             records.append(record)
-        return CounselOut(
-            updated_session=state.updated_session,
-            failure=TurnFailure(kind=error.kind),
-            model_errors=records,
-        )
+        return CounselOut(failure=TurnFailure(kind=error.kind), model_errors=records)
     return CounselOut(
         updated_session=state.updated_session.model_copy(update={"last_reply": reply}),
         reply=reply,

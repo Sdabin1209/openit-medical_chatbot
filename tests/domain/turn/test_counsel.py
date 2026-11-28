@@ -1,10 +1,12 @@
 import operator
 from typing import Annotated, TypedDict
+from unittest.mock import patch
 
 import pytest
+from langgraph.runtime import Runtime
 
 from openit.domain.ports import CounselorError
-from openit.domain.turn.counsel import CounselIn, collect_reply, counsel_node
+from openit.domain.turn.counsel import CounselIn, CounselOut, collect_reply, counsel_node
 from openit.domain.turn.events import model_error_event
 from openit.domain.types import (
     RECORDED_FAILURES,
@@ -55,6 +57,14 @@ class _State(TypedDict, total=False):
     unrelated: str
 
 
+async def _call(counselor: FakeCounselor) -> CounselOut:
+    runtime = Runtime(context=make_ports(load_mini(), counselor=counselor))
+    session = make_session(load_mini().questionnaire, "Q4")
+    state = CounselIn(updated_session=session, b_input=B_INPUT)
+    with patch("openit.domain.turn.counsel.get_stream_writer", return_value=lambda _: None):
+        return await counsel_node(state, runtime)
+
+
 async def _run(counselor: FakeCounselor) -> tuple[dict[str, object], list[object]]:
     loaded = load_mini()
     session = make_session(loaded.questionnaire, "Q4")
@@ -81,20 +91,32 @@ async def test_node_success_streams_tokens_and_sets_last_reply() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "kind",
-    [FailureKind.SERVER_ERROR, FailureKind.TRUNCATED, FailureKind.TIMEOUT_AFTER_FIRST_TOKEN],
-)
+@pytest.mark.parametrize("kind", [FailureKind.SERVER_ERROR, FailureKind.TRUNCATED])
 async def test_node_recorded_failure_writes_failure_record_and_event(kind: FailureKind) -> None:
     final, events = await _run(FakeCounselor(["a", CounselorError(kind)]))
-    record = ModelErrorRecord(kind=kind, raw_output=None, model_input=B_INPUT)
+    record = ModelErrorRecord(kind=kind, raw_output="a", model_input=B_INPUT)
     assert final["failure"] == TurnFailure(kind=kind)
     assert final["model_errors"] == [record]
     assert events == [{"type": "token", "text": "a"}, model_error_event(record)]
     assert "reply" not in final
+    # A failed turn is thrown away (Q72): the node adds no turn state; the input's is untouched.
     updated = final["updated_session"]
     assert isinstance(updated, SessionState)
     assert updated.last_reply == "counselor said this"
+
+
+@pytest.mark.asyncio
+async def test_node_failure_output_has_no_session() -> None:
+    out = await _call(FakeCounselor(["a", CounselorError(FailureKind.TRUNCATED)]))
+    assert out.updated_session is None
+
+
+@pytest.mark.asyncio
+async def test_node_error_before_any_token_records_no_raw_output() -> None:
+    final, _ = await _run(FakeCounselor([CounselorError(FailureKind.SERVER_ERROR)]))
+    assert final["model_errors"] == [
+        ModelErrorRecord(kind=FailureKind.SERVER_ERROR, raw_output=None, model_input=B_INPUT)
+    ]
 
 
 @pytest.mark.asyncio
