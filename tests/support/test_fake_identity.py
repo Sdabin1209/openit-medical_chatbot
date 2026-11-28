@@ -138,11 +138,12 @@ async def test_fake_identity_unreachable_raises() -> None:
         idp.list_key_clients(),
         idp.refresh(tokens.refresh_token),
         idp.end_session(tokens.refresh_token),
-        idp.ping(),
     ]
     for call in calls:
         with pytest.raises(IdentityProviderError):
             await call
+    # ping reports the outage instead of raising.
+    assert await idp.ping() is False
 
     # Nothing changed while it was unreachable.
     idp.unreachable = False

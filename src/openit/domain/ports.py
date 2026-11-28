@@ -368,8 +368,8 @@ class IdentityProviderError(Exception):
 
 
 class IdentityProvider(Protocol):
-    """Accounts, tokens and API-key clients at the identity provider. Every method
-    raises IdentityProviderError when the provider is unreachable or fails."""
+    """Accounts, tokens and API-key clients at the identity provider. Every method but
+    `ping` raises IdentityProviderError when the provider is unreachable or fails."""
 
     async def introspect(self, token: str) -> Introspection:
         """The token's state now. Inactive once the user is disabled or deleted, the
@@ -400,4 +400,6 @@ class IdentityProvider(Protocol):
         """End the provider's session that the refresh token belongs to."""
         ...
 
-    async def ping(self) -> bool: ...
+    async def ping(self) -> bool:
+        """Whether the provider answers; False, never an error, when it does not."""
+        ...

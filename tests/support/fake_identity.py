@@ -9,7 +9,8 @@
   through `user_status`.
 
 Tests drive it with the helpers below the port methods. With `unreachable` set, every
-port method raises IdentityProviderError and changes nothing; the helpers still work.
+port method but `ping` raises IdentityProviderError and changes nothing, and `ping`
+returns False; the helpers still work.
 """
 
 import secrets
@@ -133,8 +134,7 @@ class FakeIdentityProvider:
             self._state.sessions.pop(session_id, None)
 
     async def ping(self) -> bool:
-        self._reach()
-        return True
+        return not self.unreachable
 
     # --- Test helpers ---
 
