@@ -9,7 +9,7 @@
 # num_josa, num, hm.
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
-  version: 1.0.0
+  version: 1.1.0
 
 join: ", "
 # Put before the first phrase of a different item when one turn's values span items.
@@ -116,8 +116,8 @@ fields:
     ask:
       "MISSING|UNCLEAR_TARGET": "액상형 전자담배를 쓴 적이 있는지"
   "Q6_1.use_pattern":
-    render: '{{ {"days_1_2": "최근 한 달 1~2일 씀", "days_3_9": "최근 한 달 3~9일 씀", "days_10_29": "최근 한 달 10~29일 씀", "daily": "최근 한 달 매일 씀"}[value] }}'
-    display: '{{ {"days_1_2": "월 1-2일", "days_3_9": "월 3-9일", "days_10_29": "월 10-29일", "daily": "매일"}[value] }}'
+    render: '{{ {"none": "최근 한 달 안 씀", "days_1_2": "최근 한 달 1~2일 씀", "days_3_9": "최근 한 달 3~9일 씀", "days_10_29": "최근 한 달 10~29일 씀", "daily": "최근 한 달 매일 씀"}[value] }}'
+    display: '{{ {"none": "아니요", "days_1_2": "월 1-2일", "days_3_9": "월 3-9일", "days_10_29": "월 10-29일", "daily": "매일"}[value] }}'
     ask:
       OUT_OF_RANGE: "한 달은 길어야 31일이니 최근 한 달 중 며칠인지 다시"
       RANGE_SPANS_OPTIONS: "최근 한 달 동안 며칠 썼는지 하나의 숫자로"

@@ -17,6 +17,7 @@ class ValueKind(StrEnum):
 
 class Operator(StrEnum):
     EQ = "="
+    NE = "!="
     GT = ">"
 
 

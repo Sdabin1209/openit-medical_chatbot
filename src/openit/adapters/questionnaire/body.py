@@ -181,7 +181,8 @@ class _Walker:
             operator = _OPERATORS.get(when.operator or "")
             if operator is None:
                 self.problem(
-                    _link(node), f"허용되지 않는 연산자다: {when.operator} ('=', '>'만 쓴다)"
+                    _link(node),
+                    f"허용되지 않는 연산자다: {when.operator} ({_OPERATOR_LIST}만 쓴다)",
                 )
                 continue
             answer = _answer_value(when)
@@ -245,6 +246,7 @@ def _type(node: QuestionnaireItem) -> str:
 
 
 _OPERATORS = {operator.value: operator for operator in Operator}
+_OPERATOR_LIST = ", ".join(f"'{operator}'" for operator in _OPERATORS)
 
 
 _NUMERIC_KINDS = (ValueKind.INTEGER, ValueKind.DECIMAL)

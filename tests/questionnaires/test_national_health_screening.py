@@ -25,22 +25,21 @@ from openit.adapters.questionnaire.loader import (
     LoadedQuestionnaire,
     QuestionnaireFiles,
 )
+from openit.domain.enablement import enablement
 from openit.domain.questionnaire import (
     EnableBehavior,
     EnableCondition,
+    Enablement,
     Operator,
     SavedValue,
     ValueKind,
 )
-from tests.questionnaires.expected_form import EXPECTED_ITEMS
+from tests.questionnaires.expected_form import EXPECTED_CHOICES, EXPECTED_ITEMS
 
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
+VERSION = "1.1.0"
 SPLITS = ("train", "val", "test")
-
-# The beverage-unspecified fields (design §6): A names them as targets but never
-# gives them a value, so the training data cannot show their kind or codes.
-BEVERAGE_UNSPECIFIED = frozenset({"Q7_1.amount", "Q7_1.unit", "Q7_2.amount", "Q7_2.unit"})
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +55,7 @@ def test_loads_without_contract_errors(loaded: LoadedQuestionnaire) -> None:
 
 def test_identity(loaded: LoadedQuestionnaire) -> None:
     assert loaded.questionnaire.url == URL
-    assert loaded.questionnaire.version == "1.0.0"
+    assert loaded.questionnaire.version == VERSION
     assert loaded.questionnaire.title == "건강검진 문진표"
 
 
@@ -90,12 +89,16 @@ def test_enable_conditions(loaded: LoadedQuestionnaire) -> None:
     def gt(key: str, value: SavedValue) -> tuple[EnableCondition, ...]:
         return (EnableCondition(field_key=key, operator=Operator.GT, value=value),)
 
+    def ne(key: str, value: SavedValue) -> tuple[EnableCondition, ...]:
+        return (EnableCondition(field_key=key, operator=Operator.NE, value=value),)
+
+    drinking = gt("Q7.frequency", 0) + ne("Q7.does_not_drink", True)
     expected = {
         "Q4_1": eq("Q4.answer", True),
         "Q5_1": eq("Q5.answer", True),
         "Q6_1": eq("Q6.answer", True),
-        "Q7_1": eq("Q7.does_not_drink", False),
-        "Q7_2": eq("Q7.does_not_drink", False),
+        "Q7_1": drinking,
+        "Q7_2": drinking,
         "Q8_2": gt("Q8_1.days", 0),
         "Q9_2": gt("Q9_1.days", 0),
     }
@@ -134,9 +137,59 @@ def test_items_carry_their_reference_items(loaded: LoadedQuestionnaire) -> None:
     }
 
 
+def test_drinking_condition(loaded: LoadedQuestionnaire) -> None:
+    # Correction design §9.6: Q7.frequency > 0 and Q7.does_not_drink != true, all.
+    questionnaire = loaded.questionnaire
+    cases: list[tuple[dict[str, SavedValue], Enablement]] = [
+        ({"Q7.frequency": 2}, Enablement.ENABLED),
+        ({"Q7.frequency": 2, "Q7.does_not_drink": False}, Enablement.ENABLED),
+        ({"Q7.frequency": 2, "Q7.does_not_drink": True}, Enablement.NOT_APPLICABLE),
+        ({}, Enablement.PARENT_UNANSWERED),
+        ({"Q7.frequency": 0}, Enablement.NOT_APPLICABLE),
+    ]
+    for item_id in ("Q7_1", "Q7_2"):
+        item = questionnaire.item(item_id)
+        for saved, expected in cases:
+            assert enablement(item, questionnaire, saved) is expected, (item_id, saved)
+
+
+def test_every_beverage_offers_four_units(loaded: LoadedQuestionnaire) -> None:
+    units = [
+        field
+        for item_id in ("Q7_1", "Q7_2")
+        for field in loaded.questionnaire.item(item_id).fields
+        if field.key.endswith(".unit")
+    ]
+    assert len(units) == 12
+    for field in units:
+        assert tuple(c.code for c in field.choices) == ("glass", "bottle", "can", "cc"), field.key
+        assert tuple(c.display for c in field.choices) == ("잔", "병", "캔", "cc"), field.key
+
+
+def test_q6_1_offers_none(loaded: LoadedQuestionnaire) -> None:
+    choices = loaded.questionnaire.field("Q6_1.use_pattern").choices
+    assert [(c.code, c.display) for c in choices] == [
+        ("none", "아니요"),
+        ("days_1_2", "월 1-2일"),
+        ("days_3_9", "월 3-9일"),
+        ("days_10_29", "월 10-29일"),
+        ("daily", "매일"),
+    ]
+
+
 def test_form_wording(loaded: LoadedQuestionnaire) -> None:
     actual = tuple((item.id, item.prefix, item.text) for item in loaded.questionnaire.items)
     assert actual == EXPECTED_ITEMS
+
+
+def test_form_choices(loaded: LoadedQuestionnaire) -> None:
+    actual = {
+        field.key: tuple(choice.display for choice in field.choices)
+        for item in loaded.questionnaire.items
+        for field in item.fields
+        if field.kind is ValueKind.CHOICE
+    }
+    assert actual == EXPECTED_CHOICES
 
 
 # --- load check on mutated real data -------------------------------------------------
@@ -222,10 +275,23 @@ def _kind(value: SavedValue) -> ValueKind:
     return ValueKind.CHOICE
 
 
+# The kinds a saved value of each training kind may be stored in: an integer also
+# fits a decimal field.
+_FITTING_KINDS: dict[ValueKind, frozenset[ValueKind]] = {
+    ValueKind.BOOLEAN: frozenset({ValueKind.BOOLEAN}),
+    ValueKind.INTEGER: frozenset({ValueKind.INTEGER, ValueKind.DECIMAL}),
+    ValueKind.DECIMAL: frozenset({ValueKind.DECIMAL}),
+    ValueKind.CHOICE: frozenset({ValueKind.CHOICE}),
+}
+
+
 @pytest.mark.dataset
-def test_items_fields_and_codes_match_training_data(
-    dataset_dir: Path, loaded: LoadedQuestionnaire
+@pytest.mark.parametrize("split", SPLITS)
+def test_training_codes_are_in_questionnaire(
+    dataset_dir: Path, loaded: LoadedQuestionnaire, split: str
 ) -> None:
+    """Every question ID, field key and choice code of the training data is in the
+    body, with a value kind that fits. The body may offer more (Q81)."""
     question_ids: set[str] = set()
     keys: set[str] = set()
     kinds: defaultdict[str, set[ValueKind]] = defaultdict(set)
@@ -239,51 +305,37 @@ def test_items_fields_and_codes_match_training_data(
         if isinstance(value, str):
             codes[key].add(value)
 
-    for split in SPLITS:
-        for a_in, a_out in _a_rows(dataset_dir, split):
-            question_ids.add(a_in["question_id"])
-            for key, entry in a_in["state"].items():
-                observe(key, entry["value"])
-            for value in a_out.get("values") or []:
-                observe(value["key"], value["value"])
-            keys.update(a_out.get("targets") or [])
+    for a_in, a_out in _a_rows(dataset_dir, split):
+        question_ids.add(a_in["question_id"])
+        for key, entry in a_in["state"].items():
+            observe(key, entry["value"])
+        for value in a_out.get("values") or []:
+            observe(value["key"], value["value"])
+        keys.update(a_out.get("targets") or [])
 
     questionnaire = loaded.questionnaire
     fields = {field.key: field for item in questionnaire.items for field in item.fields}
-    assert question_ids == {item.id for item in questionnaire.items}
-    assert keys == set(fields)
-    assert keys - set(kinds) == BEVERAGE_UNSPECIFIED
-
+    assert question_ids
+    assert question_ids <= {item.id for item in questionnaire.items}
+    assert keys <= set(fields)
     for key, seen in kinds.items():
-        # Integers only -> integer; any fraction -> decimal (design §6).
-        if seen == {ValueKind.INTEGER, ValueKind.DECIMAL}:
-            seen = {ValueKind.DECIMAL}
-        assert seen == {fields[key].kind}, key
-        assert {choice.code for choice in fields[key].choices} == codes.get(key, set()), key
-
-    # A beverage-unspecified field takes the kind of the same field of the beverages,
-    # and every code any beverage has.
-    for key in BEVERAGE_UNSPECIFIED:
-        item_id, _, name = key.partition(".")
-        siblings = [f for f in questionnaire.item(item_id).fields if f.key.endswith(f"].{name}")]
-        assert siblings, key
-        assert {f.kind for f in siblings} == {fields[key].kind}, key
-        sibling_codes = {choice.code for f in siblings for choice in f.choices}
-        assert {choice.code for choice in fields[key].choices} == sibling_codes, key
+        for kind in seen:
+            assert fields[key].kind in _FITTING_KINDS[kind], (key, kind)
+        assert codes.get(key, set()) <= {choice.code for choice in fields[key].choices}, key
 
 
 @pytest.mark.dataset
 def test_phrase_tables_up_to_date(dataset_dir: Path, tmp_path: Path) -> None:
     out = tmp_path / TABLES_FILE
-    write_tables(out, URL, "1.0.0", build_from_dataset(dataset_dir))
+    write_tables(out, URL, VERSION, build_from_dataset(dataset_dir))
     assert out.read_bytes() == (DIRECTORY / TABLES_FILE).read_bytes()
 
 
 @pytest.mark.dataset
 def test_q7_drinking_condition_assumption(dataset_dir: Path) -> None:
-    """Q7_1/Q7_2 open on `Q7.does_not_drink = false` (design §6, §11): every output
-    that first saves Q7.frequency also saves does_not_drink false, and every output
-    that saves it again finds false already saved."""
+    """The training data pairs Q7.frequency with `Q7.does_not_drink = false` (design
+    §6, §11): every output that first saves Q7.frequency also saves does_not_drink
+    false, and every output that saves it again finds false already saved."""
     first = again = 0
     for split in SPLITS:
         for a_in, a_out in _a_rows(dataset_dir, split):

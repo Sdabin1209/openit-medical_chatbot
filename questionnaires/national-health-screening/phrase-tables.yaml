@@ -125,4 +125,4 @@ items:
     topic: 숨이 약간 찰 정도의 운동을 하는 날 하루에 얼마나 하는지
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
-  version: 1.0.0
+  version: 1.1.0

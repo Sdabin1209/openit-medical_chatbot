@@ -3,8 +3,8 @@
 Copied from docs/research/national-screening-form-2026.md ([별지 제1호 서식]).
 Q1 and Q2 are one numbered table each on the form; every disease row is its own
 item here, numbered with the table's number and named by the disease (design §6).
-The known differences from the form (design §3) are in choices, storage and
-branching, not in item numbers or sentences, so this list matches the form exactly.
+The known differences from the form are in storage and branching, not in item
+numbers, sentences or choices (Q81), so these lists match the form exactly.
 """
 
 Q1_DISEASES = (
@@ -74,3 +74,23 @@ EXPECTED_ITEMS: tuple[tuple[str, str, str], ...] = (
         "며칠입니까?",
     ),
 )
+
+# Choice displays of every choice field, in the form's order. The form lists the
+# beverage units as a table, so every beverage, and the beverage-unspecified unit,
+# offers all four (Q81; correction design §9.2).
+BEVERAGES = ("soju", "beer", "spirits", "makgeolli", "wine")
+BEVERAGE_UNITS = ("잔", "병", "캔", "cc")
+_SMOKING_STATUS = ("현재 피움", "과거에는 피웠으나 현재 피우지 않음")
+
+EXPECTED_CHOICES: dict[str, tuple[str, ...]] = {
+    "Q3.answer": ("예", "아니요", "모름"),
+    "Q4_1.status": _SMOKING_STATUS,
+    "Q5_1.status": _SMOKING_STATUS,
+    "Q6_1.use_pattern": ("아니요", "월 1-2일", "월 3-9일", "월 10-29일", "매일"),
+    "Q7.unit": ("일주일에", "한 달에", "1년에"),
+    **{
+        key: BEVERAGE_UNITS
+        for item_id in ("Q7_1", "Q7_2")
+        for key in (*(f"{item_id}[{b}].unit" for b in BEVERAGES), f"{item_id}.unit")
+    },
+}
