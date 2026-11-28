@@ -128,3 +128,36 @@ async def test_inner_counselor_error_propagates_unchanged() -> None:
         await _collect(TimedCounselor(inner, after_first_token_seconds=LIMIT), chunks)
     assert info.value is error
     assert chunks == ["one"]
+
+
+class RaisingCounselor:
+    """Yields `chunks`, then raises `error` from inside the inner stream."""
+
+    def __init__(self, chunks: Sequence[str], error: BaseException) -> None:
+        self._chunks = chunks
+        self._error = error
+
+    async def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
+        for chunk in self._chunks:
+            yield chunk
+        raise self._error
+
+
+@pytest.mark.asyncio
+async def test_inner_timeout_error_before_first_token_is_not_relabelled() -> None:
+    error = TimeoutError("inner")
+    inner = RaisingCounselor([], error)
+    with pytest.raises(TimeoutError) as info:
+        await _collect(TimedCounselor(inner, after_first_token_seconds=LIMIT), [])
+    assert info.value is error
+
+
+@pytest.mark.asyncio
+async def test_inner_timeout_error_after_first_token_is_not_relabelled() -> None:
+    error = TimeoutError("inner")
+    inner = RaisingCounselor(["one"], error)
+    chunks: list[str] = []
+    with pytest.raises(TimeoutError) as info:
+        await _collect(TimedCounselor(inner, after_first_token_seconds=LIMIT * 100), chunks)
+    assert info.value is error
+    assert chunks == ["one"]
