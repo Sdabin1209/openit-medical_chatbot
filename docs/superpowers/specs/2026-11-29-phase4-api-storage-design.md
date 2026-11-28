@@ -212,3 +212,91 @@ app이 시작할 때 설정의 문진표 폴더를 읽어 `(url, version)`을 �
 - 표의 정확한 SQL 타입, 색인 이름, 마이그레이션 파일 나누기
 - API 응답 JSON의 필드 이름(위 내용을 담는 한)
 - `TurnEvent` 타입의 꼴
+
+## 15. 빌더 확인 뒤 정한 것(2026-11-29)
+
+이 장이 위 장들과 어긋나면 이 장을 따른다. 빌더 확인 보고의 번호를 괄호에 적는다.
+
+1. **턴 유스케이스는 둘로 나눈다(1).** FastAPI는 SSE 생성기를 200 응답이 나간 뒤 따로 돌린다(FastAPI 0.165.0 소스). 그래서 생성기 안의 오류는 409·422·404가 될 수 없다.
+   - `TurnService.begin(patient, session_id, utterance) -> TurnTicket`: 입력을 확인하고 잠근 뒤 커밋한다. 실패는 예외(`SessionNotFound`, `SessionBusy`, `SessionNotActive`, `InvalidUtterance`)로 내고, API가 404·409·409·422로 바꾼다.
+   - `TurnService.stream(ticket) -> AsyncIterator[TurnEvent]`: 대기열, 실행, 저장, 잠금 해제를 맡는다.
+   - **잠금은 임대(lease)와 울타리 표(fencing token)다 [D, 업계 표준].**
+     - `begin`이 `processing_token`(UUID)과 `processing_since`를 적는다.
+     - 마지막 저장과 해제는 `WHERE processing_token = :token`으로만 한다. 표가 바뀌었으면 그 턴의 결과를 버린다.
+     - 잠금 시각이 `stale_lock_seconds`(기본 300)를 넘으면 새 `begin`이 잠금을 넘겨받는다. 생성기가 아예 시작되지 않은 경우(응답이 시작되기 전에 끊김)를 이렇게 풀고, app이 시작할 때도 모두 푼다.
+     - 대기열 자리를 얻을 때 `processing_since`를 새로 적어 임대를 늘린다. 기다리는 동안 넘겨받히지 않게 하기 위해서다.
+2. **트랜잭션은 셋이다(2).**
+   - 잠금: `begin` 안의 짧은 트랜잭션 하나
+   - 결과 저장과 해제: `stream` 끝의 트랜잭션 하나. 성공, 실패, 취소 모두 저장과 잠금 해제를 같은 트랜잭션에서 한다.
+   - 작업 단위는 서비스가 가진 작업 단위 공장에서 새로 연다. 요청 범위의 DB 세션을 쓰지 않으므로 끊김 뒤에도 저장할 수 있다.
+   - §6.2의 "`commit()`을 한 번"은 "작업 단위마다 한 번"으로 읽는다.
+3. **문진표 읽기 포트(3).**
+   - domain `types.py`에 `QuestionnaireContent(questionnaire_json, phrases_yaml, phrase_tables_yaml)`를 둔다.
+   - domain `ports.py`에 `QuestionnaireReader.read(content) -> ReadQuestionnaire(questionnaire, phrase_book, content_hash)`를 둔다.
+   - 구현은 기존 로더를 감싼 어댑터다. 폴더에서 내용을 읽는 일은 조립 지점(`interfaces`)이 한다. DB 사본도 같은 포트로 읽는다.
+4. **설정의 문진표가 늘 활성 판이다(4).**
+   - 설정 폴더의 `(url, version)`이 이미 있으면, 해시가 같을 때 그 판을 활성으로 한다. 되돌리기와 옛 문진표로 돌아가기가 여기에 해당한다. 해시가 다르면 시작하지 않는다.
+   - 없으면 넣고 활성으로 한다.
+   - 그 뒤 직전 활성 판과 비교한다. url이 같으면 진행 중 문진을 옮기고, url이 다르면 다른 url의 진행 중 문진을 닫는다.
+   - 해시 비교는 "이미 등록된 판 번호에 다른 파일을 올림"을 막는 안전장치다. 새 판인지 다른 문진표인지를 서비스가 내용으로 판단하는 것이 아니다 [R §8, ADR 0007]. 판단은 운영자가 적은 url과 판으로만 한다.
+5. **`migrate_state`(5).**
+   - 파일은 `src/openit/domain/migration.py`이고, 공용 순수 함수 모듈이며 노드가 아니다.
+   - 저장 값, 빈칸 사유, 끝난 문항, `last_reply`, 연속 실패 횟수는 그대로 둔다.
+   - 아직 첫 턴 전이면(`current_item is None`) 판 표시만 바꾼다.
+   - 묻던 문항이 새 판에도 있고 적용되면 그대로 둔다.
+   - 묻던 문항이 없거나 적용되지 않으면 되묻는 중 상태(`pending`, `reask_item`, `reask_count`)를 비우고 묻던 문항을 다시 정한다.
+     - 먼저 Q82 규칙으로 칸이 모두 찬 문항을 끝난 것으로 둔다.
+     - 다음 문항은 `first_open_item`이 정한다.
+     - Q82 규칙은 지금 `apply_values` 노드 안에 있다. 이것을 공용 모듈 `progress.py`의 `close_filled_items(state, questionnaire)`로 옮겨, 노드와 `migrate_state`가 같은 함수를 쓴다.
+   - 다시 정한 다음 문항이 END면 서비스 고정 마침 문장으로 끝낸다. 이것을 `last_reply`로 두고 상태는 ENDED다. 한도 건너뜀 뒤 END와 같은 길이다 [R §4 되묻기 한도; D].
+   - 바뀐 문항과 직전 상담원 말이 어긋나는 것은 모델이 다룬다. 비정형 입력은 모델의 일이다 [R Q80].
+6. **로그 문맥(6).**
+   - application은 표준 `logging`에 `extra={"session_id": …, "turn_seq": …, "error_kind": …}`로 남긴다.
+   - `interfaces`의 structlog 설정이 `ExtraAdder`로 이 값을 JSON 필드로 옮긴다.
+   - 요청 ID는 `interfaces`의 미들웨어가 structlog 문맥에 묶는다. 턴 작업은 요청 안에서 만들어지므로 문맥이 복사된다.
+7. **"같은 말을 다시 보낼 수 있다"(7) [R Q20]:** `error` 이벤트의 `retryable`은 실패 뒤에도 문진이 ACTIVE면 참이다. 실패한 턴은 통째로 버려지기 때문이다. ABORTED가 되었으면 거짓이다.
+8. **문진표 페이지에 상담원 말을 넣지 않는다(8) [R Q15].**
+   - `GET /sessions/{id}`는 문진 요약이다. 상태, 시각, 문진표 제목과 판, 마지막 상담원 말을 담는다.
+   - `GET /sessions/{id}/questionnaire`는 문진표 페이지 자료이고, 대화가 없다.
+   - `GET /sessions/{id}/messages`는 §8의 [D]대로 둔다. 이 판단은 사용자 보고에 올린다.
+9. **헬스(9).**
+   - 경로는 전체 설계 §5대로 `/healthz`(살아 있음)와 `/readyz`(DB, vLLM A·B)다.
+   - 두 경로는 인증 이음매를 거치지 않는다.
+   - vLLM 헬스 주소는 `vllm_*_url` 끝의 `/v1`을 떼고 `/health`를 붙인 것이다. vLLM은 `/health`를 루트에 둔다(어댑터 설계 §8).
+10. **마이그레이션 위치(10).**
+    - Alembic 스크립트는 패키지 안 `src/openit/adapters/db/migrations/`에 둔다. 앱 이미지 안의 `openit-admin db upgrade`가 쓰려면 함께 설치되어야 하기 때문이다. `script_location`은 코드에서 정한다.
+    - 전체 설계 §13의 루트 `migrations/`는 이것으로 고친다.
+    - 데이터 마이그레이션은 살아 있는 domain 타입을 import하지 않는다. JSON을 직접 고친다(Alembic 관행).
+    - app은 시작할 때 DB가 최신 판인지 확인만 하고 올리지 않는다. 최신이 아니면 시작하지 않는다(18). 올리기는 운영자 명령이다 [D, 표준].
+11. **`TimedCounselor`를 감싸는 자리(11).** 감싸는 일은 조립 지점(`interfaces`)이 한다. application은 adapters를 import할 수 없기 때문이다. `ports.py`, `timed_counselor.py`의 설명과 어댑터 설계 §11.4, carryover의 "application이 감싼다"를 "조립 지점이 감싼다"로 고친다.
+12. **대기열 포트(12) [전체 설계 §7, ADR 0004].**
+    - domain `ports.py`에 `TurnSlots`를 둔다. `try_acquire() -> bool`, `async acquire()`, `release()`다.
+    - 구현은 `adapters/queue/local.py`(`asyncio.Semaphore`)다.
+    - `try_acquire`가 거짓이면 `waiting`을 보내고 `acquire`를 기다린다.
+13. **설정 손질(13).**
+    - 20초 설정은 [D]다. 시험과 운영을 위해 바꿀 수 있게 두고, 기본값은 요구사항의 20이다.
+    - §2의 "대기열 크기"는 "동시 턴 수(`turn_concurrency`)"다.
+    - 시험 DB 이미지는 환경 변수 `OPENIT_TEST_POSTGRES_IMAGE`(기본 `postgres:18`)로 받는다.
+    - 설정은 둘로 나눈다. `DatabaseSettings`(`database_url`)는 운영자 명령이 쓴다. `AppSettings`는 그것에 나머지를 더한다(17).
+14. **첫 턴 판정(14)** 은 엔진과 같게 `state.last_reply is None`이다.
+15. **모델 오류 기록에 문진 상태를 더한다(15) [R Q22, Q60 "문진 상태"].** `model_errors`에 `session_state`(JSONB, 그 턴 시작 때의 상태 사본) 열을 둔다. B 입력에는 문진 상태가 없기 때문이다.
+16. **로그에 들어가는 것(16) [R §9].**
+    - uvicorn 접근 로그는 끈다. 주소, 경로, IP가 들어가기 때문이다.
+    - 예외 안전망은 예외 클래스 이름만 `error_kind`(`internal:<클래스>`)로 남기고, 메시지와 역추적은 남기지 않는다. 값이 섞일 수 있기 때문이다. 원인 추적이 어려워지는 대가가 있다 [D].
+    - `X-Request-ID`는 64자 이하의 `[A-Za-z0-9._-]`일 때만 받고, 아니면 새로 만든다.
+17. **운영자 명령(17).** `DatabaseSettings`만 요구한다. 시각 출력과 `--since`는 한국 시간이다 [R §7 "한국 시간으로 표시"].
+18. **모델 없는 E2E(18).** 앱 공장이 환자 식별 의존성을 바꿀 수 있게 받는다. 시험은 프로세스 안에서 ASGI로 돌리고, 마이그레이션을 먼저 올린다.
+19. **carryover 처리(20).** 이번 단계에 넣는 것과 남기는 것을 가른다.
+    - 넣는다:
+      - 가짜 서버의 non-stream 지연. 느린 A로 20초를 시험해야 한다.
+      - `collect_reply`의 `contextlib.aclosing`
+      - A 요청 시험의 정확한 키 집합
+      - A 스키마의 `check_schema` 시험
+      - 선택지 없는 CHOICE 칸을 로더가 거절
+      - `TimedCounselor`의 비생성기 안쪽 닫기
+    - 남긴다: e2e 전체 시간 제한. 손으로 GPU 서버에서 돌리므로 7단계로 남긴다.
+20. **잔손질(D).**
+    - `turns`의 `a_input`, `a_output_raw`, `b_input`은 NULL을 허용한다. 첫 턴에는 A가 없고, 마침 길에는 B가 없다.
+    - API 이벤트의 실패 종류는 `FailureKind`에 `internal`과 `client_disconnected`를 더한 API 타입이다. domain `FailureKind`는 바꾸지 않는다.
+    - 작업 단위 Protocol과 저장소 값 타입은 domain `ports.py`·`types.py`에 둔다. `PatientId`는 `types.py`에 둔다.
+    - CLOSED 문진의 문진표 페이지는 다른 문진과 같게 적용 상태까지 보인다. 다른 점은 상태가 closed이고 턴을 받지 않는 것뿐이다.
