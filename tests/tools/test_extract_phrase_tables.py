@@ -1,10 +1,11 @@
+import ast
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from tools.extract_phrase_tables import Pair, extract, topic_item, write_tables
+from tools.extract_phrase_tables import Pair, extract, main, topic_item, write_tables
 
 from openit.adapters.questionnaire.phrase_models import PhraseTables
 
@@ -81,30 +82,6 @@ def _complete(item: str, topic: str, label: str, text: str = "ask") -> list[Pair
     ]
 
 
-def test_question_most_frequent() -> None:
-    pairs = [
-        *_complete("Q3", "t3", "l3"),
-        *[_pair("Q3", "t3", next_id="Q4", text="common") for _ in range(3)],
-        _pair("Q3", "t3", next_id="Q4", text="rare"),
-        *_complete("Q4", "t4", "l4", text="zzz"),
-    ]
-    start = _b_in("t3", "Q3", "first")
-    start2 = _b_in("t3", "Q3", "first")
-    tables = extract(pairs, [start, start2, start])
-    assert tables["Q4"].question == "common"
-    assert tables["Q3"].question == "first"
-
-
-def test_question_tie_breaks_lexicographically() -> None:
-    pairs = [
-        *_complete("Q3", "t3", "l3"),
-        *_complete("Q4", "t4", "l4", text="zzz"),
-        *[_pair("Q3", "t3", next_id="Q4", text="b") for _ in range(2)],
-        *[_pair("Q3", "t3", next_id="Q4", text="a") for _ in range(2)],
-    ]
-    assert extract(pairs, [])["Q4"].question == "a"
-
-
 def test_topic_and_label_per_item() -> None:
     pairs = [
         _pair("Q3", "topic3", next_id="Q3", text="q3"),
@@ -152,11 +129,6 @@ def test_item_without_label_raises() -> None:
         extract([_pair("Q3", "t", next_id="Q3")], [])
 
 
-def test_end_is_not_an_item() -> None:
-    pairs = [*_complete("Q3", "t", "h"), _pair("Q3", "t", next_id="END", text="")]
-    assert set(extract(pairs, [])) == {"Q3"}
-
-
 def test_output_is_deterministic(tmp_path: Path) -> None:
     pairs = [*_complete("Q3", "한글 주제", "라벨"), *_complete("Q1.D01", "t1", "h1")]
     tables = extract(pairs, [])
@@ -171,10 +143,49 @@ def test_output_is_deterministic(tmp_path: Path) -> None:
     assert "한글 주제" in first.read_text(encoding="utf-8")
 
 
-def test_end_row_without_next_question_is_skipped() -> None:
-    end_row = Pair(
-        a_input=_a_in("Q3"),
-        a_output=_a_out(),
-        b_input={"action": "NEXT", "topic": "t", "next": {"type": "END"}},
-    )
-    assert set(extract([*_complete("Q3", "t", "l"), end_row], [])) == {"Q3"}
+def test_tool_emits_topic_and_label_only(tmp_path: Path) -> None:
+    # Correction design §9.3: the question is the form's sentence, written by hand
+    # in phrases.yaml; the tool takes only topic and label from the training data.
+    tables = extract(_complete("Q3", "t3", "l3"), [])
+    out = tmp_path / "tables.yaml"
+    write_tables(out, "https://example.test/Q", "1.0.0", tables)
+    data = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert data["items"] == {"Q3": {"label": "l3", "topic": "t3"}}
+
+
+def test_tool_does_not_import_the_tests_package() -> None:
+    source = Path(__file__).resolve().parents[2] / "tools" / "extract_phrase_tables.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    imported = [
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+        )
+    ]
+    assert not [name for name in imported if name.split(".")[0] == "tests"], imported
+    assert "sys.path" not in source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_tool_needs_the_dataset_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("OPENIT_DATASET_DIR", raising=False)
+    else:
+        monkeypatch.setenv("OPENIT_DATASET_DIR", value)
+    args = ["--out", str(tmp_path / "t.yaml"), "--url", "u", "--version", "1.0.0"]
+    assert main(args) == 2
+    assert not (tmp_path / "t.yaml").exists()
+
+
+def test_tool_rejects_a_dataset_variable_that_is_not_a_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("OPENIT_DATASET_DIR", str(tmp_path / "missing"))
+    args = ["--out", str(tmp_path / "t.yaml"), "--url", "u", "--version", "1.0.0"]
+    assert main(args) == 2
