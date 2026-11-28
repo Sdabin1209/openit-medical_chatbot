@@ -52,6 +52,9 @@ def create_api(
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`."""
+    from openit.interfaces.api.sessions import router as sessions_router
+    from openit.interfaces.api.turns import router as turns_router
+
     app = FastAPI(lifespan=logging_lifespan(lifespan))
     if services is not None:
         app.state.services = services
@@ -60,4 +63,6 @@ def create_api(
     app.add_middleware(RequestIdMiddleware)
     register_problem_handlers(app)
     app.include_router(health_router)
+    app.include_router(sessions_router)
+    app.include_router(turns_router)
     return app
