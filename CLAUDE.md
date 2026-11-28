@@ -12,9 +12,16 @@ The project is a self-hosted 문진 (medical intake questionnaire) service. Two 
 
 Definitions of action, status, field keys, and state come from the system prompts in the requirements appendix. Model I/O comes from the training data. Neither is reinterpreted.
 
-## Repository state
+## Commands
 
-There is no code yet, so there are no build, lint, or test commands. When the toolchain is chosen, add those commands here.
+```
+uv sync                                         # install dependencies
+uv run pytest                                   # all tests
+uv run pytest tests/path/test_x.py::test_name   # one test
+uv run ruff check . && uv run ruff format --check .
+uv run mypy                                     # src and tests, strict
+uv run lint-imports                             # layer dependency direction
+```
 
 ## Data and path rules
 
