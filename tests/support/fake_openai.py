@@ -95,6 +95,8 @@ class FakeOpenAIServer:
         if not self._replies:
             return _error(500, "fake server has no queued reply for this request")
         reply = self._replies.pop(0)
+        if reply.first_delay and (reply.status != 200 or not body.get("stream")):
+            await asyncio.sleep(reply.first_delay)
         if reply.status != 200:
             return _error(reply.status, f"scripted error {reply.status}")
         if body.get("stream"):

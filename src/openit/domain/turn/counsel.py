@@ -1,6 +1,9 @@
 """Calling the counselor (B): tokens stream out as they come, the whole reply is returned."""
 
-from collections.abc import Callable, Mapping
+import contextlib
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from typing import cast
 
 from langgraph.config import get_stream_writer
 from langgraph.runtime import Runtime
@@ -40,9 +43,17 @@ async def collect_reply(
 ) -> str:
     """B's whole reply; `emit` gets each token as it arrives. A CounselorError propagates."""
     tokens: list[str] = []
-    async for token in counselor.stream(b_input):
-        emit(token)
-        tokens.append(token)
+    stream = counselor.stream(b_input)
+    # A stream that stops early (a failing consumer, a cancel) must run its cleanup now.
+    closing: AbstractAsyncContextManager[object] = (
+        contextlib.aclosing(cast(AsyncGenerator[str], stream))
+        if hasattr(stream, "aclose")
+        else contextlib.nullcontext()
+    )
+    async with closing:
+        async for token in stream:
+            emit(token)
+            tokens.append(token)
     return "".join(tokens)
 
 

@@ -1,4 +1,5 @@
 import operator
+from collections.abc import AsyncIterator, Mapping
 from typing import Annotated, TypedDict
 from unittest.mock import patch
 
@@ -26,6 +27,29 @@ async def test_tokens_emitted_in_order_and_joined() -> None:
     reply = await collect_reply(FakeCounselor(["안", "녕", "하세요"]), B_INPUT, emitted.append)
     assert emitted == ["안", "녕", "하세요"]
     assert reply == "안녕하세요"
+
+
+@pytest.mark.asyncio
+async def test_collect_reply_closes_stream_on_failure() -> None:
+    closed: list[bool] = []
+
+    class Counselor:
+        def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
+            return self._gen()
+
+        async def _gen(self) -> AsyncIterator[str]:
+            try:
+                yield "안"
+                yield "녕"
+            finally:
+                closed.append(True)
+
+    def emit(_: str) -> None:
+        raise RuntimeError("the consumer fails mid-stream")
+
+    with pytest.raises(RuntimeError):
+        await collect_reply(Counselor(), B_INPUT, emit)
+    assert closed == [True]  # closed by collect_reply, not left to garbage collection
 
 
 @pytest.mark.asyncio

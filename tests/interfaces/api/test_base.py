@@ -1,0 +1,202 @@
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Annotated
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from fastapi import Depends
+
+from openit.application.errors import (
+    InvalidUtterance,
+    NoActiveQuestionnaire,
+    QuestionnaireVersionConflict,
+    SessionBusy,
+    SessionNotActive,
+    SessionNotFound,
+)
+from openit.domain.types import PatientId
+from openit.interfaces.api.app import create_api
+from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.services import Services
+
+
+def _services(readiness: Callable[[], Awaitable[dict[str, bool]]] | None = None) -> Services:
+    async def ok() -> dict[str, bool]:
+        return {"database": True, "vllm_a": True, "vllm_b": True}
+
+    return Services(sessions=MagicMock(), turns=MagicMock(), readiness=readiness or ok)
+
+
+async def _client(app: object) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)  # type: ignore[arg-type]
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+@pytest.mark.asyncio
+async def test_request_id_kept_or_replaced() -> None:
+    app = create_api(_services())
+    async for client in _client(app):
+        kept = await client.get("/healthz", headers={"X-Request-ID": "abc.DEF_1-2"})
+        assert kept.headers["X-Request-ID"] == "abc.DEF_1-2"
+        for bad in ("has space", "x" * 65, "한글"):
+            try:
+                replaced = await client.get("/healthz", headers={"X-Request-ID": bad})
+            except UnicodeEncodeError:
+                continue
+            new = replaced.headers["X-Request-ID"]
+            assert new != bad
+            assert len(new) == 32
+            int(new, 16)
+        missing = await client.get("/healthz")
+        assert len(missing.headers["X-Request-ID"]) == 32
+
+
+@pytest.mark.asyncio
+async def test_default_patient_dependency_is_401_problem() -> None:
+    app = create_api(_services())
+
+    @app.get("/who")
+    async def who(patient: Annotated[PatientId, Depends(current_patient)]) -> str:
+        return patient
+
+    async for client in _client(app):
+        response = await client.get("/who")
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    body = response.json()
+    assert body["type"] == "about:blank"
+    assert body["status"] == 401
+
+
+@pytest.mark.asyncio
+async def test_patient_dependency_can_be_replaced() -> None:
+    async def fixed() -> PatientId:
+        return PatientId("p1")
+
+    app = create_api(_services(), patient_dependency=fixed)
+
+    @app.get("/who")
+    async def who(patient: Annotated[PatientId, Depends(current_patient)]) -> str:
+        return patient
+
+    async for client in _client(app):
+        response = await client.get("/who")
+    assert response.status_code == 200
+    assert response.json() == "p1"
+
+
+@pytest.mark.asyncio
+async def test_healthz_ok_without_auth() -> None:
+    app = create_api(_services())
+    async for client in _client(app):
+        response = await client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_readyz_ok_and_503_names_failed_check() -> None:
+    async def down() -> dict[str, bool]:
+        return {"database": True, "vllm_a": False, "vllm_b": True}
+
+    async for client in _client(create_api(_services())):
+        ok = await client.get("/readyz")
+    assert ok.status_code == 200
+    assert ok.json() == {
+        "status": "ok",
+        "checks": {"database": True, "vllm_a": True, "vllm_b": True},
+    }
+    async for client in _client(create_api(_services(down))):
+        bad = await client.get("/readyz")
+    assert bad.status_code == 503
+    assert bad.json() == {
+        "status": "unavailable",
+        "checks": {"database": True, "vllm_a": False, "vllm_b": True},
+    }
+
+
+@pytest.mark.asyncio
+async def test_lifespan_sets_services_when_not_given() -> None:
+    from contextlib import asynccontextmanager
+
+    from fastapi import FastAPI
+
+    services = _services()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.services = services
+        yield
+
+    app = create_api(lifespan=lifespan)
+    async with app.router.lifespan_context(app):
+        async for client in _client(app):
+            response = await client.get("/readyz")
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (SessionNotFound(), 404),
+        (SessionBusy(), 409),
+        (SessionNotActive(), 409),
+        (InvalidUtterance("empty"), 422),
+        (NoActiveQuestionnaire(), 503),
+        (QuestionnaireVersionConflict("u", "1"), 500),
+        (RuntimeError("internal secret"), 500),
+    ],
+)
+async def test_application_errors_map_to_problems(error: Exception, status: int) -> None:
+    app = create_api(_services())
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise error
+
+    async for client in _client(app):
+        response = await client.get("/boom")
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["type"] == "about:blank"
+    assert body["status"] == status
+    assert body["title"]
+    assert body["detail"]
+    assert "internal secret" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_request_validation_error_is_422_problem() -> None:
+    app = create_api(_services())
+
+    @app.get("/n")
+    async def n(value: int) -> int:
+        return value
+
+    async for client in _client(app):
+        response = await client.get("/n", params={"value": "x"})
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["status"] == 422
+
+
+@pytest.mark.asyncio
+async def test_unknown_route_is_problem_json() -> None:
+    async for client in _client(create_api(_services())):
+        response = await client.get("/nope")
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["status"] == 404
+
+
+@pytest.mark.asyncio
+async def test_method_not_allowed_is_problem_json() -> None:
+    async for client in _client(create_api(_services())):
+        response = await client.post("/healthz")
+    assert response.status_code == 405
+    assert response.headers["content-type"] == "application/problem+json"
+    assert "GET" in response.headers["Allow"]

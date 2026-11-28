@@ -8,12 +8,24 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.165.0",
     "fhir-resources>=8.3.0",
+    "httpx>=0.29.0",
     "langgraph>=1.2,<2",
     "openai>=3.60.0,<4",
     "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
     "pyyaml>=6.0.4",
+    "sqlalchemy[asyncio]>=2.1.9",
+    "structlog>=26.1.0",
+    "uvicorn>=0.55.0",
 ]
+
+[project.scripts]
+openit-serve = "openit.interfaces.serve:main"
+openit-admin = "openit.interfaces.admin:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -28,16 +40,16 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
     "starlette>=1.10.0",
+    "testcontainers>=4.15.0",
     "types-jsonschema>=4.26.0.20261006",
     "types-pyyaml>=6.0.12.20261122",
-    "uvicorn>=0.55.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
-addopts = ["--strict-markers", "--strict-config", "-ra"]
+addopts = ["--strict-markers", "--strict-config", "-ra", "-m", "not integration"]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",
     "integration: needs containers or other heavy external services",
@@ -57,6 +69,12 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "tools"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# asyncpg and docker ship no type information; only the test database fixture uses them
+# directly (docker for the exception that says the daemon is unreachable).
+module = ["asyncpg", "docker", "docker.*"]
+ignore_missing_imports = true
 
 [tool.importlinter]
 root_package = "openit"
@@ -80,7 +98,7 @@ name = "Domain knows no I/O or file-format libraries"
 type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
-# openai, starlette and uvicorn are the model-server client and its test server.
+# openai is the model-server client; starlette and uvicorn the web stack and app server.
 # openai 3.x imports its HTTP client as httpx2; httpx is installed too, so both are listed.
 forbidden_modules = [
     "fhir",
@@ -91,6 +109,34 @@ forbidden_modules = [
     "uvicorn",
     "httpx",
     "httpx2",
+    "sqlalchemy",
+    "asyncpg",
+    "alembic",
+    "testcontainers",
+    "fastapi",
+    "pydantic_settings",
+    "structlog",
+]
+
+[[tool.importlinter.contracts]]
+name = "Application knows no I/O libraries"
+type = "forbidden"
+source_modules = ["openit.application"]
+forbidden_modules = [
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "asyncpg",
+    "alembic",
+    "openai",
+    "httpx",
+    "httpx2",
+    "yaml",
+    "fhir",
+    "fhir_core",
+    "fastapi",
+    "pydantic_settings",
+    "structlog",
 ]
 
 [[tool.importlinter.contracts]]
@@ -110,3 +156,15 @@ modules = [
     "openit.domain.turn.next_item",
     "openit.domain.turn.record_unbuildable",
 ]
+
+[[tool.importlinter.contracts]]
+name = "API routers do not import the app factory"
+type = "forbidden"
+# Routers get Services from openit.interfaces.api.services; importing the factory
+# would make a cycle, since the factory includes the routers.
+source_modules = [
+    "openit.interfaces.api.health",
+    "openit.interfaces.api.sessions",
+    "openit.interfaces.api.turns",
+]
+forbidden_modules = ["openit.interfaces.api.app"]

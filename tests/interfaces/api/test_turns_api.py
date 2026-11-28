@@ -1,0 +1,83 @@
+import json
+
+import httpx
+import pytest
+
+from openit.domain.types import SessionStatus
+from tests.application.test_turns import NOW, violation
+from tests.domain.turn.fakes import FakeCounselor, FakeInterpreter
+from tests.interfaces.api.conftest import ApiSetup, client_for
+
+pytestmark = pytest.mark.asyncio
+
+
+def parse(response: httpx.Response) -> list[tuple[str, object]]:
+    events: list[tuple[str, object]] = []
+    for block in response.text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        if "event" in fields:
+            events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+async def test_turn_stream_event_names_and_data(api: ApiSetup) -> None:
+    session = await api.put()
+    app = api.app(counselor=FakeCounselor(["안녕", "하세요"]))
+    async with client_for(app) as client:
+        response = await client.post(f"/api/v1/sessions/{session.id}/turns", json={})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = parse(response)
+    names = [name for name, _ in events]
+    assert names.count("token") >= 1
+    assert names[-1] == "done"
+    assert events[0] == ("token", {"text": "안녕"})
+    assert events[-1] == ("done", {"reply": "안녕하세요", "status": "active"})
+
+
+async def test_turn_busy_is_409_problem(api: ApiSetup) -> None:
+    session = await api.put(processing_since=NOW)
+    async with client_for(api.app()) as client:
+        response = await client.post(f"/api/v1/sessions/{session.id}/turns", json={})
+    assert response.status_code == 409
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+async def test_turn_1001_chars_is_422(api: ApiSetup) -> None:
+    session = await api.put(api.setup.later_state(), turn_count=1)
+    async with client_for(api.app()) as client:
+        response = await client.post(
+            f"/api/v1/sessions/{session.id}/turns", json={"utterance": "가" * 1001}
+        )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+async def test_turn_on_ended_session_is_409(api: ApiSetup) -> None:
+    state = api.setup.later_state().model_copy(update={"status": SessionStatus.ENDED})
+    session = await api.put(state, turn_count=3)
+    async with client_for(api.app()) as client:
+        response = await client.post(
+            f"/api/v1/sessions/{session.id}/turns", json={"utterance": "네"}
+        )
+    assert response.status_code == 409
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+async def test_failed_turn_ends_with_error_event(api: ApiSetup) -> None:
+    session = await api.put(api.setup.later_state(), turn_count=1)
+    app = api.app(FakeInterpreter(violation(), violation()), FakeCounselor())
+    async with client_for(app) as client:
+        response = await client.post(
+            f"/api/v1/sessions/{session.id}/turns", json={"utterance": "네"}
+        )
+    assert response.status_code == 200
+    name, data = parse(response)[-1]
+    assert name == "error"
+    assert data == {
+        "kind": "format_violation",
+        "counted": True,
+        "retryable": True,
+        "failure_streak": 1,
+        "status": "active",
+    }

@@ -195,7 +195,7 @@ async def run_turn(
 ) -> TurnResult:
     """Run one turn on `state`. Token and model-error events go to `emit` as they come.
 
-    The session must be ACTIVE: an ENDED or ABORTED one takes no more turns. The first
+    The session must be ACTIVE: an ENDED, ABORTED or CLOSED one takes no more turns. The first
     turn (no `last_reply`) takes no utterance; every later turn needs one.
     A failed turn returns the turn-start state with only the failure counted (Q72); a
     successful one returns the new state with the streak reset (Q69) and its record.

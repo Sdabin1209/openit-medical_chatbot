@@ -12,3 +12,7 @@ def dataset_dir() -> Path:
     if root is None:
         pytest.skip(f"{DATASET_ENV} is not set to a dataset directory")
     return root
+
+
+# Container-test fixtures, registered for every test directory.
+from tests.support.postgres import postgres_container, postgres_url  # noqa: E402,F401

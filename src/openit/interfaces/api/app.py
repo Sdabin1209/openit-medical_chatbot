@@ -1,0 +1,276 @@
+"""The FastAPI app factory and the composition root that wires it from settings."""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from pathlib import Path
+from typing import Final
+
+import httpx
+from fastapi import FastAPI
+from openai import AsyncOpenAI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from openit.adapters.clock import SystemClock
+from openit.adapters.db.migrate import is_at_head
+from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.llm.a_schema import build_a_schema
+from openit.adapters.llm.counselor import VllmCounselor
+from openit.adapters.llm.interpreter import VllmInterpreter
+from openit.adapters.llm.prompts import load_system_prompts
+from openit.adapters.llm.timed_counselor import TimedCounselor
+from openit.adapters.questionnaire.loader import read_questionnaire_dir
+from openit.adapters.questionnaire.reader import DataQuestionnaireReader
+from openit.adapters.queue.local import LocalTurnSlots
+from openit.application.errors import QuestionnaireVersionConflict
+from openit.application.model_errors import ModelErrorService
+from openit.application.questionnaires import QuestionnaireService
+from openit.application.sessions import SessionService
+from openit.application.turns import TurnService
+from openit.domain.ports import Ports
+from openit.domain.types import PatientId, QuestionnaireContent
+from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.health import router as health_router
+from openit.interfaces.api.problems import register_problem_handlers
+from openit.interfaces.api.request_id import RequestIdMiddleware
+from openit.interfaces.api.services import Services
+from openit.interfaces.api.sessions import router as sessions_router
+from openit.interfaces.api.turns import router as turns_router
+from openit.interfaces.logging import configure_logging
+from openit.interfaces.settings import AppSettings
+
+_log = logging.getLogger(__name__)
+
+# The output caps the adapters send by default (phase 3 design §11.1, §11.8). The
+# prompt-token warning is max-model-len minus the cap (phase 3 design §11.1).
+_A_MAX_TOKENS: Final = 800
+_B_MAX_TOKENS: Final = 152
+# Expired model-error records go at startup and then once a day (design §10).
+_PURGE_INTERVAL_SECONDS: Final = 86400.0
+_HEALTH_TIMEOUT_SECONDS: Final = 2.0
+
+Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+# Fixed operator messages: they say what to do and name no data (ruling R19).
+_SCHEMA_BEHIND_HEAD: Final = (
+    "the database schema is not at the latest migration;"
+    " run `openit-admin db upgrade` before starting the service"
+)
+_VERSION_CONFLICT: Final = (
+    "the configured questionnaire's url and version are registered with different content;"
+    " to change the content, raise the version in all three questionnaire files"
+)
+
+
+class StartupRefused(RuntimeError):
+    """The service does not start. The message is a fixed English text for the operator;
+    the original error, if there is one, is the cause."""
+
+
+def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
+    """Re-apply the log setup at startup, after uvicorn has configured its own loggers."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging()
+        if inner is None:
+            yield
+        else:
+            async with inner(app):
+                yield
+
+    return lifespan
+
+
+def create_api(
+    services: Services | None = None,
+    *,
+    patient_dependency: Callable[..., Awaitable[PatientId]] | None = None,
+    lifespan: Lifespan | None = None,
+) -> FastAPI:
+    """Build the app. Without `services`, the lifespan must set `app.state.services`."""
+    app = FastAPI(lifespan=logging_lifespan(lifespan))
+    if services is not None:
+        app.state.services = services
+    if patient_dependency is not None:
+        app.dependency_overrides[current_patient] = patient_dependency
+    app.add_middleware(RequestIdMiddleware)
+    register_problem_handlers(app)
+    app.include_router(health_router)
+    app.include_router(sessions_router)
+    app.include_router(turns_router)
+    return app
+
+
+def vllm_health_url(base_url: str) -> str:
+    """vLLM serves /health at its root, beside the OpenAI-compatible /v1 (design §15.9)."""
+    return base_url.rstrip("/").removesuffix("/v1") + "/health"
+
+
+def _questionnaire_content(directory: Path) -> QuestionnaireContent:
+    files = read_questionnaire_dir(directory)
+    return QuestionnaireContent(
+        questionnaire_json=files.questionnaire_json,
+        phrases_yaml=files.phrases_yaml,
+        phrase_tables_yaml=files.phrase_tables_yaml,
+    )
+
+
+def _readiness(
+    engine: AsyncEngine,
+    http: httpx.AsyncClient,
+    a_url: str,
+    b_url: str,
+    *,
+    timeout: float = _HEALTH_TIMEOUT_SECONDS,
+) -> Callable[[], Awaitable[dict[str, bool]]]:
+    async def database() -> bool:
+        # An unreachable host would hold the probe for the driver's connect timeout
+        # (asyncpg: 60 s); past `timeout` the database counts as down.
+        try:
+            async with asyncio.timeout(timeout), engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        except Exception:
+            return False
+        return True
+
+    async def vllm(health_url: str) -> bool:
+        try:
+            response = await http.get(health_url)
+        except Exception:
+            return False
+        return response.status_code == 200
+
+    async def readiness() -> dict[str, bool]:
+        db, a, b = await asyncio.gather(
+            database(), vllm(vllm_health_url(a_url)), vllm(vllm_health_url(b_url))
+        )
+        return {"database": db, "vllm_a": a, "vllm_b": b}
+
+    return readiness
+
+
+async def _purge_daily(model_errors: ModelErrorService) -> None:
+    while True:
+        try:
+            await model_errors.purge()
+        except Exception as error:
+            # The class name only: a message could carry stored values (design §15.16).
+            _log.warning(
+                "model error purge failed",
+                extra={"error_kind": f"internal:{type(error).__name__}"},
+            )
+        await asyncio.sleep(_PURGE_INTERVAL_SECONDS)
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> None:
+    """Open the database, register the configured questionnaire, and build the model
+    adapters and the services onto `app.state`; `stack` closes whatever was opened."""
+    engine = create_async_engine(settings.database_url)
+    stack.push_async_callback(engine.dispose)
+    if not await is_at_head(settings.database_url):
+        raise StartupRefused(_SCHEMA_BEHIND_HEAD)
+    uow_factory = sql_uow_factory(engine)
+    clock = SystemClock()
+    questionnaires = QuestionnaireService(uow_factory, DataQuestionnaireReader(), clock)
+    try:
+        active = await questionnaires.activate(_questionnaire_content(settings.questionnaire_dir))
+    except QuestionnaireVersionConflict as conflict:
+        raise StartupRefused(_VERSION_CONFLICT) from conflict
+    # Ruling R7: activation first, then every lease left by a stopped process
+    # goes, all before the routes serve (design §15.1).
+    async with uow_factory() as uow:
+        await uow.sessions.clear_all_locks()
+        await uow.commit()
+
+    prompts = load_system_prompts(settings.prompts_dir)
+    client_a = AsyncOpenAI(base_url=settings.vllm_a_url, api_key="EMPTY")
+    stack.push_async_callback(client_a.close)
+    client_b = AsyncOpenAI(base_url=settings.vllm_b_url, api_key="EMPTY")
+    stack.push_async_callback(client_b.close)
+    interpreter = VllmInterpreter(
+        client_a,
+        settings.vllm_a_model,
+        build_a_schema(active.read.questionnaire),
+        prompts.interpreter,
+        prompt_token_warning=settings.a_max_model_len - _A_MAX_TOKENS,
+    )
+    # The 30 s after the first token wrap the counselor here (design §15.11).
+    counselor = TimedCounselor(
+        VllmCounselor(
+            client_b,
+            settings.vllm_b_model,
+            prompts.counselor,
+            prompt_token_warning=settings.b_max_model_len - _B_MAX_TOKENS,
+        ),
+        settings.after_first_token_seconds,
+    )
+    ports = Ports(
+        interpreter=interpreter,
+        counselor=counselor,
+        phrase_book=active.read.phrase_book,
+        questionnaire=active.read.questionnaire,
+    )
+
+    http = httpx.AsyncClient(timeout=_HEALTH_TIMEOUT_SECONDS)
+    stack.push_async_callback(http.aclose)
+    app.state.services = Services(
+        sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
+        turns=TurnService(
+            uow_factory,
+            ports,
+            LocalTurnSlots(settings.turn_concurrency),
+            clock,
+            first_token_budget=settings.first_token_budget_seconds,
+            stale_lock_seconds=settings.stale_lock_seconds,
+        ),
+        readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
+    )
+
+    model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)
+    stack.push_async_callback(_stop, asyncio.create_task(_purge_daily(model_errors)))
+
+
+def create_app(
+    settings: AppSettings,
+    *,
+    patient_dependency: Callable[..., Awaitable[PatientId]] | None = None,
+) -> FastAPI:
+    """The service app. Its lifespan opens the database, registers the configured
+    questionnaire, builds the model adapters and the services, and closes them all
+    again; a failed startup closes whatever it had opened before it re-raises."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            try:
+                await _start(app, settings, stack)
+            except StartupRefused as refusal:
+                # uvicorn's own report of the failure is a third-party record without
+                # text; this line tells the operator why (ruling R19).
+                _log.error(str(refusal), extra={"error_kind": "startup_refused"})
+                raise
+            except Exception as error:
+                # Anything else, such as an unreachable database: the class name only,
+                # since a message can carry the database URL (design §15.16).
+                _log.error(
+                    "startup failed", extra={"error_kind": f"startup:{type(error).__name__}"}
+                )
+                raise
+            yield
+
+    return create_api(patient_dependency=patient_dependency, lifespan=lifespan)
+
+
+def create_app_from_env() -> FastAPI:
+    """The app from `OPENIT_*` variables and `.env`; `openit-serve` runs it as a factory."""
+    return create_app(AppSettings())  # type: ignore[call-arg]

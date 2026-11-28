@@ -107,6 +107,81 @@ def scripted_saves(turns: Sequence[Turn]) -> dict[str, SavedValue]:
     return saved
 
 
+# --- Sections of a plain walk of the national questionnaire -------------------------------
+
+
+def history(questionnaire: Questionnaire, value: bool) -> list[Turn]:
+    """Q1 and Q2: every disease item, each of its fields (from the data) answered `value`."""
+    return [
+        next_turn(item.id, *(answered(field.key, value) for field in item.fields))
+        for item in questionnaire.items
+        if item.id.startswith(("Q1.", "Q2."))
+    ]
+
+
+def hepatitis(code: str) -> Turn:
+    return next_turn("Q3", answered("Q3.answer", code))
+
+
+def smoker() -> list[Turn]:
+    return [
+        next_turn("Q4", answered("Q4.answer", True)),
+        next_turn(
+            "Q4_1",
+            answered("Q4_1.status", "current"),
+            answered("Q4_1.total_years", 10),
+            answered("Q4_1.daily_count", 10),
+        ),
+        next_turn("Q5", answered("Q5.answer", True)),
+        next_turn(
+            "Q5_1",
+            answered("Q5_1.status", "former"),
+            answered("Q5_1.total_years", 2),
+            answered("Q5_1.daily_count", 5),
+            answered("Q5_1.years_since_quit", 1),
+        ),
+        next_turn("Q6", answered("Q6.answer", True)),
+        next_turn("Q6_1", answered("Q6_1.use_pattern", "days_1_2")),
+    ]
+
+
+def non_smoker() -> list[Turn]:
+    return [
+        next_turn("Q4", answered("Q4.answer", False)),
+        next_turn("Q5", answered("Q5.answer", False)),
+        next_turn("Q6", answered("Q6.answer", False)),
+    ]
+
+
+def drinker() -> list[Turn]:
+    return [
+        next_turn(
+            "Q7",
+            answered("Q7.does_not_drink", False),
+            answered("Q7.frequency", 2),
+            answered("Q7.unit", "week"),
+        ),
+        next_turn("Q7_1", answered("Q7_1[soju].amount", 1), answered("Q7_1[soju].unit", "bottle")),
+        next_turn("Q7_2", answered("Q7_2[soju].amount", 2), answered("Q7_2[soju].unit", "bottle")),
+    ]
+
+
+def exerciser() -> list[Turn]:
+    return [
+        next_turn("Q8_1", answered("Q8_1.days", 3)),
+        next_turn("Q8_2", answered("Q8_2.duration_minutes", 60)),
+        next_turn("Q9_1", answered("Q9_1.days", 2)),
+        next_turn("Q9_2", answered("Q9_2.duration_minutes", 30)),
+        next_turn("Q10", answered("Q10.days", 2)),
+    ]
+
+
+def all_yes(questionnaire: Questionnaire) -> list[Turn]:
+    """Every item applies and is answered with one NEXT: a smoker, drinker and exerciser
+    with every disease, so the walk is the questionnaire order itself."""
+    return [*history(questionnaire, True), hepatitis("yes"), *smoker(), *drinker(), *exerciser()]
+
+
 # --- Walking a script ---------------------------------------------------------------------
 
 

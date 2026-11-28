@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from openit.domain.enablement import enablement
 from openit.domain.ports import Ports
-from openit.domain.progress import values_to_save
+from openit.domain.progress import close_filled_items, values_to_save
 from openit.domain.types import (
     Action,
     AOutput,
@@ -76,15 +76,10 @@ def apply_values(
         )
     ):
         closed.add(current)
-    closed.update(
-        item.id
-        for item in questionnaire.items
-        if all(field.key in saved for field in item.fields)
-        and enablement(item, questionnaire, saved) is Enablement.ENABLED
-    )
-    return state.model_copy(
+    applied = state.model_copy(
         update={"saved": saved, "blank_reasons": blank_reasons, "closed": frozenset(closed)}
     )
+    return close_filled_items(applied, questionnaire)
 
 
 def _reenabled(

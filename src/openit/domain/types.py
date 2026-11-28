@@ -1,7 +1,9 @@
 """Questionnaire types the framework reads. Questionnaire content lives in data, not here."""
 
+from datetime import datetime
 from enum import StrEnum
-from typing import Final
+from typing import Final, NewType
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -168,10 +170,14 @@ class PendingReask(_Frozen):
     current: str | None = None
 
 
+PatientId = NewType("PatientId", str)
+
+
 class SessionStatus(StrEnum):
     ACTIVE = "active"
     ENDED = "ended"
     ABORTED = "aborted"
+    CLOSED = "closed"
 
 
 class SessionState(_Frozen):
@@ -237,3 +243,66 @@ class TurnResult(_Frozen):
     failure: TurnFailure | None
     record: TurnRecord | None
     model_errors: tuple[ModelErrorRecord, ...]
+
+
+# --- Storage types: what the storage ports keep (phase 4 design §6) ---
+
+
+class QuestionnaireContent(_Frozen):
+    """The three questionnaire files' text, as registered."""
+
+    questionnaire_json: str
+    phrases_yaml: str
+    phrase_tables_yaml: str
+
+
+class QuestionnaireVersion(_Frozen):
+    id: int
+    url: str
+    version: str
+    title: str
+    content_hash: str
+    content: QuestionnaireContent
+    active: bool
+    registered_at: datetime
+
+
+class StoredSession(_Frozen):
+    id: UUID
+    owner_id: PatientId
+    questionnaire_version_id: int
+    state: SessionState
+    turn_count: int
+    # The turn lease: who holds the session and since when (design §15.1).
+    processing_token: UUID | None
+    processing_since: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StoredTurn(_Frozen):
+    """A successful turn. The first turn has no utterance and no A; the closing path has no B."""
+
+    session_id: UUID
+    seq: int
+    utterance: str | None
+    reply: str
+    a_input: dict[str, object] | None
+    a_output_raw: str | None
+    b_input: dict[str, object] | None
+    created_at: datetime
+
+
+class StoredModelError(_Frozen):
+    """A model-error record; `turn_seq` is the attempted turn's number (turn_count + 1)."""
+
+    session_id: UUID
+    turn_seq: int
+    kind: FailureKind
+    raw_output: str | None
+    model_input: dict[str, object]
+    detail: str | None
+    # The session state when the turn started (design §15.15).
+    session_state: dict[str, object]
+    created_at: datetime
+    id: int | None = None

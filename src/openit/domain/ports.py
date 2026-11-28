@@ -1,16 +1,26 @@
 """Ports the domain calls out through. Implementations live in openit.adapters."""
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+import builtins
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
+from uuid import UUID
 
 from openit.domain.types import (
     AInput,
     AOutput,
     FailureKind,
     ModelErrorRecord,
+    PatientId,
     Questionnaire,
+    QuestionnaireContent,
+    QuestionnaireVersion,
     SavedValue,
+    SessionState,
+    StoredModelError,
+    StoredSession,
+    StoredTurn,
     ValueOut,
 )
 
@@ -100,8 +110,8 @@ class Interpreter(Protocol):
 class CounselorError(Exception):
     """B's call failed. `kind` is SERVER_ERROR, NO_RESPONSE or TRUNCATED from the adapter,
     or TIMEOUT_AFTER_FIRST_TOKEN from an adapter-layer wrapper around the port, which
-    the application composes and which measures the 30 s budget after the first token
-    (engine design 10.1, phase 3 design 11.4)."""
+    the composition root (interfaces) wraps around the adapter and which measures the
+    30 s budget after the first token (engine design 10.1, phase 3 design 11.4)."""
 
     def __init__(self, kind: FailureKind) -> None:
         super().__init__(kind.value)
@@ -112,8 +122,8 @@ class Counselor(Protocol):
     def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
         """B's reply as text chunks; raises CounselorError on failure.
 
-        The application composes an adapter-layer wrapper around the port to time the
-        stream after its first chunk; the wrapper raises
+        The composition root (interfaces) wraps the port in an adapter-layer wrapper to
+        time the stream after its first chunk; the wrapper raises
         CounselorError(TIMEOUT_AFTER_FIRST_TOKEN) when that budget runs out.
         """
         ...
@@ -125,3 +135,177 @@ class Ports:
     counselor: Counselor
     phrase_book: PhraseBook
     questionnaire: Questionnaire
+
+
+# --- Questionnaire reading, time and the turn queue ---
+
+
+class QuestionnaireUnreadable(Exception):
+    """The questionnaire content breaks the data contract; the message names the problems."""
+
+
+@dataclass(frozen=True)
+class ReadQuestionnaire:
+    questionnaire: Questionnaire
+    phrase_book: PhraseBook
+    content_hash: str
+
+
+class QuestionnaireReader(Protocol):
+    def read(self, content: QuestionnaireContent) -> ReadQuestionnaire:
+        """The questionnaire, its phrase book and its content hash; raises
+        QuestionnaireUnreadable when the content breaks the contract."""
+        ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime:
+        """The current time, timezone-aware in UTC."""
+        ...
+
+
+class TurnSlots(Protocol):
+    """The slots for turns that may run at once (design §15.12)."""
+
+    def try_acquire(self) -> bool:
+        """Take a slot only when one is free now; never waits."""
+        ...
+
+    async def acquire(self) -> None:
+        """Wait for a slot and take it."""
+        ...
+
+    def release(self) -> None: ...
+
+
+# --- Storage (phase 4 design §6.2, §15.1, §15.2) ---
+
+
+class DuplicateTurn(Exception):
+    """A turn with the same (session_id, seq) is already stored."""
+
+
+class SessionRepository(Protocol):
+    """Sessions and their turn lease.
+
+    A lease is held while `processing_token` is set; it is stale once
+    `processing_since < stale_before`. Calls that need the token do nothing and
+    return False when the token does not match.
+    """
+
+    async def add(self, session: StoredSession) -> None: ...
+
+    async def get(self, session_id: UUID) -> StoredSession | None: ...
+
+    async def list_for(self, owner: PatientId) -> list[StoredSession]:
+        """The owner's sessions, newest `updated_at` first."""
+        ...
+
+    async def list_active(self) -> list[StoredSession]:
+        """Every session whose state is ACTIVE."""
+        ...
+
+    async def try_lock(
+        self, session_id: UUID, owner: PatientId, token: UUID, now: datetime, stale_before: datetime
+    ) -> bool:
+        """Take the lease when the owner matches, the state is ACTIVE, and there is no
+        lease or it is stale. Sets `processing_token=token`, `processing_since=now`."""
+        ...
+
+    async def refresh_lock(self, session_id: UUID, token: UUID, now: datetime) -> bool:
+        """Set `processing_since=now` when the token matches."""
+        ...
+
+    async def save_state(
+        self, session_id: UUID, token: UUID, state: SessionState, turn_count: int, now: datetime
+    ) -> bool:
+        """When the token matches: store the state and turn count, set `updated_at=now`,
+        and release the lease."""
+        ...
+
+    async def unlock(self, session_id: UUID, token: UUID) -> bool:
+        """Release the lease when the token matches."""
+        ...
+
+    async def replace_state(
+        self, session_id: UUID, state: SessionState, questionnaire_version_id: int, now: datetime
+    ) -> None:
+        """Move the session onto another questionnaire version; the lease is not checked
+        or changed."""
+        ...
+
+    async def clear_all_locks(self) -> int:
+        """Release every lease; the number released."""
+        ...
+
+    async def delete(self, session_id: UUID, stale_before: datetime) -> bool:
+        """Delete the session with its turns and model errors, unless it holds a lease
+        that is not stale. False when nothing was deleted."""
+        ...
+
+
+class TurnRepository(Protocol):
+    async def add(self, turn: StoredTurn) -> None:
+        """Raises DuplicateTurn when (session_id, seq) is already stored."""
+        ...
+
+    async def list_for(self, session_id: UUID) -> list[StoredTurn]:
+        """The session's turns in seq order."""
+        ...
+
+
+class ModelErrorRepository(Protocol):
+    async def add(self, record: StoredModelError) -> None:
+        """Store the record under a new id; the record's own id is ignored."""
+        ...
+
+    async def list(
+        self, session_id: UUID | None = None, since: datetime | None = None
+    ) -> builtins.list[StoredModelError]:
+        """Records in `created_at` order, of one session and from `since` on when given."""
+        ...
+
+    async def get(self, record_id: int) -> StoredModelError | None: ...
+
+    async def delete(self, record_id: int) -> bool: ...
+
+    async def delete_for_session(self, session_id: UUID) -> int: ...
+
+    async def purge_before(self, cutoff: datetime) -> int:
+        """Delete the records created before `cutoff`; the number deleted."""
+        ...
+
+
+class QuestionnaireRepository(Protocol):
+    async def add(self, version: QuestionnaireVersion) -> int:
+        """Store the version under a new id and return it; the version's own id is ignored."""
+        ...
+
+    async def get(self, version_id: int) -> QuestionnaireVersion | None: ...
+
+    async def get_by(self, url: str, version: str) -> QuestionnaireVersion | None: ...
+
+    async def active(self) -> QuestionnaireVersion | None: ...
+
+    async def set_active(self, version_id: int) -> None:
+        """Make this version the only active one."""
+        ...
+
+
+class UnitOfWork(Protocol):
+    """One transaction over the repositories. Writes become visible to other units of
+    work only after `commit()`; leaving `async with` without committing discards them."""
+
+    sessions: SessionRepository
+    turns: TurnRepository
+    model_errors: ModelErrorRepository
+    questionnaires: QuestionnaireRepository
+
+    async def commit(self) -> None: ...
+
+    async def __aenter__(self) -> "UnitOfWork": ...
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+
+UnitOfWorkFactory = Callable[[], UnitOfWork]

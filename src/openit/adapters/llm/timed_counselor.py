@@ -1,7 +1,8 @@
 """Counselor wrapper that ends a stream not finished in time after its first content chunk.
 
 The time before the first chunk is not measured here; that budget belongs to the
-application, which composes this wrapper around the adapter (design 11.4, Q73).
+application; the composition root (interfaces) wraps this around the adapter
+(design 11.4 as changed by phase 4 design 15.11, Q73).
 """
 
 import asyncio
@@ -42,5 +43,6 @@ class TimedCounselor:
                     deadline = loop.time() + self._after_first_token_seconds
                 yield chunk
         finally:
-            if isinstance(chunks, AsyncGenerator):
-                await chunks.aclose()
+            close = getattr(chunks, "aclose", None)
+            if close is not None:
+                await close()
