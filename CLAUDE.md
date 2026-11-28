@@ -19,6 +19,7 @@ uv sync                                         # install dependencies
 uv run pytest                                   # all tests
 uv run pytest tests/path/test_x.py::test_name   # one test
 OPENIT_VLLM_A_URL=… OPENIT_VLLM_B_URL=… uv run pytest -m e2e   # real-model tests (GPU server)
+#   optional OPENIT_VLLM_A_MODEL / OPENIT_VLLM_B_MODEL: served model names (default openit-a / openit-b)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                                     # src and tests, strict
 uv run lint-imports                             # layer dependency direction
