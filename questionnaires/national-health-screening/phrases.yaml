@@ -2,8 +2,8 @@
 #
 # Every phrase is a plain string used as written. Only a number phrase has a slot,
 # `{value}`, which takes the number (3.0 -> "3", 2.5 -> "2.5"). There are no
-# conditions, loops or calculations (correction design §3). `{{` and `}}` are literal
-# braces.
+# conditions, loops or calculations (correction design §3). In value phrases (true,
+# false, choices, number) `{{` and `}}` are literal braces; other text is verbatim.
 #
 # - questions: the official form's sentences (docs/research/national-screening-form-2026.md).
 #   A Q1/Q2 disease item is its table's sentence, a space and the disease name (§9.3).
@@ -86,7 +86,7 @@ fields:
       "yes": 예
       "no": 아니요
       unknown: 모름
-    ask: B형간염 바이러스 보유자인지
+    ask: B형간염 바이러스 보유자 여부(예, 아니요, 모름)
     ask_by_reason:
       INVALID_OPTION: 예, 아니요, 모름 중 어느 것인지
 
@@ -106,7 +106,7 @@ fields:
     ask: 현재 피우는지, 끊었는지
   "*.total_years":
     number: "총 {value}년"
-    ask: 모두 몇 년 피웠는지
+    ask: 총 몇 년인지
   "*.daily_count":
     number: "하루평균 {value}개비"
     ask: 하루 평균 몇 개비인지

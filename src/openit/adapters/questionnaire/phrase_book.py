@@ -1,7 +1,8 @@
 """The PhraseBook that looks every phrase up in the questionnaire's phrase data.
 
 The framework does no language work (Q80): it picks the data's string for a value
-and puts a number into the string's `{value}` slot, nothing more.
+and puts a number into the string's `{value}` slot, nothing more. Only value phrases
+are format strings; topic, label, question, ask, join and marker are used verbatim.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -16,8 +17,6 @@ from openit.adapters.questionnaire.phrase_models import (
 from openit.domain.ports import PhraseRenderError
 from openit.domain.questionnaire import Field, SavedValue, ValueKind, ValueOut
 
-_NUMERIC = (ValueKind.INTEGER, ValueKind.DECIMAL)
-
 
 def _number_text(number: int | float) -> str:
     """A number as text: without a decimal point when it is a whole number (3.0 -> "3"),
@@ -27,8 +26,9 @@ def _number_text(number: int | float) -> str:
     return str(number)
 
 
-def _literal(text: str) -> str:
-    """A phrase without a slot, read as a format string so `{{` reads as `{`."""
+def _without_slot(text: str) -> str:
+    """A boolean or choice value phrase: a format string with no slot, so `{{` reads
+    as `{`, like in a number phrase."""
     return text.format()
 
 
@@ -58,16 +58,16 @@ class DataPhraseBook:
     # --- item phrases ---------------------------------------------------------------
 
     def topic(self, item_id: str) -> str:
-        return _literal(self._item_phrases(item_id).topic)
+        return self._item_phrases(item_id).topic
 
     def question(self, item_id: str) -> str:
         question = self._phrases.questions.get(item_id)
         if question is None:
             raise PhraseRenderError(f"the questionnaire data has no item {item_id!r}")
-        return _literal(question)
+        return question
 
     def label(self, item_id: str) -> str:
-        return _literal(self._item_phrases(item_id).label)
+        return self._item_phrases(item_id).label
 
     # --- field phrases --------------------------------------------------------------
 
@@ -77,7 +77,7 @@ class DataPhraseBook:
             raise ValueError(f"{value.key} has no value to phrase")
         phrase = self._phrase(value.key, value.value)
         if value.approximate:
-            phrase += _literal(self._phrases.approximate_marker)
+            phrase += self._phrases.approximate_marker
         return phrase
 
     def known(self, values: Sequence[ValueOut]) -> str:
@@ -89,7 +89,7 @@ class DataPhraseBook:
         texts: list[str] = []
         for target in targets:
             phrases = self._field(target)[1]
-            texts.append(_literal(phrases.ask_by_reason.get(reason, phrases.ask)))
+            texts.append(phrases.ask_by_reason.get(reason, phrases.ask))
         return self._joined(texts)
 
     def previous(self, reason: str, targets: Sequence[str], saved: Mapping[str, SavedValue]) -> str:
@@ -131,25 +131,32 @@ class DataPhraseBook:
         return found
 
     def _phrase(self, field_key: str, value: SavedValue) -> str:
-        """The field's value phrase without the approximate marker."""
+        """The field's value phrase without the approximate marker.
+
+        The loader made sure the field has a phrase for every value of its kind, so
+        only a value that does not fit the field fails here: TypeError for the wrong
+        kind, ValueError for a code the field does not offer. Neither is Q64.
+        """
         field, phrases = self._field(field_key)
-        text: str | None = None
-        if field.kind is ValueKind.BOOLEAN and isinstance(value, bool):
-            text = phrases.true if value else phrases.false
-        elif field.kind is ValueKind.CHOICE and isinstance(value, str):
-            text = phrases.choices.get(value)
-        elif (
-            field.kind in _NUMERIC
-            and isinstance(value, int | float)
-            and not isinstance(value, bool)
-            and phrases.number is not None
-        ):
-            return phrases.number.format(**{VALUE_SLOT: _number_text(value)})
+        text: str | None
+        match field.kind:
+            case ValueKind.BOOLEAN if isinstance(value, bool):
+                text = phrases.true if value else phrases.false
+            case ValueKind.CHOICE if isinstance(value, str):
+                if value not in {choice.code for choice in field.choices}:
+                    raise ValueError(f"{field_key} offers no choice {value!r}")
+                text = phrases.choices.get(value)
+            case ValueKind.INTEGER | ValueKind.DECIMAL if isinstance(
+                value, int | float
+            ) and not isinstance(value, bool):
+                if phrases.number is None:
+                    raise ValueError(f"{field_key} has no number phrase; load the data first")
+                return phrases.number.format(**{VALUE_SLOT: _number_text(value)})
+            case _:
+                raise TypeError(f"{field_key} is a {field.kind} field, not {value!r}")
         if text is None:
-            raise PhraseRenderError(
-                f"the questionnaire data has no phrase for {field_key!r} = {value!r}"
-            )
-        return _literal(text)
+            raise ValueError(f"{field_key} has no phrase for {value!r}; load the data first")
+        return _without_slot(text)
 
     def _joined(self, texts: Iterable[str]) -> str:
-        return _literal(self._phrases.join).join(texts)
+        return self._phrases.join.join(texts)

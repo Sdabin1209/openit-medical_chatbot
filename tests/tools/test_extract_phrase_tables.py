@@ -22,18 +22,10 @@ def _a_out(*targets: str, values: tuple[str, ...] = (), action: str = "NEXT") ->
     }
 
 
-def _b_in(
-    topic: str,
-    next_id: str = "Q2",
-    text: str = "next?",
-    action: str = "NEXT",
-    hold: str | None = None,
-) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "action": action,
-        "topic": topic,
-        "next": {"question_id": next_id, "text": text, "type": "NEXT"},
-    }
+def _b_in(topic: str, action: str = "NEXT", hold: str | None = None) -> dict[str, Any]:
+    """A B input with only the keys the tool reads (no `next`: the question is not
+    extracted)."""
+    row: dict[str, Any] = {"action": action, "topic": topic}
     if hold is not None:
         row["hold"] = hold
     return row
@@ -46,13 +38,11 @@ def _pair(
     targets: tuple[str, ...] = (),
     action: str = "NEXT",
     hold: str | None = None,
-    next_id: str = "Q2",
-    text: str = "next?",
 ) -> Pair:
     return Pair(
         a_input=_a_in(question_id),
         a_output=_a_out(*targets, action=action),
-        b_input=_b_in(topic, next_id, text, action, hold),
+        b_input=_b_in(topic, action, hold),
     )
 
 
@@ -73,19 +63,19 @@ def test_topic_item_rule(
     assert topic_item(a_input, a_output) == expected
 
 
-def _complete(item: str, topic: str, label: str, text: str = "ask") -> list[Pair]:
-    """Rows that give `item` a topic, a question (via a self-pointing next) and a label."""
+def _complete(item: str, topic: str, label: str) -> list[Pair]:
+    """Rows that give `item` a topic and a label."""
     fields = (f"{item}.a", f"{item}.b")
     return [
-        _pair(item, topic, next_id=item, text=text),
-        _pair(item, topic, targets=fields, action="HOLD", hold=label, next_id=item, text=text),
+        _pair(item, topic),
+        _pair(item, topic, targets=fields, action="HOLD", hold=label),
     ]
 
 
 def test_topic_and_label_per_item() -> None:
     pairs = [
-        _pair("Q3", "topic3", next_id="Q3", text="q3"),
-        _pair("Q4_1", "topic4_1", next_id="Q4_1", text="q41"),
+        _pair("Q3", "topic3"),
+        _pair("Q4_1", "topic4_1"),
         # status-only target: not a label for the whole item
         _pair("Q4_1", "topic4_1", targets=("Q4_1.status",), action="HOLD", hold="partial"),
         _pair(
@@ -99,7 +89,7 @@ def test_topic_and_label_per_item() -> None:
         _pair("Q3", "topic3", targets=("Q3.a",), action="SKIP", hold="from pair"),
     ]
     limit = {
-        **_b_in("topic3", "Q4_1", "x", action="SKIP", hold="from limit"),
+        **_b_in("topic3", action="SKIP", hold="from limit"),
         "reason": "LIMIT_REACHED",
     }
     tables = extract(pairs, [limit])
@@ -126,7 +116,7 @@ def test_conflicting_label_raises() -> None:
 
 def test_item_without_label_raises() -> None:
     with pytest.raises(ValueError, match="Q3"):
-        extract([_pair("Q3", "t", next_id="Q3")], [])
+        extract([_pair("Q3", "t")], [])
 
 
 def test_output_is_deterministic(tmp_path: Path) -> None:

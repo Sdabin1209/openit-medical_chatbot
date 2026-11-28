@@ -1,8 +1,9 @@
 """Pydantic models for phrases.yaml and phrase-tables.yaml, and key-pattern matching.
 
-Every phrase is a plain string read as a `str.format` string: `{{` and `}}` are
-literal braces, and a number phrase holds the one slot `{value}`. There are no
-conditions, loops or calculations (correction design §3).
+Every phrase is a plain string. Value phrases (true, false, choices, number) are read
+as `str.format` strings: `{{` and `}}` are literal braces, and a number phrase holds
+the one slot `{value}`. All other text (topic, label, question, ask, join, marker) is
+used verbatim. There are no conditions, loops or calculations (correction design §3).
 """
 
 import re

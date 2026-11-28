@@ -1,3 +1,4 @@
+import dataclasses
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -152,13 +153,57 @@ def test_unknown_field_raises_phrase_render_error(
 
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("Q4_1.period", "medium"), ("Q4.answer", "yes"), (SOJU, True), (SOJU, "3")],
+    [
+        ("Q4.answer", "yes"),
+        ("Q4.answer", 1),
+        (SOJU, True),
+        (SOJU, "3"),
+        ("Q4_1.period", 1),
+        ("Q4_1.period", False),
+    ],
 )
-def test_value_the_field_has_no_phrase_for_raises(
+def test_value_of_the_wrong_kind_raises_type_error(
     book: DataPhraseBook, key: str, value: SavedValue
 ) -> None:
-    with pytest.raises(PhraseRenderError):
+    # Not Q64: the data has the field; the value does not fit its kind.
+    with pytest.raises(TypeError, match=re.escape(key)):
         book.value_phrase(out(key, value))
+    with pytest.raises(TypeError):
+        book.display(key, value)
+
+
+def test_code_the_field_does_not_offer_raises_value_error(book: DataPhraseBook) -> None:
+    with pytest.raises(ValueError, match="medium"):
+        book.value_phrase(out("Q4_1.period", "medium"))
+
+
+def test_wrong_values_are_not_phrase_render_errors(book: DataPhraseBook) -> None:
+    for value in (out("Q4.answer", "yes"), out("Q4_1.period", "medium"), out(SOJU, None)):
+        with pytest.raises(Exception) as caught:
+            book.value_phrase(value)
+        assert not isinstance(caught.value, PhraseRenderError), value
+
+
+def test_item_phrases_and_asks_are_verbatim() -> None:
+    # Only value phrases are format strings; other text is returned as written.
+    files = read_questionnaire_dir(MINI)
+    files = dataclasses.replace(
+        files,
+        phrase_tables_yaml=files.phrase_tables_yaml.replace(
+            "topic: 흡연 기간", "topic: '{x} 흡연 기간 {{'"
+        ),
+        phrases_yaml=files.phrases_yaml.replace(
+            "Q4_1: 흡연 기간은 몇 년입니까?", "Q4_1: '흡연 기간은 {}년입니까?'"
+        )
+        .replace("ask: 몇 년 피웠는지", "ask: '{value}년 피웠는지 }'")
+        .replace('join: ", "', 'join: " {} "'),
+    )
+    book = DataPhraseBook(load_questionnaire(files))
+    assert book.topic("Q4_1") == "{x} 흡연 기간 {{"
+    assert book.question("Q4_1") == "흡연 기간은 {}년입니까?"
+    assert book.ask("MISSING", ["Q4_1.years", "Q4_1.period"]) == (
+        "{value}년 피웠는지 } {} 기간이 짧은지 긴지"
+    )
 
 
 def test_value_phrase_needs_a_value(book: DataPhraseBook) -> None:

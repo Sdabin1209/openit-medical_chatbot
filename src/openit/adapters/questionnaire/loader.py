@@ -148,61 +148,58 @@ class _Checker:
                 self.problem(f"fields['{pattern}']", "맞는 칸이 없다")
 
     def check_value_phrases(self, pattern: str, field: Field) -> None:
-        """The pattern's phrases have a value phrase for every value the field can take."""
+        """The pattern's phrases have a value phrase for every value the field can take,
+        and none meant for another kind of field."""
         phrases = self.phrases.fields[pattern]
         where = f"fields['{pattern}']"
-        match field.kind:
-            case ValueKind.BOOLEAN:
-                for name, text in (("true", phrases.true), ("false", phrases.false)):
-                    if text is None:
-                        self.problem(
-                            f"{where}.{name} ({field.key})", f"boolean 칸에 {name} 문구가 없다"
-                        )
-            case ValueKind.CHOICE:
-                missing = [c.code for c in field.choices if c.code not in phrases.choices]
-                if missing:
-                    self.problem(
-                        f"{where}.choices ({field.key})",
-                        f"선택지 문구가 없다: {', '.join(missing)}",
-                    )
-            case ValueKind.INTEGER | ValueKind.DECIMAL:
-                if phrases.number is None:
-                    self.problem(f"{where}.number ({field.key})", "숫자 칸에 number 문구가 없다")
+        numeric = field.kind in (ValueKind.INTEGER, ValueKind.DECIMAL)
+        given = {
+            "true": phrases.true is not None,
+            "false": phrases.false is not None,
+            "choices": bool(phrases.choices),
+            "number": phrases.number is not None,
+        }
+        allowed = {
+            "true": field.kind is ValueKind.BOOLEAN,
+            "false": field.kind is ValueKind.BOOLEAN,
+            "choices": field.kind is ValueKind.CHOICE,
+            "number": numeric,
+        }
+        for name in given:
+            if given[name] and not allowed[name]:
+                self.problem(
+                    f"{where}.{name} ({field.key})",
+                    f"{field.kind} 칸에는 {name} 문구를 쓰지 않는다",
+                )
+            elif allowed[name] and name != "choices" and not given[name]:
+                self.problem(
+                    f"{where}.{name} ({field.key})", f"{field.kind} 칸에 {name} 문구가 없다"
+                )
+        if field.kind is ValueKind.CHOICE:
+            missing = [c.code for c in field.choices if c.code not in phrases.choices]
+            if missing:
+                self.problem(
+                    f"{where}.choices ({field.key})", f"선택지 문구가 없다: {', '.join(missing)}"
+                )
 
     def check_placeholders(self) -> None:
-        """Every phrase reads as a format string; only a number phrase has a slot, and
-        it has exactly one `{value}`."""
-        fixed: list[tuple[str, str, str]] = [
-            (PHRASES_FILE, "join", self.phrases.join),
-            (PHRASES_FILE, "approximate_marker", self.phrases.approximate_marker),
-            *((PHRASES_FILE, f"questions.{k}", v) for k, v in self.phrases.questions.items()),
-        ]
-        for item_id, entry in self.tables.items.items():
-            fixed.append((TABLES_FILE, f"items.{item_id}.topic", entry.topic))
-            fixed.append((TABLES_FILE, f"items.{item_id}.label", entry.label))
+        """Value phrases read as format strings: a number phrase has exactly one
+        `{value}`, a boolean or choice phrase none. Other text is used verbatim."""
         for pattern, phrases in self.phrases.fields.items():
             where = f"fields['{pattern}']"
             for name, text in (("true", phrases.true), ("false", phrases.false)):
                 if text is not None:
-                    fixed.append((PHRASES_FILE, f"{where}.{name}", text))
-            fixed.extend(
-                (PHRASES_FILE, f"{where}.choices.{k}", v) for k, v in phrases.choices.items()
-            )
-            fixed.append((PHRASES_FILE, f"{where}.ask", phrases.ask))
-            fixed.extend(
-                (PHRASES_FILE, f"{where}.ask_by_reason.{k}", v)
-                for k, v in phrases.ask_by_reason.items()
-            )
+                    self.check_slots(f"{where}.{name}", text, slots=0)
+            for code, text in phrases.choices.items():
+                self.check_slots(f"{where}.choices.{code}", text, slots=0)
             if phrases.number is not None:
-                self.check_slots(PHRASES_FILE, f"{where}.number", phrases.number, slots=1)
-        for file, location, text in fixed:
-            self.check_slots(file, location, text, slots=0)
+                self.check_slots(f"{where}.number", phrases.number, slots=1)
 
-    def check_slots(self, file: str, location: str, text: str, *, slots: int) -> None:
+    def check_slots(self, location: str, text: str, *, slots: int) -> None:
         try:
             parsed = list(Formatter().parse(text))
         except ValueError as error:
-            self.problem(location, f"자리표를 읽을 수 없다: {error}", file)
+            self.problem(location, f"자리표를 읽을 수 없다: {error}")
             return
         found = 0
         for _literal, name, spec, conversion in parsed:
@@ -211,7 +208,7 @@ class _Checker:
             if name != VALUE_SLOT or spec or conversion is not None:
                 written = "{" + name + (f"!{conversion}" if conversion else "")
                 written += (f":{spec}" if spec else "") + "}"
-                self.problem(location, f"자리표는 {{{VALUE_SLOT}}}만 쓸 수 있다: {written}", file)
+                self.problem(location, f"자리표는 {{{VALUE_SLOT}}}만 쓸 수 있다: {written}")
                 return
             found += 1
         if found != slots:
@@ -219,7 +216,7 @@ class _Checker:
                 message = f"number 문구에는 {{{VALUE_SLOT}}}가 하나 있어야 한다({found}개)"
             else:
                 message = f"{{{VALUE_SLOT}}}는 number 문구에만 쓸 수 있다"
-            self.problem(location, message, file)
+            self.problem(location, message)
 
 
 def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:

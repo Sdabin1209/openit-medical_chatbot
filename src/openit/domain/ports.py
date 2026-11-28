@@ -7,8 +7,7 @@ from openit.domain.questionnaire import SavedValue, ValueOut
 
 
 class PhraseRenderError(Exception):
-    """The questionnaire data has no such item or field, or no phrase for the value,
-    so the phrase cannot be built (Q64)."""
+    """The item or field is missing from the questionnaire data (Q64)."""
 
 
 class PhraseBook(Protocol):
@@ -16,7 +15,9 @@ class PhraseBook(Protocol):
 
     Phrases are the data's strings as written; a number goes into its phrase's one
     `{value}` slot. Every method raises PhraseRenderError for an item or field key
-    the data does not have.
+    the data does not have. A value that does not fit its field is the caller's
+    error, not Q64: TypeError for the wrong kind, ValueError for None or a code the
+    field does not offer.
     """
 
     def topic(self, item_id: str) -> str: ...
@@ -27,7 +28,7 @@ class PhraseBook(Protocol):
 
     def value_phrase(self, value: ValueOut) -> str:
         """The field's phrase for the value, with the data's approximate marker after
-        it when the value is approximate. Raises ValueError for a value of None."""
+        it when the value is approximate."""
         ...
 
     def known(self, values: Sequence[ValueOut]) -> str:

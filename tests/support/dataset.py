@@ -3,7 +3,7 @@
 The dataset lives outside version control, so its location comes only from the
 environment (requirements §14). Tests skip when it is not configured, but fail
 loudly when it is configured wrongly or incompletely, so a silently skipped
-reproduction test cannot pass for a run that never happened.
+dataset test cannot pass for a run that never happened.
 """
 
 from collections.abc import Mapping

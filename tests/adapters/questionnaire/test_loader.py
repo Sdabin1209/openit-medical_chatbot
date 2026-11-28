@@ -230,27 +230,61 @@ def test_number_phrase_needs_exactly_one_value() -> None:
 @pytest.mark.parametrize(
     ("old", "new", "location"),
     [
-        ("ask: 담배를 피우는지", "ask: 담배를 {value}번 피우는지", "fields['*.answer'].ask"),
         ('"true": 피움', '"true": "{value}"', "fields['*.answer'].true"),
+        ('"false": 안 피움', '"false": "{x}"', "fields['*.answer'].false"),
         ("      short: 짧음", "      short: 짧음{", "fields['*.period'].choices.short"),
-        (
-            "VAGUE_QUANTITY: 기간을 하나로",
-            "VAGUE_QUANTITY: '{x}'",
-            "fields['*.period'].ask_by_reason.VAGUE_QUANTITY",
-        ),
-        ('join: ", "', 'join: "{value}"', "join"),
-        ("approximate_marker: 쯤", "approximate_marker: '{'", "approximate_marker"),
-        ("  Q4: 현재 담배를", "  Q4: 현재 {value} 담배를", "questions.Q4"),
     ],
 )
-def test_placeholder_outside_number_rejected(old: str, new: str, location: str) -> None:
+def test_placeholder_in_a_boolean_or_choice_phrase_rejected(
+    old: str, new: str, location: str
+) -> None:
     message = reject(with_phrases(old, new))
     assert f"phrases.yaml: {location}" in message
 
 
-def test_placeholder_in_tables_rejected() -> None:
-    message = reject(with_tables("topic: 흡연 기간", "topic: '{value} 기간'"))
-    assert "phrase-tables.yaml: items.Q4_1.topic" in message
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("topic: 흡연 기간", "topic: '{x} 기간'"),
+        ("label: 흡연 여부", "label: '흡연 {'"),
+    ],
+)
+def test_braces_in_tool_written_text_load(old: str, new: str) -> None:
+    # Topic and label are returned verbatim, so a brace in them is plain text.
+    load_questionnaire(with_tables(old, new))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("ask: 담배를 피우는지", "ask: 담배를 {value}번 피우는지"),
+        ("VAGUE_QUANTITY: 기간을 하나로", "VAGUE_QUANTITY: '{x}'"),
+        ('join: ", "', 'join: "{value}"'),
+        ("approximate_marker: 쯤", "approximate_marker: '{'"),
+        ("  Q4: 현재 담배를", "  Q4: 현재 {value} 담배를"),
+    ],
+)
+def test_braces_outside_value_phrases_load(old: str, new: str) -> None:
+    load_questionnaire(with_phrases(old, new))
+
+
+@pytest.mark.parametrize(
+    ("pattern", "extra", "kind", "location"),
+    [
+        ("*.period", 'number: "{value}"', "choice", "number (Q4_1.period)"),
+        ("*.answer", 'number: "{value}"', "boolean", "number (Q4.answer)"),
+        ("*.years", '"true": 예', "integer", "true (Q4_1.years)"),
+        ("*.period", '"false": 아니요', "choice", "false (Q4_1.period)"),
+        ("*.answer", "choices: {a: b}", "boolean", "choices (Q4.answer)"),
+        ("Q7_1.amount", "choices: {a: b}", "decimal", "choices (Q7_1.amount)"),
+    ],
+)
+def test_phrase_of_another_kind_rejected(
+    pattern: str, extra: str, kind: str, location: str
+) -> None:
+    message = reject(with_phrases(f'  "{pattern}":\n', f'  "{pattern}":\n    {extra}\n'))
+    assert f"phrases.yaml: fields['{pattern}'].{location}" in message
+    assert kind in message
 
 
 def test_escaped_braces_load() -> None:

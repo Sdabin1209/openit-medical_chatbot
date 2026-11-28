@@ -5,6 +5,7 @@ Dataset-backed tests read the training data through OPENIT_DATASET_DIR.
 """
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
@@ -221,6 +222,40 @@ def test_questions_are_official_form_sentences(loaded: LoadedQuestionnaire) -> N
     assert loaded.phrases.questions == expected
 
 
+# The brief's mandated examples, which the training data happens to share.
+MANDATED_PHRASES = frozenset({"진단 받음", "진단 안 받음", "진단을 받은 적이 있는지"})
+# The brief's beverage example "소주 {value}", which every beverage follows (§9.7).
+# "끊은 지 {value}년" is the form's own blank, "끊은 지 ( )년" (4-1 and 5-1, Q81).
+MANDATED_NUMBER_PHRASES = frozenset(
+    {
+        *(f"{name} {{value}}" for name in ("소주", "맥주", "양주", "막걸리", "와인")),
+        "끊은 지 {value}년",
+    }
+)
+TRAINING_PHRASE_KEYS = ("topic", "hold", "known", "ask", "previous", "current")
+
+
+def _fixed_phrases(loaded: LoadedQuestionnaire) -> dict[str, str]:
+    """Every value and ask phrase without a slot, by location."""
+    found: dict[str, str] = {}
+    for pattern, phrases in loaded.phrases.fields.items():
+        where = f"fields['{pattern}']"
+        for name, text in (("true", phrases.true), ("false", phrases.false)):
+            if text is not None:
+                found[f"{where}.{name}"] = text
+        found.update({f"{where}.choices.{k}": v for k, v in phrases.choices.items()})
+        found[f"{where}.ask"] = phrases.ask
+        found.update({f"{where}.ask_by_reason.{k}": v for k, v in phrases.ask_by_reason.items()})
+    return found
+
+
+def test_phrases_do_not_copy_topics_or_labels(loaded: LoadedQuestionnaire) -> None:
+    # Topic and label are training strings the tool copies; the hand-written phrases
+    # come from the form instead (Q81, correction design §2).
+    copied = {text for entry in loaded.tables.items.values() for text in (entry.topic, entry.label)}
+    assert {k: v for k, v in _fixed_phrases(loaded).items() if v in copied} == {}
+
+
 def test_form_choices(loaded: LoadedQuestionnaire) -> None:
     actual = {
         field.key: tuple(choice.display for choice in field.choices)
@@ -300,6 +335,42 @@ def test_training_codes_are_in_questionnaire(
         for kind in seen:
             assert fields[key].kind in _FITTING_KINDS[kind], (key, kind)
         assert codes.get(key, set()) <= {choice.code for choice in fields[key].choices}, key
+
+
+@pytest.mark.dataset
+@pytest.mark.parametrize("split", SPLITS)
+def test_phrases_do_not_copy_training_phrases(
+    dataset_dir: Path, loaded: LoadedQuestionnaire, split: str
+) -> None:
+    """No hand-written value or ask phrase is a training B-input phrase, whole or one
+    of its ", "-joined parts, except the brief's mandated examples (Q81)."""
+    training: set[str] = set()
+    with (dataset_dir / f"lora_b_{split}.jsonl").open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            b_input = json.loads(json.loads(line)["messages"][1]["content"])
+            for key in TRAINING_PHRASE_KEYS:
+                text = b_input.get(key)
+                if isinstance(text, str):
+                    training.add(text)
+                    training.update(text.split(", "))
+    assert training
+    copied = {
+        location: text
+        for location, text in _fixed_phrases(loaded).items()
+        if text in training and text not in MANDATED_PHRASES
+    }
+    # A number phrase copies a training phrase if some number in its slot gives one.
+    for pattern, phrases in loaded.phrases.fields.items():
+        if phrases.number is None or phrases.number in MANDATED_NUMBER_PHRASES:
+            continue
+        before, _, after = phrases.number.partition("{value}")
+        shape = re.compile(re.escape(before) + r"\d+(?:\.\d+)?" + re.escape(after))
+        hits = sorted(text for text in training if shape.fullmatch(text))
+        if hits:
+            copied[f"fields['{pattern}'].number"] = f"{phrases.number} ~ {hits[0]}"
+    assert copied == {}
 
 
 @pytest.mark.dataset
