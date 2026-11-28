@@ -8,7 +8,8 @@ they build is compared with the training B input by key set, the kind of content
 each key, `action`, `reason` and `next.type`. A differing row must fall in one of the
 two categories design 10.3 allows; anything else fails with counts and examples. The
 A input the engine builds from the same snapshot is compared with the training A input
-by key set and state entry form (`status` code, `value` kind).
+by key set, state key set and state entry form (`status` code, `value` kind); the one
+allowed difference is a state key missing because the sample lacks the branch parent.
 
 Run one split per invocation (global constraints), for example:
     OPENIT_DATASET_DIR=NoneCommit/openit-dataset1118 uv run pytest -m dataset \
@@ -42,6 +43,7 @@ from openit.domain.types import (
     Action,
     AOutput,
     AValue,
+    Enablement,
     PendingReask,
     Questionnaire,
     SavedValue,
@@ -52,8 +54,9 @@ from tests.domain.turn.fakes import load_national
 SPLITS: Final = ("train", "val", "test")
 # The snapshot cannot know the ask the previous turn sent; only its kind is compared.
 PREVIOUS_ASK: Final = "(the previous turn's ask)"
-# What a one-turn sample cannot carry: the previous turn's CONFIRM (design 10.3 (a)).
-PREVIOUS_TURN_KEYS: Final = frozenset({"previous", "current"})
+# The keys a REDIRECT carries from the previous turn's CONFIRM, which a one-turn sample
+# cannot rebuild (design 10.3 (a)).
+CARRIED_KEYS: Final = frozenset({"ask", "previous", "current"})
 # The item a B-only limit-skip row skipped, from its scenario ID.
 _LIMIT_ID = re.compile(r"^c_(?P<item>.+?)_P\d+_limit_skip_")
 # The statuses A gives the targets of a re-ask; the sample shows them with no value.
@@ -198,16 +201,23 @@ def _category(
     differences: frozenset[str],
     training: Mapping[str, Any],
     a_output: Mapping[str, Any],
+    snapshot: SessionState,
     engine_next: str,
 ) -> str | None:
     """The design 10.3 category that explains `differences`, or None.
 
-    (a) A REDIRECT after a CONFIRM: only `previous` and `current` are missing, since
-        they come from the turn before. (b) Only `next.type` differs, the training
-        type follows the training next_item and ours follows the Q79 rule (Q75).
+    (a) A REDIRECT after a CONFIRM: the training B input has all of `ask`, `previous`
+        and `current`, the snapshot has no pending re-ask for the item, and those three
+        missing keys are the only differences. (b) Only `next.type` differs, the
+        training type follows the training next_item and ours follows the Q79 rule (Q75).
     """
     action = training["action"]
-    if action == Action.REDIRECT and differences <= {f"missing {k}" for k in PREVIOUS_TURN_KEYS}:
+    if (
+        action == Action.REDIRECT
+        and training.keys() >= CARRIED_KEYS
+        and (snapshot.pending is None or snapshot.pending.item_id != engine_next)
+        and differences == {f"missing {key}" for key in CARRIED_KEYS}
+    ):
         return "a"
     by_training = _next_type(action, a_output["next_item"])
     by_q79 = _next_type(action, engine_next)
@@ -222,9 +232,8 @@ def _category(
 class _Tally:
     """Row counts by outcome, and up to five examples of each kind of unexplained row."""
 
-    def __init__(self, title: str, outside: str = "outside the categories") -> None:
+    def __init__(self, title: str) -> None:
         self.title = title
-        self.outside_label = outside
         self.counts: Counter[str] = Counter()
         self.outside: Counter[str] = Counter()
         self.examples: defaultdict[str, list[str]] = defaultdict(list)
@@ -233,7 +242,7 @@ class _Tally:
         self.counts[outcome] += 1
 
     def add_outside(self, kind: str, scenario_id: str) -> None:
-        self.counts[self.outside_label] += 1
+        self.counts["outside the categories"] += 1
         self.outside[kind] += 1
         if len(self.examples[kind]) < _EXAMPLES:
             self.examples[kind].append(scenario_id)
@@ -241,7 +250,7 @@ class _Tally:
     def report(self) -> str:
         lines = [self.title, *(f"  {name}: {n}" for name, n in sorted(self.counts.items()))]
         for kind, count in sorted(self.outside.items()):
-            lines.append(f"  {self.outside_label} [{count}] {kind}")
+            lines.append(f"  outside the categories [{count}] {kind}")
             lines.extend(f"    {scenario_id}" for scenario_id in self.examples[kind])
         return "\n".join(lines)
 
@@ -327,7 +336,7 @@ def test_b_input_shape_matches_training(
             if not differences:
                 tally.add("pair, same shape")
                 continue
-            category = _category(differences, training, a_output, engine_next)
+            category = _category(differences, training, a_output, snapshot, engine_next)
             if category is None:
                 tally.add_outside(f"{action}: {'; '.join(sorted(differences))}", scenario_id)
             else:
@@ -366,19 +375,36 @@ def _a_shape(a_input: Mapping[str, Any]) -> tuple[frozenset[str], dict[str, tupl
 
 
 def _missing_state(
-    keys: Iterable[str], snapshot: SessionState, questionnaire: Questionnaire
-) -> list[str]:
-    """The training state keys ours lacks, by item, with the item's enablement in the
-    snapshot: a branch parent the sample does not show leaves its child not applicable."""
+    keys: Iterable[str],
+    training_state: Mapping[str, object],
+    snapshot: SessionState,
+    questionnaire: Questionnaire,
+) -> tuple[list[str], list[str]]:
+    """The training state keys ours lacks, by item, split into those of design 10.3's
+    A-side category and the rest.
+
+    The category: the key's item is PARENT_UNANSWERED in the snapshot and none of its
+    enable-condition fields is in the training state. The sample does not show the
+    branch parent, so the snapshot cannot apply the branch child (one-turn samples).
+    """
     by_item: defaultdict[str, list[str]] = defaultdict(list)
     for key in keys:
         by_item[questionnaire.item_of(key).id].append(key)
-    return [
-        f"missing state of {item_id} "
-        f"({enablement(questionnaire.item(item_id), questionnaire, snapshot.saved)} "
-        f"in the snapshot): {', '.join(sorted(item_keys))}"
-        for item_id, item_keys in sorted(by_item.items())
-    ]
+    lacking_parent: list[str] = []
+    other: list[str] = []
+    for item_id, item_keys in sorted(by_item.items()):
+        item = questionnaire.item(item_id)
+        state = enablement(item, questionnaire, snapshot.saved)
+        description = f"missing state of {item_id} ({state} in the snapshot): " + ", ".join(
+            sorted(item_keys)
+        )
+        if state is Enablement.PARENT_UNANSWERED and not any(
+            condition.field_key in training_state for condition in item.conditions
+        ):
+            lacking_parent.append(description)
+        else:
+            other.append(description)
+    return lacking_parent, other
 
 
 @pytest.mark.dataset
@@ -390,9 +416,10 @@ def test_a_input_shape_matches_training(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The A input the engine builds from each training row's snapshot has the training
-    A input's key set and state entry forms (`status` code, `value` kind)."""
+    A input's key set, state key set and state entry forms (`status` code, `value`
+    kind), except state keys missing because the sample lacks the branch parent."""
     questionnaire = loaded.questionnaire
-    tally = _Tally(f"A input shape, {split}", outside="different shape")
+    tally = _Tally(f"A input shape, {split}")
 
     for scenario_id, training, _ in _a_rows(dataset_dir, split):
         snapshot = _snapshot(training, questionnaire)
@@ -402,9 +429,10 @@ def test_a_input_shape_matches_training(
         found: list[str] = []
         if ours_keys != training_keys:
             found.append(f"keys {sorted(ours_keys)} for {sorted(training_keys)}")
-        found.extend(
-            _missing_state(training_state.keys() - ours_state.keys(), snapshot, questionnaire)
+        lacking_parent, other_missing = _missing_state(
+            training_state.keys() - ours_state.keys(), training_state, snapshot, questionnaire
         )
+        found.extend(other_missing)
         found.extend(f"extra state {k}" for k in sorted(ours_state.keys() - training_state.keys()))
         found.extend(
             f"state {k}: {ours_state[k]} for {training_state[k]}"
@@ -412,7 +440,10 @@ def test_a_input_shape_matches_training(
             if ours_state[k] != training_state[k]
         )
         if found:
-            tally.add_outside(f"{training['question_id']}: {'; '.join(found)}", scenario_id)
+            explained = "; ".join([*found, *lacking_parent])
+            tally.add_outside(f"{training['question_id']}: {explained}", scenario_id)
+        elif lacking_parent:
+            tally.add("category: branch parent not in the sample")
         else:
             tally.add("same shape")
 
