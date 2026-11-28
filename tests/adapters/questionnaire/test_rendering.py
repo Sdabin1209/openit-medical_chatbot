@@ -325,5 +325,5 @@ def test_sandbox_blocks_attribute_escape() -> None:
     )
     with pytest.raises(QuestionnaireContractError) as caught:
         load_questionnaire(bad)
-    assert "SecurityError" in str(caught.value)
+    assert "보안" in str(caught.value)
     assert "fields['*.years'].render" in str(caught.value)

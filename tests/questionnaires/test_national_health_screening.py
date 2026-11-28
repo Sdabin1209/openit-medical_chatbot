@@ -4,6 +4,7 @@ The directory is found inside the repo, so no external path is involved (§14).
 Dataset-backed tests read the training data through OPENIT_DATASET_DIR.
 """
 
+import dataclasses
 import json
 from collections import defaultdict
 from collections.abc import Iterator
@@ -18,7 +19,12 @@ from openit.adapters.questionnaire import (
     load_questionnaire,
     read_questionnaire_dir,
 )
-from openit.adapters.questionnaire.loader import TABLES_FILE, LoadedQuestionnaire
+from openit.adapters.questionnaire.errors import QuestionnaireContractError
+from openit.adapters.questionnaire.loader import (
+    TABLES_FILE,
+    LoadedQuestionnaire,
+    QuestionnaireFiles,
+)
 from openit.domain.questionnaire import (
     EnableBehavior,
     EnableCondition,
@@ -131,6 +137,67 @@ def test_items_carry_their_reference_items(loaded: LoadedQuestionnaire) -> None:
 def test_form_wording(loaded: LoadedQuestionnaire) -> None:
     actual = tuple((item.id, item.prefix, item.text) for item in loaded.questionnaire.items)
     assert actual == EXPECTED_ITEMS
+
+
+# --- load check on mutated real data -------------------------------------------------
+# Each of these loaded once and then failed at runtime (final review C1).
+
+
+def _mutated_phrases(old: str, new: str) -> QuestionnaireFiles:
+    files = read_questionnaire_dir(DIRECTORY)
+    assert files.phrases_yaml.count(old) == 1, old
+    return dataclasses.replace(files, phrases_yaml=files.phrases_yaml.replace(old, new))
+
+
+def _rejected(files: QuestionnaireFiles) -> str:
+    with pytest.raises(QuestionnaireContractError) as caught:
+        load_questionnaire(files)
+    return str(caught.value)
+
+
+def test_typo_in_an_untaken_branch_rejected() -> None:
+    message = _rejected(
+        _mutated_phrases(
+            """render: '{{ "진단 받음" if value else "진단 안 받음" }}'""",
+            """render: '{{ "진단 받음" if value else valeu }}'""",
+        )
+    )
+    assert "fields['Q1.*.diagnosed'].render" in message
+    assert "valeu" in message
+
+
+def test_choice_key_typo_rejected() -> None:
+    message = _rejected(
+        _mutated_phrases(
+            '{"current": "지금 피움", "former": "끊음"}',
+            '{"current": "지금 피움", "formr": "끊음"}',
+        )
+    )
+    assert "fields['Q4_1.status'].render" in message
+    assert "former" in message
+
+
+def test_sandbox_escape_in_an_untaken_branch_rejected() -> None:
+    message = _rejected(
+        _mutated_phrases(
+            """render: '{{ "5갑 넘게 피운 적 있음" if value else "피운 적 없음" }}'""",
+            """render: '{{ "x" if value else "".__class__.__mro__ }}'""",
+        )
+    )
+    assert "fields['Q4.answer'].render" in message
+    assert "보안" in message
+    assert "__class__" in message
+
+
+def test_item_attribute_typo_in_an_else_branch_rejected() -> None:
+    message = _rejected(
+        _mutated_phrases(
+            """render: '{{ "지금 약 먹음" if value else "지금 약 안 먹음" }}'""",
+            """render: '{{ "지금 약 먹음" if value else item.lable }}'""",
+        )
+    )
+    assert "fields['Q1.*.on_medication'].render" in message
+    assert "lable" in message
 
 
 # --- training data ------------------------------------------------------------------

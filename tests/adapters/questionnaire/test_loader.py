@@ -209,3 +209,189 @@ def test_template_failing_only_when_approximate_rejected() -> None:
     )
     assert "fields['*.years'].render" in message
     assert "nope" in message
+
+
+# --- static and AST checks ---------------------------------------------------------
+
+
+def test_undeclared_name_in_an_untaken_branch_rejected() -> None:
+    message = reject(
+        with_phrases('render: "{{ n | num }}년"', 'render: "{{ n | num if true else nope }}년"')
+    )
+    assert "fields['*.years'].render (Q4_1.years)" in message
+    assert "틀 문맥에 없는 이름" in message
+    assert "nope" in message
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["n.__class__", "n['__class__']", "n | attr('__class__')", "n._private"],
+)
+def test_underscore_attribute_rejected_as_a_sandbox_problem(expression: str) -> None:
+    message = reject(
+        with_phrases(
+            'render: "{{ n | num }}년"', f'render: "{{{{ n | num if true else {expression} }}}}년"'
+        )
+    )
+    assert "fields['*.years'].render (Q4_1.years)" in message
+    assert "샌드박스" in message
+    assert "보안" in message
+
+
+def test_item_attribute_other_than_label_or_vars_rejected() -> None:
+    message = reject(
+        with_phrases(
+            'render: \'{{ "담배를 피움" if value else "담배를 피우지 않음" }}\'',
+            "render: '{{ \"담배를 피움\" if true else item.lable }}'",
+        )
+    )
+    assert "fields['*.answer'].render (Q4.answer)" in message
+    assert "'lable'" in message
+
+
+def test_item_vars_name_missing_for_the_item_rejected() -> None:
+    message = reject(with_phrases("{{ item.vars.thing | josa", "{{ item.vars.nothing | josa"))
+    assert "fields['*.years'].ask['MISSING|UNCLEAR_TARGET'] (Q4_1.years)" in message
+    assert "'nothing'" in message
+
+
+def test_values_name_not_in_the_item_rejected() -> None:
+    message = reject(with_phrases("else values.years ~ '년'", "else values.yeras ~ '년'"))
+    assert "fields['*.period'].ask['VAGUE_QUANTITY'] (Q4_1.period)" in message
+    assert "'yeras'" in message
+
+
+@pytest.mark.parametrize(("expression", "what"), [("n | nmu", "필터"), ("n is nmu", "test")])
+def test_unknown_filter_or_test_in_an_untaken_branch_rejected(expression: str, what: str) -> None:
+    message = reject(
+        with_phrases(
+            'render: "{{ n | num }}년"', f'render: "{{{{ n | num if true else {expression} }}}}년"'
+        )
+    )
+    assert what in message
+    assert "nmu" in message
+
+
+# --- sample grid -------------------------------------------------------------------
+
+PERIOD_RENDER = '{{ {"short": "짧게", "long": "길게"}[value] }}'
+
+
+def test_every_choice_code_is_sampled() -> None:
+    message = reject(with_phrases(PERIOD_RENDER, '{{ {"short": "짧게", "lng": "길게"}[value] }}'))
+    assert "fields['*.period'].render (Q4_1.period)" in message
+    assert "'long'" in message
+
+
+def test_boolean_false_is_sampled() -> None:
+    message = reject(
+        with_phrases(
+            'render: \'{{ "담배를 피움" if value else "담배를 피우지 않음" }}\'',
+            "render: '{{ \"담배를 피움\" if value else none | num }}'",
+        )
+    )
+    assert "fields['*.answer'].render (Q4.answer)" in message
+    assert "value=False" in message
+
+
+@pytest.mark.parametrize("failing", ["0", "2"])
+def test_integer_samples(failing: str) -> None:
+    message = reject(
+        with_phrases(
+            'render: "{{ n | num }}년"',
+            f'render: "{{{{ none | num if n == {failing} else n | num }}}}년"',
+        )
+    )
+    assert "fields['*.years'].render (Q4_1.years)" in message
+    assert f"value={failing}" in message
+
+
+@pytest.mark.parametrize("failing", ["0", "0.5", "3", "2.5"])
+def test_decimal_samples(failing: str) -> None:
+    message = reject(
+        with_phrases(
+            'display: "{{ beverage }} {{ n | num }}"\n    pair: unit\n    pair_from_saved',
+            f'display: "{{{{ none | num if n == {failing} else n }}}}"\n'
+            "    pair: unit\n    pair_from_saved",
+        )
+    )
+    assert "fields['Q7_1[*].amount'].display (Q7_1[soju].amount)" in message
+    assert f"value={failing}" in message
+
+
+def test_every_pair_code_is_sampled() -> None:
+    message = reject(
+        with_phrases(
+            "{{ unit_name if pair is not none else '' }}{{ ' (단위는",
+            "{{ {'glass': '잔'}[pair] if pair is not none else '' }}{{ ' (단위는",
+        )
+    )
+    assert "fields['Q7_1[*].amount'].render (Q7_1[soju].amount)" in message
+    assert "pair='bottle'" in message
+
+
+def test_absent_values_are_sampled_for_render() -> None:
+    message = reject(with_phrases(PERIOD_RENDER, PERIOD_RENDER + "{{ values.years | num }}"))
+    assert "fields['*.period'].render (Q4_1.period)" in message
+    assert "values=없음" in message
+
+
+def test_ask_must_render_when_every_other_value_is_present() -> None:
+    message = reject(
+        with_phrases('UNCLEAR_TARGET: "기간이 짧은지 긴지"', 'UNCLEAR_TARGET: "{{ none | num }}"')
+    )
+    assert "fields['*.period'].ask['UNCLEAR_TARGET'] (Q4_1.period)" in message
+
+
+def test_ask_needing_another_fields_value_loads() -> None:
+    # The unit ask reads this turn's amount; without it the ask is unbuildable (None),
+    # which is not a load error.
+    loaded = load_questionnaire(mini())
+    assert "values.amount" in loaded.phrases.fields["Q7_1[*].unit"].ask["MISSING"]
+
+
+def test_ask_set_checked_for_every_matched_field() -> None:
+    message = reject(
+        with_phrases('text: "{{ beverage }}을 몇 잔 드십니까?"', 'text: "{{ values.unit }}"')
+    )
+    assert "ask_sets[0].text (Q7_1[soju].unit)" in message
+    assert "(Q7_1[soju].amount)" not in message
+
+
+def test_hold_override_checked_for_every_matched_field() -> None:
+    message = reject(
+        with_phrases(
+            '    - fields: ["Q7_1[*].amount"]\n      text: "{{ beverage }} 양은 보류합니다."',
+            '    - fields: ["Q7_1[*].amount", "Q7_1[*].unit"]\n      text: "{{ values.unit }}"',
+        )
+    )
+    assert "hold_overrides.Q7_1[0].text (Q7_1[soju].unit)" in message
+
+
+def test_hold_override_field_of_another_item_rejected() -> None:
+    message = reject(
+        with_phrases('    - fields: ["Q7_1[*].amount"]', '    - fields: ["Q7_2[*].amount"]')
+    )
+    assert "hold_overrides.Q7_1[0].fields" in message
+    assert "Q7_2[soju].amount" in message
+    assert "문항에 속하지 않는다" in message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "location"),
+    [
+        ('join: ", "', 'join: "{{ beverage }}"', "join"),
+        ('item_prefix: "{{ item.label }}: "', 'item_prefix: "{{ item.lable }}: "', "item_prefix"),
+        ('prefix: "평소 "', 'prefix: "평소 {{ unit_name }} "', "confirm_previous[0].prefix"),
+    ],
+)
+def test_global_templates_checked(old: str, new: str, location: str) -> None:
+    message = reject(with_phrases(old, new))
+    assert f"phrases.yaml: {location} (" in message
+
+
+def test_confirm_prefix_rendered_with_the_compared_fields() -> None:
+    # The prefix runs in the context of the compared fields (Q7_1[*]), which have
+    # a beverage.
+    files = with_phrases('prefix: "평소 "', 'prefix: "평소 {{ beverage }} "')
+    assert load_questionnaire(files).phrases.confirm_previous[0].prefix == "평소 {{ beverage }} "

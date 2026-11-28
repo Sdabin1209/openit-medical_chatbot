@@ -4,9 +4,12 @@ The same context builder serves the load-time sample render and the runtime rend
 so a template that passes the load check finds the same names at runtime.
 """
 
+import dataclasses
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 from jinja2 import StrictUndefined, Template, TemplateError, UndefinedError
@@ -50,17 +53,23 @@ class TemplateItem:
     vars: Mapping[str, str]
 
 
-def sample_value(field: Field) -> bool | int | float | str | None:
-    """A representative value for a field kind; None for an unusable choice list."""
+# The attributes a template may read from `item`.
+TEMPLATE_ITEM_ATTRIBUTES = frozenset(f.name for f in dataclasses.fields(TemplateItem))
+
+
+def sample_values(field: Field) -> tuple[SavedValue, ...]:
+    """Values of the field's kind that a load check renders, representative first:
+    both booleans, every choice code, and 0, 0.5, an integer and x.5 where the kind
+    allows them."""
     match field.kind:
         case ValueKind.BOOLEAN:
-            return True
+            return (True, False)
         case ValueKind.INTEGER:
-            return 2
+            return (2, 0)
         case ValueKind.DECIMAL:
-            return 2.5
+            return (2.5, 0, 0.5, 3)
         case ValueKind.CHOICE:
-            return field.choices[0].code if field.choices else None
+            return tuple(choice.code for choice in field.choices)
 
 
 def field_rule(phrases: Phrases, field_key: str) -> FieldRule | None:
@@ -161,33 +170,79 @@ def template_context(
     return context
 
 
-def sample_context(
+class TemplateRole(Enum):
+    """How the runtime renders a template, which decides the contexts it can meet."""
+
+    RENDER = "render"  # known, current, previous: the value is present
+    DISPLAY = "display"  # display: the value alone
+    ASK = "ask"  # ask and ask sets: the value may be absent
+    HOLD = "hold"  # hold overrides: no value
+
+
+@dataclass(frozen=True)
+class SamplePoint:
+    context: dict[str, Any]
+    # Every other field the context can carry (pair and values) has a value.
+    complete: bool
+    description: str
+
+
+def sample_points(
     field: Field,
     item: Item,
     questionnaire: Questionnaire,
     phrases: Phrases,
     tables: PhraseTables,
-    *,
-    with_pair: bool = True,
-    approximate: bool = False,
-) -> dict[str, Any]:
-    """The template context filled with kind-representative samples.
+    role: TemplateRole,
+) -> list[SamplePoint]:
+    """The template contexts a load check renders for `field` in `role`.
 
-    With `with_pair=False` the paired value is None, as when the turn carries no partner.
+    Every combination the runtime can pass for the role: each sample value (and None
+    where the role allows an absent value), each sample of the paired field and None,
+    both ways of `approximate`, and the item's other values present and absent.
     """
+    samples = sample_values(field)
     partner = partner_key(field.key, field_rule(phrases, field.key), questionnaire)
-    pair = sample_value(questionnaire.field(partner)) if partner and with_pair else None
-    others = {other.key: sample_value(other) for other in item.fields}
-    return template_context(
-        field,
-        item,
-        phrases,
-        tables,
-        value=sample_value(field),
-        pair=pair,
-        approximate=approximate,
-        others=others,
-    )
+    partner_samples = sample_values(questionnaire.field(partner)) if partner else ()
+    present = {
+        other.key: next(iter(sample_values(other)), None)
+        for other in item.fields
+        if other.key != field.key
+    }
+    value_axis: tuple[SavedValue | None, ...]
+    pair_axis: tuple[SavedValue | None, ...] = (*partner_samples, None)
+    approximate_axis: tuple[bool, ...] = (False, True)
+    others_axis: tuple[Mapping[str, SavedValue | None], ...] = (present, {}) if present else ({},)
+    match role:
+        case TemplateRole.RENDER:
+            value_axis = samples
+        case TemplateRole.ASK:
+            value_axis = (None, *samples)
+        case TemplateRole.DISPLAY:
+            value_axis, pair_axis, approximate_axis, others_axis = samples, (None,), (False,), ({},)
+        case TemplateRole.HOLD:
+            value_axis, pair_axis, approximate_axis, others_axis = (None,), (None,), (False,), ({},)
+    points: list[SamplePoint] = []
+    for value, pair, approximate, others in product(
+        value_axis, pair_axis, approximate_axis, others_axis
+    ):
+        context = template_context(
+            field,
+            item,
+            phrases,
+            tables,
+            value=value,
+            pair=pair,
+            approximate=approximate,
+            others=others,
+        )
+        complete = (pair is not None or partner is None) and others is others_axis[0]
+        description = (
+            f"value={value!r}, pair={pair!r}, approximate={approximate}, "
+            f"values={'있음' if others else '없음'}"
+        )
+        points.append(SamplePoint(context, complete, description))
+    return points
 
 
 def _same_fields(patterns: Sequence[str], keys: Sequence[str]) -> bool:
@@ -208,7 +263,7 @@ class _Phrase:
 # operators applied to unsuitable values (num(None), None + 1, ...).
 _RENDER_ERRORS = (TemplateError, TypeError, ValueError, ArithmeticError)
 # Render failures that make an ask unbuildable (Q64) rather than an error.
-_UNBUILDABLE = (UndefinedError, TypeError, ValueError)
+UNBUILDABLE_ERRORS = (UndefinedError, TypeError, ValueError)
 
 
 class JinjaPhraseBook:
@@ -445,7 +500,7 @@ class JinjaPhraseBook:
         try:
             return self._render(text, context)
         except PhraseRenderError as error:
-            if isinstance(error.__cause__, _UNBUILDABLE):
+            if isinstance(error.__cause__, UNBUILDABLE_ERRORS):
                 return None
             raise
 

@@ -193,6 +193,9 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
   - 모든 칸에 `render`와 `display`가 있는지
   - 문구 파일이 가리키는 문항과 칸이 본체에 있는지
   - 모든 틀이 샌드박스에서 컴파일되는지
+  - 틀을 그리지 않고 보는 검사: 틀이 쓰는 이름(`jinja2.meta.find_undeclared_variables`)이 그 틀의 문맥이 주는 이름 안에 있는지, `_`로 시작하는 속성이나 상수 키가 없는지(샌드박스·보안 문제로 보고), `item`의 속성은 `label`·`vars`뿐인지, `item.vars`·`values`의 이름이 그 문항에 있는지, 필터와 test가 있는지. 그리지 않는 분기도 검사한다
+  - 견본 격자로 그리기: 틀이 런타임에 받을 수 있는 문맥 전부에서 그려지는지. 참·거짓 둘 다, 선택지와 짝 칸 선택지는 코드 전부, 숫자는 0·0.5·정수·x.5(값 종류가 허용하는 것), 짝 값과 `values`는 있음·없음, `approximate`는 둘 다. ask 문구는 이번 턴의 다른 칸 값이 없어서 못 그리는 경우만 허용한다(런타임에 `None`). `ask_sets`와 `hold_overrides` 문구는 맞는 칸 전부로, 전역 틀(`join`, `item_prefix`, `approximate_suffix`, `confirm_previous.prefix`)은 그 틀이 붙는 칸의 문맥으로 그린다
+  - `hold_overrides`의 칸 무늬가 그 문항의 칸에만 맞는지
   - 두 문구 파일의 `questionnaire`가 본체와 같은지
 - 오류는 한꺼번에 모아, 파일과 위치를 붙여 보고한다.
 
