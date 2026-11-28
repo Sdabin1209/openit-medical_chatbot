@@ -188,3 +188,123 @@
 - realm JSON의 환경 변수 치환 문법과 사용자 프로필 가져오기(KC 노트 미검증 항목). 통합 시험이 통과하는 형태로 정한다.
 - slowapi 키 함수와 저장소 연결 세부
 - 표의 SQL 타입과 색인
+
+## 15. 빌더 확인 뒤 정한 것(2026-11-29)
+
+이 장이 위 장들과 어긋나면 이 장을 따른다. 괄호 안 번호는 빌더 확인 보고의 번호다.
+
+1. **자격 증명을 경로별로 나눈다(1).**
+   - `/api/v1/*`: Bearer(API 키)만 받는다. 쿠키는 보지 않는다. 그래서 CSRF 대상이 아니다(4단계 carryover).
+   - `/account/*`와 6단계 웹 경로: 웹 세션 쿠키만 받는다. 상태를 바꾸는 요청에는 CSRF 확인을 한다.
+   - `/auth/logout`: 승인 여부를 보지 않는 "세션이 있으면 끝내기" 의존성을 쓰고, CSRF 확인을 한다. 회수된 사람도 로그아웃할 수 있어야 하기 때문이다.
+   - 웹 화면의 턴은 6단계가 웹 전용 경로로 더한다. 같은 `TurnService`를 부른다(4단계 설계 §3.2).
+   - FastAPI 의존성은 셋이다: `api_patient`, `web_patient`, `web_session_optional`. 4단계의 `current_patient`는 `api_patient`가 된다.
+2. **CSRF 토큰을 건네는 길(2).**
+   - `GET /account/session`(웹 세션)이 `{"csrf_token": …}`를 준다. 6단계 서버 렌더링 폼은 같은 값을 숨은 칸으로 넣는다.
+   - 확인은 `X-CSRF-Token` 머리글이나 폼 칸 `csrf_token` 가운데 하나로 한다. 비교는 `hmac.compare_digest`다 [ASVS 3.5.1, 동기화 토큰].
+3. **속도 제한은 `limits` 라이브러리를 의존성 안에서 직접 쓴다(3, 16) [D].**
+   - slowapi를 버린 이유: 턴 의존성(`turn_events`)보다 늦게 돌고, 생성기 경로와 맞지 않고, 미들웨어가 스트리밍과 부딪칠 수 있다.
+   - `limits`(slowapi의 바탕 엔진, `MemoryStorage` + 이동 창)를 턴 의존성 첫 줄과 각 의존성 안에서 부른다. 그래서 잠금보다 먼저 거른다.
+   - 기준:
+     - 인증 전: `/auth/*`와 Bearer 확인 전 단계는 주소 기준이다.
+     - 인증 뒤: 환자 기준이다.
+     - 값은 §8과 같고, Bearer 시도는 주소당 60회/분이다.
+   - Caddy 뒤의 실제 주소: `openit-serve`가 uvicorn의 `proxy_headers`와 `forwarded_allow_ips`(설정)를 쓴다. 7단계가 Caddy 주소를 넣는다.
+4. **이름 붙은 부품(4).**
+   - domain `ports.py`:
+     - `IdentityProvider`:
+       - `introspect(token) -> Introspection(active, sub, client_id, roles)`
+       - `user_status(sub) -> UserStatus | None(enabled, roles)`
+       - `create_key_client(owner_sub, label) -> CreatedClient(client_id, client_uuid, secret)`
+       - `delete_client(client_uuid)`(없으면 성공)
+       - `refresh(refresh_token) -> Tokens`
+       - `end_session(refresh_token)`
+       - `ping() -> bool`
+     - 작업 단위에 `web_sessions`와 `api_keys` 저장소를 더한다.
+   - domain `types.py`: `Introspection`, `UserStatus`, `Tokens`, `StoredWebSession`, `StoredApiKey`, `CreatedClient`.
+   - application:
+     - `AuthService`: `authenticate_bearer`, `authenticate_session`, `start_session(tokens) -> (session_id, csrf)`, `end_session`
+     - `ApiKeyService`
+     - 오류: `NotAuthenticated`, `NotApproved`, `CsrfMismatch`, `RateLimited`, `IdentityUnavailable`
+   - `patient` 역할 이름은 설정(`patient_role`, 기본 `patient`)이고 `AuthService`가 받는다.
+   - Authlib(인가 코드 교환, id_token 검증)은 interfaces의 `/auth/*` 경로 안에만 둔다. 교환 결과 `Tokens`를 `AuthService.start_session`에 넘긴다. Keycloak 서버 대 서버 호출은 adapters `keycloak/`(httpx)다.
+5. **설정(5).** `AppSettings`에 더한다. 비밀값은 모두 `SecretStr`다.
+   - Keycloak 주소:
+     - `keycloak_public_url`: 브라우저가 보는 주소이자 `iss`의 바탕이다.
+     - `keycloak_internal_url`: 서버 대 서버 호출에 쓴다.
+     - `keycloak_realm`(기본 `openit`)
+   - client: `web_client_id`, `web_client_secret`, `backend_client_id`, `backend_client_secret`.
+   - 앱 주소: `public_base_url`. 리디렉트 URI는 `public_base_url + /auth/callback`이다.
+   - 세션: `session_secret`, `session_idle_minutes`(30), `session_max_hours`(12).
+   - 그 밖: `expose_api_docs`(거짓), `forwarded_allow_ips`(`127.0.0.1`), `patient_role`.
+   - Keycloak은 `KC_HOSTNAME`을 공개 주소로 두어, 내부 주소로 받은 토큰도 `iss`가 공개 주소다(KC 노트 §3.0). 시험은 두 값을 같은 컨테이너 주소로 준다. 두 주소가 다른 구성의 확인은 7단계 compose 시험의 몫이다.
+6. **로그인 뒤 가는 곳(6) [ASVS 1.2.2].**
+   - 성공하면 `/`로 간다.
+   - `next`는 `/`로 시작하고 `//`나 `/\`로 시작하지 않는 상대 경로만 받는다. 서버 쪽 로그인 캐시에 넣었다가 콜백 때 꺼낸다.
+   - 콜백 오류(state 불일치, 코드 교환 실패, id_token 검증 실패)는 400 문제 상세다. 이때 `auth:callback`으로 남긴다.
+7. **로그아웃은 Keycloak 세션까지 끝낸다(7).** 서버 대 서버로 `POST {internal}/realms/{r}/protocol/openid-connect/logout`을 부른다(`refresh_token` + client 인증). 이것은 SSO 세션을 끝낸다. 같은 PC에서 다음 로그인 때 비밀번호를 다시 묻는다. 그 뒤 표의 행을 지우고 쿠키를 지운다.
+8. **관리자가 임시 비밀번호로 환자 계정에 들어갈 수 있다(8).**
+   - Q42의 임시 비밀번호 발급(`manage-users`)으로 관리자가 환자 계정에 로그인할 수 있다. 대리 로그인을 막아도 이 길은 남는다. §2 반목표를 기술로 완전히 막을 수는 없다.
+   - 남은 위험으로 문서에 적는다(ADR 0010).
+   - 보완:
+     - Keycloak 관리 이벤트 기록을 켠다(누가 언제 비밀번호를 바꿨는지).
+     - 임시 비밀번호는 다음 로그인 때 반드시 바꾸게 한다.
+     - 관리자가 스스로 `impersonation`이나 `realm-admin`을 얻지 못하는지 통합 시험으로 본다.
+   - 이 위험을 받아들일지는 §16에서 사용자에게 묻는다.
+9. **관리자 콘솔 권한(9).**
+   - 관리자에게 `view-realm`을 더한다. 역할 목록을 보고 부여하는 데 필요하다(KC 노트 §4.6).
+   - 통합 시험에서 관리자 계정으로 다음을 확인한다:
+     - 역할 부여(승인)
+     - 잠금 해제
+     - 임시 비밀번호 발급
+     - 역할 회수
+10. **API 키 주인과 정합성(10).**
+    - 주인이 없거나 비활성: 401이다. 주인에게 역할이 없으면 403이다.
+    - 발급 순서:
+      1. Keycloak client를 만든다.
+      2. 행을 넣는다.
+      3. 행을 넣지 못하면 client를 지운다(최선 노력).
+    - 폐기 순서: Keycloak에서 지우고(404도 성공), 그 뒤 행을 지운다.
+    - 매일 정리 작업이 두 경우를 정리한다. 주인이 Keycloak에 없는 행과 client를 지우고, `key-` 접두사인데 표에 없는 client도 지운다.
+    - 5개 한도는 `pg_advisory_xact_lock(주인 해시)` 안에서 센다. 메모리 구현은 프로세스 안 잠금이다.
+11. **"누가"의 한계(11) [R §9, ASVS 16.2.1].**
+    - 앱 로그는 R §9 칸만 쓰므로 실패한 사람을 담지 않는다. Keycloak 이벤트와 시각으로 맞춘다.
+    - 앱이 스스로 판정하는 실패(승인 안 됨, CSRF, 속도 제한)는 누구인지 앱 로그로 되찾을 수 없다. 이것은 R §9이 정한 것이고 점검표에 예외로 적는다.
+    - `error_kind`를 더한다: `auth:session_expired`, `auth:unknown_session`, `auth:unknown_key`, `auth:callback`.
+12. **ASVS 결정(12).**
+    - 13.2.1(같은 서버 안 서비스 사이 인증): R §10·Q23의 "같은 서버 안 연결은 예외"로 답이 이미 있다.
+    - 16.4.3(로그를 다른 시스템으로 보냄): 서버는 한 대다(R §9 Q9). 서버 밖 사본은 운영자 몫이다(R §9 백업과 같은 방식). 예외로 적는다.
+    - 13.3.1(비밀값 관리): 설치 설정 파일(R Q59)이다. 파일 권한과 compose 비밀값은 7단계다.
+    - 3.5.4와 관리자 OTP는 §16에서 묻는다.
+    - 점검표에 결정이 남은 다른 항목이 있으면 같은 방식으로 요구사항에서 답을 찾는다. 찾지 못하면 [D]로 정하고 사용자 보고에 올린다.
+13. **realm 갱신(13).**
+    - realm 가져오기는 첫 기동 때만 된다. 설치 뒤의 realm 변경은 선언형 도구 `keycloak-config-cli`(adorsys, 업계 표준)로 같은 JSON을 다시 적용한다. compose의 일회성 서비스로 7단계가 넣는다 [R §9 갱신 Q49].
+    - 5단계 시험은 가져오기를 쓴다.
+14. **realm 세부(14).**
+    - `fullScopeAllowed`는 기본값(참)이다. 거짓에 명시 매핑을 두는 구성은 검증되지 않았다(KC 노트).
+    - `openit-web`과 API 키 client는 audience 범위를 client의 기본 범위로 직접 가진다. realm 기본 범위는 새 client에만 붙기 때문이다.
+    - API 키 client는 `create_key_client`가 이 범위를 붙여 만든다.
+    - `offline_access`를 기본 역할에서 뺀다. 오프라인 토큰을 쓰지 않는다.
+15. **비밀번호 정책(15) [D].**
+    - 정책은 `length(15) and notUsername and notEmail and passwordHistory(3) and passwordBlacklist(openit-common-passwords.txt)`다. OTP가 선택이라 비밀번호가 단일 요소인 경우가 많다. NIST SP 800-63B-4는 단일 요소 비밀번호를 최소 15자로 요구하고, ASVS 6.2.1은 15자를 강하게 권한다.
+    - `passwordBlacklist`의 파일은 Keycloak 데이터 폴더에 둔다. 시험용 파일은 저장소에 두고, 운영용 목록은 7단계가 넣는다.
+16. **`openit-serve`가 Caddy 뒤 주소를 믿는 범위(16):** §15.3과 같다.
+17. **import 계약과 도구(17).**
+    - `authlib`, `itsdangerous`, `limits`, `cachetools`를 domain·application 금지 계약에 더한다. 새 router는 router 계약에 넣는다.
+    - Keycloak 어댑터는 `httpx`를 쓴다. Authlib의 httpx 경고는 기록만 한다.
+    - 로그인 캐시는 `cachetools.TTLCache`(표준 TTL 캐시)를 Authlib의 캐시 인터페이스로 감싼 것이다. 수명은 10분이다.
+18. **쿠키와 세션 세부(18).**
+    - 로그인 중 쓰는 `SessionMiddleware` 쿠키: 이름 `__Host-openit_login`, `https_only`, `max_age=600`, `same_site="lax"`.
+    - 새 로그인 콜백에서 이미 세션 쿠키가 있으면 그 행을 먼저 지운다 [ASVS 7.2.4].
+    - 401 응답은 세션 쿠키를 지운다.
+    - 활동 중에는 5분마다 refresh로 Keycloak 세션도 이어진다. 그래서 두 비활동 시계는 최대 토큰 수명(5분)만큼만 어긋난다.
+    - `no-store`는 `/healthz`·`/readyz`를 뺀 모든 응답에 붙인다.
+19. **O1(19).** `serve.main()`이 uvicorn을 띄우기 전에 `AppSettings()`를 만들어 본다. 오류면 `OPENIT_*` 이름만 출력하고 2로 끝낸다.
+
+## 16. 사용자에게 묻는 것 [U 대기]
+
+§12를 이것으로 바꾼다.
+
+1. 관리자 계정의 OTP를 필수로 할지(권장: 필수)
+2. Keycloak을 앱과 다른 호스트 이름(`auth.<도메인>`)에 둘지(권장: 다른 호스트 이름)
+3. 관리자가 임시 비밀번호로 환자 계정에 들어갈 수 있는 남은 위험(§15.8)을 기록과 함께 받아들일지(권장: 받아들임)
