@@ -15,8 +15,9 @@ from openit.application.errors import (
     SessionNotFound,
 )
 from openit.domain.types import PatientId
-from openit.interfaces.api.app import Services, create_api
+from openit.interfaces.api.app import create_api
 from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.services import Services
 
 
 def _services(readiness: Callable[[], Awaitable[dict[str, bool]]] | None = None) -> Services:

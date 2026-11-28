@@ -156,3 +156,15 @@ modules = [
     "openit.domain.turn.next_item",
     "openit.domain.turn.record_unbuildable",
 ]
+
+[[tool.importlinter.contracts]]
+name = "API routers do not import the app factory"
+type = "forbidden"
+# Routers get Services from openit.interfaces.api.services; importing the factory
+# would make a cycle, since the factory includes the routers.
+source_modules = [
+    "openit.interfaces.api.health",
+    "openit.interfaces.api.sessions",
+    "openit.interfaces.api.turns",
+]
+forbidden_modules = ["openit.interfaces.api.app"]

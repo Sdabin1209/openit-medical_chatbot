@@ -9,7 +9,8 @@ from openit.adapters.queue.local import LocalTurnSlots
 from openit.application.sessions import SessionService
 from openit.domain.ports import Counselor, Interpreter
 from openit.domain.types import PatientId, SessionState, StoredSession
-from openit.interfaces.api.app import Services, create_api
+from openit.interfaces.api.app import create_api
+from openit.interfaces.api.services import Services
 from tests.application.test_turns import Setup
 
 OWNER = PatientId("p1")

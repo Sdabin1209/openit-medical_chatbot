@@ -5,12 +5,11 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from openai import AsyncOpenAI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -36,6 +35,9 @@ from openit.interfaces.api.auth import current_patient
 from openit.interfaces.api.health import router as health_router
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.request_id import RequestIdMiddleware
+from openit.interfaces.api.services import Services
+from openit.interfaces.api.sessions import router as sessions_router
+from openit.interfaces.api.turns import router as turns_router
 from openit.interfaces.logging import configure_logging
 from openit.interfaces.settings import AppSettings
 
@@ -50,13 +52,6 @@ _PURGE_INTERVAL_SECONDS: Final = 86400.0
 _HEALTH_TIMEOUT_SECONDS: Final = 2.0
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
-
-
-@dataclass(frozen=True)
-class Services:
-    sessions: SessionService
-    turns: TurnService
-    readiness: Callable[[], Awaitable[dict[str, bool]]]
 
 
 def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
@@ -74,10 +69,6 @@ def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
     return lifespan
 
 
-def get_services(request: Request) -> Services:
-    return cast(Services, request.app.state.services)
-
-
 def create_api(
     services: Services | None = None,
     *,
@@ -85,9 +76,6 @@ def create_api(
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`."""
-    from openit.interfaces.api.sessions import router as sessions_router
-    from openit.interfaces.api.turns import router as turns_router
-
     app = FastAPI(lifespan=logging_lifespan(lifespan))
     if services is not None:
         app.state.services = services

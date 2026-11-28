@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, Response
 
 from openit.application.sessions import Message, QuestionnairePage, SessionSummary
 from openit.domain.types import PatientId
-from openit.interfaces.api.app import Services, get_services
 from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.services import Services, get_services
 
 router = APIRouter(prefix="/api/v1/sessions")
 

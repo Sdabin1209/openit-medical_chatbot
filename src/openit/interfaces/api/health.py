@@ -1,12 +1,11 @@
 """Liveness and readiness. Neither goes through the patient-identity seam."""
 
-from typing import TYPE_CHECKING, cast
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-if TYPE_CHECKING:
-    from openit.interfaces.api.app import Services
+from openit.interfaces.api.services import Services, get_services
 
 router = APIRouter()
 
@@ -17,8 +16,7 @@ async def healthz() -> dict[str, str]:
 
 
 @router.get("/readyz")
-async def readyz(request: Request) -> JSONResponse:
-    services = cast("Services", request.app.state.services)
+async def readyz(services: Annotated[Services, Depends(get_services)]) -> JSONResponse:
     checks = await services.readiness()
     healthy = all(checks.values())
     return JSONResponse(
