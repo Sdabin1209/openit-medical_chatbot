@@ -1,0 +1,211 @@
+"""The composition root: startup order, refusals and readiness over real parts.
+
+The integration tests run the app's lifespan against a PostgreSQL container, two fake
+OpenAI-compatible servers, the real questionnaire and the real system prompts.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from openit.adapters.db.migrate import upgrade_to_head
+from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.questionnaire.loader import read_questionnaire_dir
+from openit.adapters.questionnaire.reader import DataQuestionnaireReader
+from openit.domain.ports import UnitOfWorkFactory
+from openit.domain.types import (
+    FailureKind,
+    PatientId,
+    QuestionnaireContent,
+    QuestionnaireVersion,
+    SessionState,
+    StoredModelError,
+    StoredSession,
+)
+from openit.interfaces.api.app import create_app, vllm_health_url
+from openit.interfaces.settings import AppSettings
+from tests.support.fake_openai import FakeOpenAIServer
+
+ROOT = Path(__file__).resolve().parents[3]
+QUESTIONNAIRE_DIR = ROOT / "questionnaires" / "national-health-screening"
+PROMPTS_DIR = ROOT / "model-prompts" / "national-health-screening-1118"
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_vllm_health_url_strips_v1() -> None:
+    assert vllm_health_url("http://h:8000/v1") == "http://h:8000/health"
+    assert vllm_health_url("http://h:8000/v1/") == "http://h:8000/health"
+    assert vllm_health_url("http://h:8000") == "http://h:8000/health"
+
+
+def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> AppSettings:
+    return AppSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_url=database_url,
+        questionnaire_dir=QUESTIONNAIRE_DIR,
+        prompts_dir=PROMPTS_DIR,
+        vllm_a_url=a.base_url,
+        vllm_b_url=b.base_url,
+    )
+
+
+@asynccontextmanager
+async def _database(database_url: str) -> AsyncIterator[UnitOfWorkFactory]:
+    engine = create_async_engine(database_url)
+    try:
+        yield sql_uow_factory(engine)
+    finally:
+        await engine.dispose()
+
+
+async def _register_inactive(factory: UnitOfWorkFactory) -> tuple[int, SessionState]:
+    """The configured questionnaire stored but not active, as a previous start left it."""
+    files = read_questionnaire_dir(QUESTIONNAIRE_DIR)
+    content = QuestionnaireContent(
+        questionnaire_json=files.questionnaire_json,
+        phrases_yaml=files.phrases_yaml,
+        phrase_tables_yaml=files.phrase_tables_yaml,
+    )
+    read = DataQuestionnaireReader().read(content)
+    async with factory() as uow:
+        version_id = await uow.questionnaires.add(
+            QuestionnaireVersion(
+                id=0,
+                url=read.questionnaire.url,
+                version=read.questionnaire.version,
+                title=read.questionnaire.title,
+                content_hash=read.content_hash,
+                content=content,
+                active=False,
+                registered_at=LONG_AGO,
+            )
+        )
+        await uow.commit()
+    state = SessionState(
+        questionnaire_url=read.questionnaire.url,
+        questionnaire_version=read.questionnaire.version,
+    )
+    return version_id, state
+
+
+async def _add_session(
+    factory: UnitOfWorkFactory, version_id: int, state: SessionState
+) -> StoredSession:
+    session = StoredSession(
+        id=uuid4(),
+        owner_id=PatientId("p1"),
+        questionnaire_version_id=version_id,
+        state=state,
+        turn_count=0,
+        processing_token=None,
+        processing_since=None,
+        created_at=LONG_AGO,
+        updated_at=LONG_AGO,
+    )
+    async with factory() as uow:
+        await uow.sessions.add(session)
+        await uow.commit()
+    return session
+
+
+def _client(app: FastAPI) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_startup_refuses_db_behind_head(postgres_url: str) -> None:
+    async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+        app = create_app(_settings(postgres_url, a, b))
+        with pytest.raises(RuntimeError, match="openit-admin db upgrade"):
+            async with app.router.lifespan_context(app):
+                pass
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_startup_activates_questionnaire_and_clears_locks(postgres_url: str) -> None:
+    await upgrade_to_head(postgres_url)
+    async with _database(postgres_url) as factory:
+        version_id, state = await _register_inactive(factory)
+        session = await _add_session(factory, version_id, state)
+        async with factory() as uow:
+            # A lease left by a process that stopped mid-turn; still fresh, so only the
+            # startup clearing can release it.
+            now = datetime.now(UTC)
+            assert await uow.sessions.try_lock(
+                session.id, session.owner_id, uuid4(), now, now - timedelta(seconds=300)
+            )
+            await uow.commit()
+
+        async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+            app = create_app(_settings(postgres_url, a, b))
+            async with app.router.lifespan_context(app), factory() as uow:
+                stored = await uow.sessions.get(session.id)
+                active = await uow.questionnaires.active()
+
+        assert stored is not None
+        assert stored.processing_token is None
+        assert stored.processing_since is None
+        assert active is not None
+        assert active.id == version_id
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_startup_purges_expired_model_errors(postgres_url: str) -> None:
+    await upgrade_to_head(postgres_url)
+    async with _database(postgres_url) as factory:
+        version_id, state = await _register_inactive(factory)
+        session = await _add_session(factory, version_id, state)
+        async with factory() as uow:
+            await uow.model_errors.add(
+                StoredModelError(
+                    session_id=session.id,
+                    turn_seq=1,
+                    kind=FailureKind.FORMAT_VIOLATION,
+                    raw_output="{",
+                    model_input={},
+                    detail=None,
+                    session_state=state.model_dump(mode="json"),
+                    created_at=datetime.now(UTC) - timedelta(days=200),
+                )
+            )
+            await uow.commit()
+
+        async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+            app = create_app(_settings(postgres_url, a, b))
+            async with app.router.lifespan_context(app):
+                # The first purge runs in the background right after startup.
+                for _ in range(100):
+                    async with factory() as uow:
+                        remaining = await uow.model_errors.list(session_id=session.id)
+                    if not remaining:
+                        break
+                    await asyncio.sleep(0.05)
+
+        assert remaining == []
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_readyz_reports_vllm_down(postgres_url: str) -> None:
+    await upgrade_to_head(postgres_url)
+    async with FakeOpenAIServer() as a:
+        async with FakeOpenAIServer() as b:
+            pass  # B is closed again: nothing listens on its port any more.
+        app = create_app(_settings(postgres_url, a, b))
+        async with app.router.lifespan_context(app), _client(app) as client:
+            response = await client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"database": True, "vllm_a": True, "vllm_b": False}

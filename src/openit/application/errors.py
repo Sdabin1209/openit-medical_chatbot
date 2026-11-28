@@ -25,7 +25,10 @@ class QuestionnaireVersionConflict(Exception):
     """The registered version has the same url and version but different content."""
 
     def __init__(self, url: str, version: str) -> None:
-        super().__init__(f"questionnaire {url} {version} is registered with different content")
+        super().__init__(
+            f"questionnaire {url} {version} is registered with different content;"
+            " to change the content, raise the version in all three questionnaire files"
+        )
         self.url = url
         self.version = version
 

@@ -12,6 +12,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
     "fhir-resources>=8.3.0",
+    "httpx>=0.29.0",
     "langgraph>=1.2,<2",
     "openai>=3.60.0,<4",
     "pydantic>=2.14.4",
@@ -19,7 +20,11 @@ dependencies = [
     "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
+    "uvicorn>=0.55.0",
 ]
+
+[project.scripts]
+openit-serve = "openit.interfaces.serve:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -27,7 +32,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "import-linter>=2.17",
     "jsonschema>=4.26.0",
     "mypy>=2.4.1",
@@ -38,7 +42,6 @@ dev = [
     "testcontainers>=4.15.0",
     "types-jsonschema>=4.26.0.20261006",
     "types-pyyaml>=6.0.12.20261122",
-    "uvicorn>=0.55.0",
 ]
 
 [tool.pytest.ini_options]
@@ -94,7 +97,7 @@ name = "Domain knows no I/O or file-format libraries"
 type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
-# openai, starlette and uvicorn are the model-server client and its test server.
+# openai is the model-server client; starlette and uvicorn the web stack and app server.
 # openai 3.x imports its HTTP client as httpx2; httpx is installed too, so both are listed.
 forbidden_modules = [
     "fhir",
@@ -120,6 +123,7 @@ type = "forbidden"
 source_modules = ["openit.application"]
 forbidden_modules = [
     "starlette",
+    "uvicorn",
     "sqlalchemy",
     "asyncpg",
     "alembic",

@@ -166,6 +166,7 @@ async def test_same_version_different_hash_is_conflict() -> None:
         await service.activate(_content(extra="\n"))
 
     assert (caught.value.url, caught.value.version) == (OLD_URL, OLD_VERSION)
+    assert "raise the version in all three questionnaire files" in str(caught.value)
     assert service.active == first
     async with factory() as uow:
         active = await uow.questionnaires.active()
