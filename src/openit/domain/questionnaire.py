@@ -63,6 +63,14 @@ class Item(_Frozen):
     behavior: EnableBehavior = EnableBehavior.ALL
 
 
+class ValueOut(_Frozen):
+    """One value of A's output as the phrase book needs it."""
+
+    key: str
+    value: SavedValue | None
+    approximate: bool
+
+
 class Questionnaire(_Frozen):
     url: str
     version: str

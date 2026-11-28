@@ -12,8 +12,8 @@ from openit.adapters.questionnaire.loader import (
 )
 from openit.adapters.questionnaire.phrase_models import map_key
 from openit.adapters.questionnaire.rendering import JinjaPhraseBook, make_environment
-from openit.domain.ports import PhraseBook, ValueOut
-from openit.domain.questionnaire import SavedValue
+from openit.domain.ports import PhraseBook
+from openit.domain.questionnaire import SavedValue, ValueOut
 
 
 def render(text: str, **context: object) -> str:

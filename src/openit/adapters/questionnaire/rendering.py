@@ -21,8 +21,14 @@ from openit.adapters.questionnaire.phrase_models import (
     key_matches,
     map_key,
 )
-from openit.domain.ports import ValueOut
-from openit.domain.questionnaire import Field, Item, Questionnaire, SavedValue, ValueKind
+from openit.domain.questionnaire import (
+    Field,
+    Item,
+    Questionnaire,
+    SavedValue,
+    ValueKind,
+    ValueOut,
+)
 
 if TYPE_CHECKING:
     from openit.adapters.questionnaire.loader import LoadedQuestionnaire

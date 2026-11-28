@@ -3,19 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from pydantic import BaseModel, ConfigDict
-
-from openit.domain.questionnaire import SavedValue
-
-
-class ValueOut(BaseModel):
-    """One value of A's output as the phrase book needs it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    key: str
-    value: SavedValue | None
-    approximate: bool
+from openit.domain.questionnaire import SavedValue, ValueOut
 
 
 class PhraseBook(Protocol):

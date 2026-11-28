@@ -21,8 +21,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
-from openit.domain.ports import PhraseBook, ValueOut
-from openit.domain.questionnaire import SavedValue
+from openit.domain.ports import PhraseBook
+from openit.domain.questionnaire import SavedValue, ValueOut
 
 ANSWERED: Final = "ANSWERED"
 APPROXIMATE: Final = "approximate"
