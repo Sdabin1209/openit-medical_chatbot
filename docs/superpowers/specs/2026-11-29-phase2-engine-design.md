@@ -188,3 +188,45 @@ run_turn(state, utterance | None, ports)
 - 노드 파일 이름, 스키마 필드 이름, 그래프 노드 이름
 - 가짜 A·B의 대본 형식
 - 시나리오 시험의 대본 내용. 위 분기를 모두 덮어야 한다.
+
+## 10. 설계 검토 뒤 정한 것(2026-11-29)
+
+이 장이 위 장들과 어긋나면 이 장을 따른다.
+
+1. **한 턴 시간 예산은 application이 잰다 [D, 전체 설계 §7과 일치].**
+   - 20초는 턴 시작부터 B의 첫 토큰 이벤트까지, 30초는 첫 토큰부터 끝까지다. application이 `astream`을 `asyncio.timeout`으로 감싸 잰다.
+   - 넘으면 그래프 실행을 취소하고 NO_RESPONSE(세지 않음) 또는 TIMEOUT_AFTER_FIRST_TOKEN(셈)으로 처리한다.
+   - 실패 세기 규칙은 도메인 공용 함수 `account_failure(state, failure) -> SessionState` 하나다. 그래프와 application이 같은 함수를 쓴다(공용 순수 함수 모듈, 바로잡기 §9.4).
+   - 취소되어도 기록을 잃지 않도록, 노드는 `ModelErrorRecord`를 생길 때마다 사용자 정의 스트림 이벤트(`{"type": "model_error", ...}`)로도 내보낸다. application이 이벤트를 모은다.
+   - 포트 구현(3단계)이 알리는 것은 서버 실패, 연결 안 됨, 잘림뿐이다.
+2. **A 입력 state에는 되묻는 중인 칸도 넣는다 [D, Q80 모양].** 학습 데이터 state의 내용 종류는 둘이다. 하나는 저장 값(`ANSWERED`, 값)이고, 다른 하나는 직전 REASK의 대상 칸(그때 A가 준 status, `value: null`)이다. 이것은 A 자신의 출력을 옮기는 것이라 해석이 아니다. `PendingReask`에 대상 칸과 그 status를 함께 둔다.
+3. **모양 시험의 기준 [D].**
+   - 학습 표본은 한 턴짜리다. 그래서 스냅숏은 A 입력에서 다음처럼 만든다.
+     - `current_item`은 `question_id`다.
+     - `saved`는 state의 ANSWERED 값이다.
+     - `pending`은 state의 MISSING·UNCLEAR 칸이다.
+     - `closed`는 `question_id` 앞의 모든 문항이다.
+     - `reask_count`는 0이다.
+   - 비교하는 것은 B 입력의 키 집합, 키별 내용 종류(문자열·객체, 빈 문자열인지), `action`, `reason`, `next.type`이다. 문자열 내용은 비교하지 않는다 [R Q80].
+   - 다를 수 있는 행은 정해진 범주에 들어야 한다. 시험은 다른 행이 모두 아래 범주 중 하나인지 확인한다.
+     - (a) CONFIRM 뒤 REDIRECT의 `previous`·`current`. 직전 턴이 필요하다.
+     - (b) 학습 데이터의 next_item과 Q79 규칙이 갈라 `next.type`이 달라지는 행 [R Q75]. 시험이 두 규칙의 결과를 직접 계산해 확인한다.
+   - B에만 있는 행(START, LIMIT)은 각각의 꼴로 키 집합을 따로 확인한다.
+   - 전체 설계 §8의 "모든 짝이 같아야"는 이 기준으로 고친다.
+4. **`known`이 빈 문자열인 경우 [D, Q21, Q80].** CONFIRM과 한도 건너뜀에서는 `known=""`다. 학습 데이터의 입력 설계에서 이 두 경우는 저장 값을 `known`으로 전하지 않는다. CONFIRM은 `previous`·`current`로 전한다. Q21은 LIMIT 꼴을 "그대로" 보내라고 한다. 이것은 각 키가 무엇을 나르는지(모양)를 따르는 것이고, 문자열을 흉내 내는 것이 아니다.
+5. (사용자 확인 필요. 아래 질문)
+6. **`save=true`인데 값이 null이면 저장하지 않는다 [D].** 저장할 값이 없기 때문이다. 모델 논리를 검사하는 것이 아니라 "값이 있어야 저장한다"는 저장의 뜻이다.
+7. **빈칸 사유는 A의 사유 코드를 그대로 옮긴다 [D, Q80].**
+   - HOLD·SKIP이면 A가 준 `reason`(예: UNCERTAIN, REQUEST_SKIP, REFUSED)을 저장한다. 서비스가 만드는 것은 되묻기 한도(REASK_LIMIT) 하나다.
+   - 엔진이 "거절"이나 "모름"이라는 뜻을 붙이지 않는다.
+   - 화면에 보일 말(모름, 거절, 나중에 등)은 6단계가 문진표 데이터로 정한다.
+   - `BlankReason`은 열거형이 아니라 문자열 코드다.
+8. **기록 [R §7, Q22, Q60, Q64].**
+   - 성공한 `TurnResult`에는 그 턴의 A 입력, A 출력 원문, B 입력, 상담원 말을 담는다. 대화 내역으로 저장하기 위해서다.
+   - `ModelErrorRecord`는 FORMAT_VIOLATION(다시 불러 성공한 경우 포함), UNBUILDABLE, TRUNCATED, TIMEOUT_AFTER_FIRST_TOKEN, SERVER_ERROR에서 남긴다. NO_RESPONSE와 환자 쪽 연결 끊김은 모델 결함이 아니라 남기지 않는다.
+9. **직렬화는 `json.dumps(sort_keys=True, ensure_ascii=False)`다 [D, Q30·Q80].** 키 순서는 모델이 보는 입력의 모양이고 맞추는 비용이 없다. 바이트 단위 일치를 요구하는 것이 아니다. 어댑터(3단계)가 한다.
+10. **잔손질**
+    - 6.6의 topic 마지막 대체 값은 그 턴이 시작할 때의 `current_item`(`question_id`)이다.
+    - 6.1의 "직전 문항" 근거 표시는 [D]다. 학습 데이터 A state 전체에서 이 뜻으로 맞는다(b-input-phrase-rules §11).
+    - 6.4의 "첫 대상 칸 기준"과 6.3의 `pending` 이어 받기는 [D]다. 근거는 분석 문서 §6의 관찰이다.
+    - REDIRECT가 같은 문항의 `pending`을 이어 받는 것은 사유와 상관없다. 되묻는 중이라는 상태를 옮기는 것이다.
