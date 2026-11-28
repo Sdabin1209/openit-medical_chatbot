@@ -153,6 +153,9 @@ class AInput(_Frozen):
     state: dict[str, StateEntry]
 
 
+# What follows the last item (requirements §16 "문항").
+END_ITEM: Final = "END"
+
 # The only blank-reason code the service itself makes; every other code comes from A.
 REASK_LIMIT: Final = "REASK_LIMIT"
 

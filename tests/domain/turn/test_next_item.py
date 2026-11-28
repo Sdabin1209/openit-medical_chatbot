@@ -5,8 +5,9 @@ from pydantic import ValidationError
 
 from openit.domain.turn.apply_values import apply_values
 from openit.domain.turn.count_reasks import count_reasks
-from openit.domain.turn.next_item import END_ITEM, NextItemIn, choose_next_item, next_item_node
+from openit.domain.turn.next_item import NextItemIn, choose_next_item, next_item_node
 from openit.domain.types import (
+    END_ITEM,
     Action,
     AOutput,
     Questionnaire,

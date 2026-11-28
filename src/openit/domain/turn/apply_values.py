@@ -8,10 +8,10 @@ from pydantic import BaseModel, ConfigDict
 
 from openit.domain.enablement import enablement
 from openit.domain.ports import Ports
+from openit.domain.progress import values_to_save
 from openit.domain.types import (
     Action,
     AOutput,
-    AValue,
     Enablement,
     Questionnaire,
     SavedValue,
@@ -34,11 +34,6 @@ class ApplyValuesOut(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     updated_session: SessionState
-
-
-def values_to_save(output: AOutput) -> tuple[AValue, ...]:
-    """A's values marked `save` that hold a value; a null has nothing to save (design 10.6)."""
-    return tuple(value for value in output.values if value.save and value.value is not None)
 
 
 def apply_values(

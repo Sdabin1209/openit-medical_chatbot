@@ -11,9 +11,9 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel, ConfigDict
 
 from openit.domain.ports import PhraseBook, PhraseRenderError, Ports
-from openit.domain.turn.apply_values import values_to_save
-from openit.domain.turn.next_item import END_ITEM, first_open_item
+from openit.domain.progress import first_open_item, values_to_save
 from openit.domain.types import (
+    END_ITEM,
     REASKING_ACTIONS,
     Action,
     AOutput,

@@ -29,7 +29,8 @@ from openit.adapters.questionnaire import DataPhraseBook
 from openit.adapters.questionnaire.loader import LoadedQuestionnaire
 from openit.domain.enablement import enablement
 from openit.domain.ports import PhraseBook, PhraseRenderError
-from openit.domain.turn.apply_values import apply_values, values_to_save
+from openit.domain.progress import first_open_item, values_to_save
+from openit.domain.turn.apply_values import apply_values
 from openit.domain.turn.counselor_input import (
     LIMIT_REASON,
     START_ACTION,
@@ -38,8 +39,9 @@ from openit.domain.turn.counselor_input import (
 )
 from openit.domain.turn.count_reasks import REASK_LIMIT_COUNT, count_reasks
 from openit.domain.turn.interpreter_input import ANSWERED, build_a_input
-from openit.domain.turn.next_item import END_ITEM, choose_next_item, first_open_item
+from openit.domain.turn.next_item import choose_next_item
 from openit.domain.types import (
+    END_ITEM,
     Action,
     AOutput,
     AValue,

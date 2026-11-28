@@ -5,15 +5,15 @@ import pytest
 
 from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import PhraseRenderError
-from openit.domain.turn.apply_values import values_to_save
+from openit.domain.progress import values_to_save
 from openit.domain.turn.counselor_input import (
     CounselorInputIn,
     build_b_input,
     build_start_input,
     counselor_input_node,
 )
-from openit.domain.turn.next_item import END_ITEM
 from openit.domain.types import (
+    END_ITEM,
     Action,
     AOutput,
     PendingReask,

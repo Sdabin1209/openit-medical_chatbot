@@ -76,3 +76,21 @@ type = "forbidden"
 source_modules = ["openit.domain"]
 # fhir.resources installs the top-level packages fhir and fhir_core.
 forbidden_modules = ["fhir", "fhir_core", "yaml"]
+
+[[tool.importlinter.contracts]]
+# Domain modules meet only through their input and output schemas (requirements §11).
+# What several of them share lives outside openit.domain.turn: types.py, enablement.py,
+# progress.py, and the stream events in turn/events.py, which is not a node.
+name = "Turn nodes do not import each other"
+type = "independence"
+modules = [
+    "openit.domain.turn.account_failure",
+    "openit.domain.turn.apply_values",
+    "openit.domain.turn.counsel",
+    "openit.domain.turn.counselor_input",
+    "openit.domain.turn.count_reasks",
+    "openit.domain.turn.interpret",
+    "openit.domain.turn.interpreter_input",
+    "openit.domain.turn.next_item",
+    "openit.domain.turn.record_unbuildable",
+]
