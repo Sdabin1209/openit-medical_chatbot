@@ -18,12 +18,14 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from openit.adapters.db.tables import model_errors, questionnaire_versions, sessions, turns
 from openit.domain.ports import (
+    ApiKeyRepository,
     DuplicateTurn,
     ModelErrorRepository,
     QuestionnaireRepository,
     SessionRepository,
     TurnRepository,
     UnitOfWorkFactory,
+    WebSessionRepository,
 )
 from openit.domain.types import (
     PatientId,
@@ -31,9 +33,12 @@ from openit.domain.types import (
     QuestionnaireVersion,
     SessionState,
     SessionStatus,
+    StoredApiKey,
     StoredModelError,
     StoredSession,
     StoredTurn,
+    StoredWebSession,
+    Tokens,
 )
 
 # The layout of `sessions.state`; the table default, written explicitly.
@@ -359,6 +364,47 @@ class _Questionnaires:
         return None if row is None else _version_from(row)
 
 
+# The accounts tables arrive with migration 0002; until then these repositories refuse.
+_NO_ACCOUNTS_TABLES: Final = "web sessions and API keys are not stored in PostgreSQL yet"
+
+
+class _WebSessions:
+    async def add(self, session: StoredWebSession) -> None:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def get(self, id_hash: str) -> StoredWebSession | None:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def update_tokens(self, id_hash: str, tokens: Tokens, now: datetime) -> None:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def touch(self, id_hash: str, now: datetime) -> None:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def delete(self, id_hash: str) -> bool:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def purge(self, idle_before: datetime, created_before: datetime) -> int:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+
+class _ApiKeys:
+    async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def get(self, client_id: str) -> StoredApiKey | None:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def list_for(self, owner_sub: str) -> list[StoredApiKey]:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def delete(self, client_id: str) -> bool:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+    async def all(self) -> list[StoredApiKey]:
+        raise NotImplementedError(_NO_ACCOUNTS_TABLES)
+
+
 class SqlUnitOfWork:
     """One AsyncSession per `async with`. Leaving it discards whatever was not committed."""
 
@@ -369,6 +415,8 @@ class SqlUnitOfWork:
         self.turns: TurnRepository = _Turns(self._session)
         self.model_errors: ModelErrorRepository = _ModelErrors(self._session)
         self.questionnaires: QuestionnaireRepository = _Questionnaires(self._session)
+        self.web_sessions: WebSessionRepository = _WebSessions()
+        self.api_keys: ApiKeyRepository = _ApiKeys()
 
     async def __aenter__(self) -> Self:
         self._open = self._session_factory()

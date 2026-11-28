@@ -10,7 +10,9 @@ from uuid import UUID
 from openit.domain.types import (
     AInput,
     AOutput,
+    CreatedClient,
     FailureKind,
+    Introspection,
     ModelErrorRecord,
     PatientId,
     Questionnaire,
@@ -18,9 +20,13 @@ from openit.domain.types import (
     QuestionnaireVersion,
     SavedValue,
     SessionState,
+    StoredApiKey,
     StoredModelError,
     StoredSession,
     StoredTurn,
+    StoredWebSession,
+    Tokens,
+    UserStatus,
     ValueOut,
 )
 
@@ -292,6 +298,47 @@ class QuestionnaireRepository(Protocol):
         ...
 
 
+class WebSessionRepository(Protocol):
+    """Web sessions under the hash of their cookie value; hashing is the caller's job.
+    Writes to an unknown `id_hash` do nothing."""
+
+    async def add(self, session: StoredWebSession) -> None: ...
+
+    async def get(self, id_hash: str) -> StoredWebSession | None: ...
+
+    async def update_tokens(self, id_hash: str, tokens: Tokens, now: datetime) -> None:
+        """Store the new token set and set `last_seen_at=now`."""
+        ...
+
+    async def touch(self, id_hash: str, now: datetime) -> None:
+        """Set `last_seen_at=now`."""
+        ...
+
+    async def delete(self, id_hash: str) -> bool: ...
+
+    async def purge(self, idle_before: datetime, created_before: datetime) -> int:
+        """Delete the sessions with `last_seen_at < idle_before` or
+        `created_at < created_before`; the number deleted."""
+        ...
+
+
+class ApiKeyRepository(Protocol):
+    async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
+        """Store the key when its owner has fewer than `limit` keys, counting this unit
+        of work's own uncommitted writes; False, storing nothing, otherwise."""
+        ...
+
+    async def get(self, client_id: str) -> StoredApiKey | None: ...
+
+    async def list_for(self, owner_sub: str) -> list[StoredApiKey]:
+        """The owner's keys in `created_at` order."""
+        ...
+
+    async def delete(self, client_id: str) -> bool: ...
+
+    async def all(self) -> list[StoredApiKey]: ...
+
+
 class UnitOfWork(Protocol):
     """One transaction over the repositories. Writes become visible to other units of
     work only after `commit()`; leaving `async with` without committing discards them."""
@@ -300,6 +347,8 @@ class UnitOfWork(Protocol):
     turns: TurnRepository
     model_errors: ModelErrorRepository
     questionnaires: QuestionnaireRepository
+    web_sessions: WebSessionRepository
+    api_keys: ApiKeyRepository
 
     async def commit(self) -> None: ...
 
@@ -309,3 +358,46 @@ class UnitOfWork(Protocol):
 
 
 UnitOfWorkFactory = Callable[[], UnitOfWork]
+
+
+# --- Identity (phase 5 design §6, §7, §15.4, §15.10) ---
+
+
+class IdentityProviderError(Exception):
+    """The identity provider could not be reached or answered with a server error."""
+
+
+class IdentityProvider(Protocol):
+    """Accounts, tokens and API-key clients at the identity provider. Every method
+    raises IdentityProviderError when the provider is unreachable or fails."""
+
+    async def introspect(self, token: str) -> Introspection:
+        """The token's state now. Inactive once the user is disabled or deleted, the
+        session has ended, or the token's client is deleted."""
+        ...
+
+    async def user_status(self, sub: str) -> UserStatus | None:
+        """The user's account state now; None when there is no such user."""
+        ...
+
+    async def create_key_client(self, owner_sub: str, label: str) -> CreatedClient:
+        """A new API-key client whose `client_id` starts with `key-`."""
+        ...
+
+    async def delete_client(self, client_uuid: str) -> None:
+        """Delete the client; an unknown client counts as deleted."""
+        ...
+
+    async def list_key_clients(self) -> list[tuple[str, str]]:
+        """Every client whose `client_id` starts with `key-`, as (client_id, client_uuid)."""
+        ...
+
+    async def refresh(self, refresh_token: str) -> Tokens | None:
+        """A new token set; None when the provider refuses the refresh token."""
+        ...
+
+    async def end_session(self, refresh_token: str) -> None:
+        """End the provider's session that the refresh token belongs to."""
+        ...
+
+    async def ping(self) -> bool: ...

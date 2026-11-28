@@ -6,7 +6,8 @@ changes. On commit it applies only those keys to the shared store, so overlappin
 units of work keep each other's commits; when two of them change the same key,
 the last commit wins for that key. Uncommitted writes stay invisible and are
 dropped on exit. Ids come from the shared counters when `add` is called, so an
-id is never reused. One event loop and one process are assumed.
+id is never reused. One event loop and one process are assumed; that is also why
+the API-key limit needs no lock: nothing awaits between counting and adding.
 """
 
 from collections.abc import Callable
@@ -16,21 +17,26 @@ from typing import Self
 from uuid import UUID
 
 from openit.domain.ports import (
+    ApiKeyRepository,
     DuplicateTurn,
     ModelErrorRepository,
     QuestionnaireRepository,
     SessionRepository,
     TurnRepository,
     UnitOfWorkFactory,
+    WebSessionRepository,
 )
 from openit.domain.types import (
     PatientId,
     QuestionnaireVersion,
     SessionState,
     SessionStatus,
+    StoredApiKey,
     StoredModelError,
     StoredSession,
     StoredTurn,
+    StoredWebSession,
+    Tokens,
 )
 
 
@@ -40,6 +46,8 @@ class _Store:
     turns: dict[tuple[UUID, int], StoredTurn] = field(default_factory=dict)
     model_errors: dict[int, StoredModelError] = field(default_factory=dict)
     questionnaires: dict[int, QuestionnaireVersion] = field(default_factory=dict)
+    web_sessions: dict[str, StoredWebSession] = field(default_factory=dict)
+    api_keys: dict[str, StoredApiKey] = field(default_factory=dict)
 
     def copy(self) -> "_Store":
         # The values are frozen models, so copying the dicts is enough.
@@ -49,6 +57,8 @@ class _Store:
             turns=dict(self.turns),
             model_errors=dict(self.model_errors),
             questionnaires=dict(self.questionnaires),
+            web_sessions=dict(self.web_sessions),
+            api_keys=dict(self.api_keys),
         )
 
 
@@ -67,6 +77,8 @@ class _Changes:
     turns: set[tuple[UUID, int]] = field(default_factory=set)
     model_errors: set[int] = field(default_factory=set)
     questionnaires: set[int] = field(default_factory=set)
+    web_sessions: set[str] = field(default_factory=set)
+    api_keys: set[str] = field(default_factory=set)
     # Deleted sessions take their turns and model errors with them on commit.
     deleted_sessions: set[UUID] = field(default_factory=set)
     # set_active touches every version's active flag, so it is applied as a whole.
@@ -95,6 +107,8 @@ class _Unit:
         _apply(self.work.turns, target.turns, changes.turns)
         _apply(self.work.model_errors, target.model_errors, changes.model_errors)
         _apply(self.work.questionnaires, target.questionnaires, changes.questionnaires)
+        _apply(self.work.web_sessions, target.web_sessions, changes.web_sessions)
+        _apply(self.work.api_keys, target.api_keys, changes.api_keys)
         deleted = changes.deleted_sessions
         target.turns = {key: turn for key, turn in target.turns.items() if key[0] not in deleted}
         target.model_errors = {
@@ -341,6 +355,89 @@ class _Questionnaires:
         unit.changes.activated = version_id
 
 
+class _WebSessions:
+    def __init__(self, unit: _UnitOf) -> None:
+        self._unit = unit
+
+    async def add(self, session: StoredWebSession) -> None:
+        self._write(session)
+
+    async def get(self, id_hash: str) -> StoredWebSession | None:
+        return self._unit().work.web_sessions.get(id_hash)
+
+    async def update_tokens(self, id_hash: str, tokens: Tokens, now: datetime) -> None:
+        self._update(id_hash, tokens=tokens, last_seen_at=now)
+
+    async def touch(self, id_hash: str, now: datetime) -> None:
+        self._update(id_hash, last_seen_at=now)
+
+    async def delete(self, id_hash: str) -> bool:
+        return self._delete_where(lambda session: session.id_hash == id_hash) == 1
+
+    async def purge(self, idle_before: datetime, created_before: datetime) -> int:
+        return self._delete_where(
+            lambda session: (
+                session.last_seen_at < idle_before or session.created_at < created_before
+            )
+        )
+
+    def _update(self, id_hash: str, **changes: object) -> None:
+        session = self._unit().work.web_sessions.get(id_hash)
+        if session is not None:
+            self._write(session.model_copy(update=changes))
+
+    def _write(self, session: StoredWebSession) -> None:
+        unit = self._unit()
+        unit.work.web_sessions[session.id_hash] = session
+        unit.changes.web_sessions.add(session.id_hash)
+
+    def _delete_where(self, doomed: Callable[[StoredWebSession], bool]) -> int:
+        unit = self._unit()
+        sessions = unit.work.web_sessions
+        gone = [key for key, session in sessions.items() if doomed(session)]
+        for key in gone:
+            del sessions[key]
+        unit.changes.web_sessions.update(gone)
+        return len(gone)
+
+
+class _ApiKeys:
+    def __init__(self, unit: _UnitOf) -> None:
+        self._unit = unit
+
+    async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
+        unit = self._unit()
+        # The committed keys as they are now, with this unit's own writes on top.
+        current = dict(unit.shared.store.api_keys)
+        _apply(unit.work.api_keys, current, unit.changes.api_keys)
+        if sum(1 for stored in current.values() if stored.owner_sub == key.owner_sub) >= limit:
+            return False
+        unit.work.api_keys[key.client_id] = key
+        unit.changes.api_keys.add(key.client_id)
+        return True
+
+    async def get(self, client_id: str) -> StoredApiKey | None:
+        return self._unit().work.api_keys.get(client_id)
+
+    async def list_for(self, owner_sub: str) -> list[StoredApiKey]:
+        keys = self._unit().work.api_keys.values()
+        return sorted((key for key in keys if key.owner_sub == owner_sub), key=_created_at)
+
+    async def delete(self, client_id: str) -> bool:
+        unit = self._unit()
+        if unit.work.api_keys.pop(client_id, None) is None:
+            return False
+        unit.changes.api_keys.add(client_id)
+        return True
+
+    async def all(self) -> list[StoredApiKey]:
+        return list(self._unit().work.api_keys.values())
+
+
+def _created_at(key: StoredApiKey) -> datetime:
+    return key.created_at
+
+
 class MemoryUnitOfWork:
     def __init__(self, shared: _Shared) -> None:
         self._shared = shared
@@ -349,6 +446,8 @@ class MemoryUnitOfWork:
         self.turns: TurnRepository = _Turns(self._unit)
         self.model_errors: ModelErrorRepository = _ModelErrors(self._unit)
         self.questionnaires: QuestionnaireRepository = _Questionnaires(self._unit)
+        self.web_sessions: WebSessionRepository = _WebSessions(self._unit)
+        self.api_keys: ApiKeyRepository = _ApiKeys(self._unit)
 
     async def __aenter__(self) -> Self:
         self._open = _Unit(self._shared)
