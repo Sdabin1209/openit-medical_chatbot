@@ -634,8 +634,14 @@ def _web_session(
 
 
 def _api_key(
-    number: int, owner_sub: str = SUB, created_at: datetime = T0, label: str = "label"
+    number: int,
+    owner_sub: str = SUB,
+    created_at: datetime | None = None,
+    label: str = "label",
 ) -> StoredApiKey:
+    # Distinct creation times by default: the port orders by them, so list tests need no ties.
+    if created_at is None:
+        created_at = T0 + timedelta(seconds=number)
     return StoredApiKey(
         client_id=f"key-{number}",
         client_uuid=f"uuid-{number}",

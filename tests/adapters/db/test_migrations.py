@@ -17,7 +17,15 @@ from openit.adapters.db.migrate import alembic_config, is_at_head, upgrade_to_he
 
 pytestmark = pytest.mark.integration
 
-EXPECTED_TABLES = {"questionnaire_versions", "sessions", "turns", "model_errors"}
+EXPECTED_TABLES = {
+    "questionnaire_versions",
+    "sessions",
+    "turns",
+    "model_errors",
+    "web_sessions",
+    "api_keys",
+}
+ACCOUNTS_TABLES = {"web_sessions", "api_keys"}
 
 
 async def _table_names(url: str) -> set[str]:
@@ -35,6 +43,18 @@ async def test_upgrade_creates_tables(postgres_url: str) -> None:
     await upgrade_to_head(postgres_url)
 
     assert await _table_names(postgres_url) >= EXPECTED_TABLES
+
+
+@pytest.mark.asyncio
+async def test_upgrade_creates_0002_tables(postgres_url: str) -> None:
+    await upgrade_to_head(postgres_url)
+    assert await _table_names(postgres_url) >= ACCOUNTS_TABLES
+
+    # Downgrading one step drops exactly the accounts tables.
+    await asyncio.to_thread(command.downgrade, alembic_config(postgres_url), "0001")
+    names = await _table_names(postgres_url)
+    assert not ACCOUNTS_TABLES & names
+    assert names >= EXPECTED_TABLES - ACCOUNTS_TABLES
 
 
 @pytest.mark.asyncio
@@ -89,5 +109,6 @@ def test_migration_scripts_are_packaged(tmp_path: Path) -> None:
         "openit/adapters/db/migrations/env.py",
         "openit/adapters/db/migrations/script.py.mako",
         "openit/adapters/db/migrations/versions/0001_initial.py",
+        "openit/adapters/db/migrations/versions/0002_accounts.py",
     ):
         assert expected in names

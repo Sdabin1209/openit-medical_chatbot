@@ -421,7 +421,7 @@ class _ApiKeys:
 
     async def list_for(self, owner_sub: str) -> list[StoredApiKey]:
         keys = self._unit().work.api_keys.values()
-        return sorted((key for key in keys if key.owner_sub == owner_sub), key=_created_at)
+        return sorted((key for key in keys if key.owner_sub == owner_sub), key=_order)
 
     async def delete(self, client_id: str) -> bool:
         unit = self._unit()
@@ -434,8 +434,8 @@ class _ApiKeys:
         return list(self._unit().work.api_keys.values())
 
 
-def _created_at(key: StoredApiKey) -> datetime:
-    return key.created_at
+def _order(key: StoredApiKey) -> tuple[datetime, str]:
+    return key.created_at, key.client_id
 
 
 class MemoryUnitOfWork:
