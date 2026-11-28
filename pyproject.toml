@@ -25,6 +25,7 @@ dependencies = [
 
 [project.scripts]
 openit-serve = "openit.interfaces.serve:main"
+openit-admin = "openit.interfaces.admin:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

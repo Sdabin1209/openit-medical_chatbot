@@ -1,0 +1,170 @@
+"""`openit-admin` against a real database: the operator's list, show, delete, purge, upgrade."""
+
+import asyncio
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from openit.adapters.db.migrate import is_at_head, upgrade_to_head
+from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.domain.types import StoredModelError
+from openit.interfaces.admin import main
+from tests.support.uow_contract import _error, _one_session
+
+pytestmark = pytest.mark.integration
+
+
+async def _run(argv: list[str]) -> int:
+    # main starts its own event loop, so it runs where there is none.
+    return await asyncio.to_thread(main, argv)
+
+
+async def _seed(url: str, *records: Callable[[UUID], StoredModelError]) -> list[int]:
+    """Migrate, add one session, and store one record per builder; return their ids."""
+    await upgrade_to_head(url)
+    engine = create_async_engine(url)
+    try:
+        factory = sql_uow_factory(engine)
+        session = await _one_session(factory)
+        ids: list[int] = []
+        for build in records:
+            async with factory() as uow:
+                await uow.model_errors.add(build(session.id))
+                await uow.commit()
+        async with factory() as uow:
+            ids = [r.id for r in await uow.model_errors.list() if r.id is not None]
+        return ids
+    finally:
+        await engine.dispose()
+
+
+def _at(created_at: datetime, detail: str = "d") -> Callable[[UUID], StoredModelError]:
+    return lambda sid: _error(sid, created_at, detail)
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch: pytest.MonkeyPatch, postgres_url: str) -> None:
+    monkeypatch.setenv("OPENIT_DATABASE_URL", postgres_url)
+
+
+@pytest.mark.asyncio
+async def test_db_upgrade_then_is_at_head(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert not await is_at_head(postgres_url)
+    assert await _run(["db", "upgrade"]) == 0
+    assert await is_at_head(postgres_url)
+
+
+@pytest.mark.asyncio
+async def test_errors_list_show_delete(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    created = datetime(2026, 11, 1, 15, 30, 5, tzinfo=UTC)  # 2026-11-02 00:30:05 in Seoul
+    (record_id,) = await _seed(postgres_url, _at(created, "boom"))
+
+    assert await _run(["errors", "list"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert len(line.splitlines()) == 1
+    assert "2026-11-02 00:30:05+09:00" in line
+    assert "format_violation" in line
+    assert line.split()[0] == str(record_id)
+
+    assert await _run(["errors", "show", str(record_id)]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["id"] == record_id
+    assert shown["detail"] == "boom"
+    assert shown["created_at"] == "2026-11-02T00:30:05+09:00"
+    assert {"session_id", "turn_seq", "kind", "raw_output", "model_input", "session_state"} <= set(
+        shown
+    )
+
+    assert await _run(["errors", "delete", str(record_id)]) == 0
+    capsys.readouterr()
+    assert await _run(["errors", "list"]) == 0
+    assert capsys.readouterr().out.strip() == ""
+
+
+@pytest.mark.asyncio
+async def test_errors_delete_for_session_and_list_filter(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    await _seed(postgres_url, _at(now), _at(now))
+    engine = create_async_engine(postgres_url)
+    try:
+        async with sql_uow_factory(engine)() as uow:
+            session_id = (await uow.model_errors.list())[0].session_id
+    finally:
+        await engine.dispose()
+
+    assert await _run(["errors", "list", "--session", str(session_id)]) == 0
+    assert len(capsys.readouterr().out.strip().splitlines()) == 2
+    assert await _run(["errors", "delete", "--session", str(session_id)]) == 0
+    capsys.readouterr()
+    assert await _run(["errors", "list"]) == 0
+    assert capsys.readouterr().out.strip() == ""
+
+
+@pytest.mark.asyncio
+async def test_errors_since_is_kst_date(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = datetime(2026, 11, 1, 14, 59, 59, tzinfo=UTC)  # 23:59:59 on 11-01 in Seoul
+    start = datetime(2026, 11, 1, 15, 0, 0, tzinfo=UTC)  # 00:00:00 on 11-02 in Seoul
+    ids = await _seed(postgres_url, _at(before), _at(start))
+
+    assert await _run(["errors", "list", "--since", "2026-11-02"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split()[0] for line in lines] == [str(ids[1])]
+
+
+@pytest.mark.asyncio
+async def test_errors_purge_uses_retention(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    ids = await _seed(postgres_url, _at(now - timedelta(days=181)), _at(now - timedelta(days=179)))
+
+    assert await _run(["errors", "purge"]) == 0
+    assert "1" in capsys.readouterr().out
+    assert await _run(["errors", "list"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split()[0] for line in lines] == [str(ids[1])]
+
+
+@pytest.mark.asyncio
+async def test_missing_id_exit_code_1(
+    postgres_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await upgrade_to_head(postgres_url)
+    assert await _run(["errors", "show", "999"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "999" in captured.err
+    assert await _run(["errors", "delete", "999"]) == 1
+    assert "999" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_argument_errors_exit_code_2(capsys: pytest.CaptureFixture[str]) -> None:
+    assert await _run(["errors", "show", "not-a-number"]) == 2
+    assert await _run(["errors", "list", "--since", "11/02"]) == 2
+    assert await _run(["errors", "delete"]) == 2
+    assert await _run(["errors", "delete", "1", "--session", str(UUID(int=1))]) == 2
+    assert await _run([]) == 2
+
+
+@pytest.mark.asyncio
+async def test_needs_only_database_url(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The autouse fixture set the URL; nothing of AppSettings is set, and the run works.
+    for name in ("OPENIT_QUESTIONNAIRE_DIR", "OPENIT_PROMPTS_DIR", "OPENIT_VLLM_A_URL"):
+        monkeypatch.delenv(name, raising=False)
+    await upgrade_to_head(postgres_url)
+    assert await _run(["errors", "list"]) == 0
