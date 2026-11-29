@@ -390,6 +390,36 @@ describe("SessionPage: a failed turn", () => {
     await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 저장된 답"));
     expect(box()).toHaveValue("");
     expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  // The edited words would go as the answer to a question the patient has not seen.
+  it("warns when a late check finds the turn saved and the words in the box were edited", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    server.down = true;
+    await emit(() => turn.cut());
+    await userEvent.type(box(), "이요");
+    server.down = false;
+    server.messages = [...server.messages, message(2, "내 말", "저장된 답")];
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 저장된 답"));
+    expect(box()).toHaveValue("내 말이요");
+    expect(screen.getByRole("alert")).toHaveTextContent("대화가 이미 더 진행되었습니다");
+    expect(server.turns).toHaveLength(1);
+    // Having seen it, the patient can send.
+    await userEvent.type(box(), "{Enter}");
+    expect((await turnNumber(server, 1)).afterSeq).toBe(2);
+  });
+
+  it("warns of words typed while a turn ran whose stream broke after saving it", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    await userEvent.type(box(), "다음 말");
+    server.messages = [...server.messages, message(2, "내 말", "저장된 답")];
+    await emit(() => turn.cut());
+    expect(box()).toHaveValue("다음 말");
+    expect(screen.getByRole("alert")).toHaveTextContent("대화가 이미 더 진행되었습니다");
   });
 
   it.each([
@@ -406,6 +436,9 @@ describe("SessionPage: a failed turn", () => {
     await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument());
     expect(box()).toHaveValue(left);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      added.length > 0 ? "대화가 이미 더 진행되었습니다" : "연결이 끊겨",
+    );
   });
 
   it("says another window is busy and checks again on request", async () => {

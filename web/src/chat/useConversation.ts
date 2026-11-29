@@ -114,6 +114,8 @@ function restored(draft: string, words: string | null): string {
 
 const said = (text: string): Notice => ({ text, recheck: false });
 
+const MOVED_ON = "대화가 이미 더 진행되었습니다. 확인한 뒤 보내 주세요.";
+
 function withPage(state: State, page: QuestionnairePage): State {
   return { ...state, page, changed: changedFields(state.page, page), formStale: false };
 }
@@ -134,10 +136,7 @@ function movedOn(next: State, reading: Reading): State {
   const shown = { ...next, announcement: last.reply, replies: next.replies + 1 };
   if (next.draft === "") return shown;
   if (next.draft === last.utterance) return { ...shown, draft: "", notice: null };
-  return {
-    ...shown,
-    notice: reading.status === "active" ? said("대화가 이미 더 진행되었습니다. 확인한 뒤 보내 주세요.") : null,
-  };
+  return { ...shown, notice: reading.status === "active" ? said(MOVED_ON) : null };
 }
 
 /** The server's reading replaces the screen's; `sent` tells which words to look for in it. */
@@ -160,9 +159,13 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
   const inBox = state.unconfirmed !== null;
   const saved = reading.turns.find((t) => t.seq > sent.after && t.utterance === sent.utterance);
   if (saved !== undefined) {
+    // The sent words leave the box. Anything else in it was written before this turn was seen, so
+    // the patient has to look before sending it.
+    const draft = inBox ? without(state.draft, sent.utterance) : state.draft;
     return {
       ...next,
-      draft: inBox ? without(state.draft, sent.utterance) : state.draft,
+      draft,
+      notice: draft !== "" && reading.status === "active" ? said(MOVED_ON) : null,
       announcement: saved.reply,
       replies: state.replies + 1,
     };
