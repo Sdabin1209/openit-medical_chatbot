@@ -72,6 +72,17 @@ describe("KeysPage", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it("drops the secret when the page is left, so that going back cannot show it", async () => {
+    show([], issueOk);
+    await issue("내 키");
+    expect(await screen.findByText("SECRET-VALUE")).toBeVisible();
+    window.dispatchEvent(new Event("pagehide"));
+    // At once: a page the browser keeps for "back" is frozen right after this event.
+    expect(screen.queryByText("SECRET-VALUE")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "새 키의 비밀값" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("list")).getByText("내 키")).toBeVisible();
+  });
+
   it("issues a key with its label, shows the secret once with a copy button, and lists the key", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const { calls } = show([], issueOk);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { ApiProblem, api } from "../api/client";
 import type { ApiKeyView, IssuedKey } from "../api/types";
 import { useSession } from "../auth";
@@ -53,6 +54,14 @@ export function KeysPage() {
   useEffect(() => {
     if (secret !== null) secretHeading.current?.focus();
   }, [secret]);
+
+  // A browser may keep a left page whole and show it again on "back". The secret goes before
+  // that, drawn at once: the page is frozen right after this event (ASVS 14.3.1).
+  useEffect(() => {
+    const forget = () => flushSync(() => setSecret(null));
+    window.addEventListener("pagehide", forget);
+    return () => window.removeEventListener("pagehide", forget);
+  }, []);
 
   async function issue(event: FormEvent) {
     event.preventDefault();
