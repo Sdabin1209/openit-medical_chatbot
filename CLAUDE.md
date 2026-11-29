@@ -31,6 +31,11 @@ uv run openit-admin keys revoke --owner <id>    # delete all of one patient's AP
 uv run openit-admin keys sweep [--delete]       # list (or delete) key clients the database has no row for (Q93)
 uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
 uv run pytest -q -m integration tests/browser/<file>  # browser tests (browsers in Docker); OPENIT_TEST_PLAYWRIGHT_IMAGE overrides the image
+uv run pytest -q -m integration tests/deploy/<file>   # install-bundle tests: whole compose project with a fake model server; OPENIT_TEST_*_IMAGE override images
+OPENIT_TEST_MODELS_DIR=<weights dir> uv run pytest -q -m integration tests/deploy/test_models.py -k this_gpu  # optional vLLM smoke on this PC's GPU
+
+cp deploy/openit.env.example .env && chmod 600 .env   # install settings: fill in beside compose.yaml, never commit
+docker compose up -d --build --force-recreate        # first start and every update (Q49); plain `up -d` misses changed code, nginx files and certificates
 
 npm --prefix web ci                             # web app (React) dependencies, from the lockfile only
 npm --prefix web test                           # component tests (Vitest)
@@ -43,6 +48,8 @@ uv run python -m openit.interfaces.export_openapi web/openapi.json  # after an A
 Every commit must also pass the web tests, lint and typecheck. Add npm dependencies with `--before=<date 7 days ago>`: npm older than 11.10 ignores `min-release-age`. Serve the web screens by setting `OPENIT_WEB_DIR` to the built `web/dist`.
 
 The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL`, `OPENIT_SESSION_SECRET` and `OPENIT_ADDRESS_LIMITS` (`on` or `off`, no default: `on` on plain Linux, `off` on Docker Desktop, ADR 0014) (`src/openit/interfaces/settings.py`).
+
+The bundle's compose project is `openit-intake`; each deploy test uses its own project name. Another project on this PC owns the `openit_*` containers and networks: leave them alone. Plain Linux needs Docker Engine 28 or later, or the master console on `127.0.0.1:8443` is reachable from the local network (ADR 0015).
 
 ## Data and path rules
 
