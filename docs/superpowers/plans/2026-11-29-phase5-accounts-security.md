@@ -43,7 +43,7 @@
   - realm은 `deploy/keycloak/openit-realm.json`을 가져온다.
   - Docker에 닿지 않을 때만 건너뛴다.
 - **비밀값:** 설정의 비밀값은 모두 `SecretStr`다. 로그, 문제 상세, 오류 메시지에 토큰, 비밀값, sub, 아이디를 넣지 않는다(R §9, 4단계 R13·R19).
-- **인증 실패 로그:** `error_kind`로 남긴다. 값은 `auth:no_credentials`, `auth:inactive`, `auth:unknown_session`, `auth:session_expired`, `auth:unknown_key`, `auth:not_approved`, `auth:csrf`, `auth:rate_limited`, `auth:idp_unavailable`, `auth:callback`이다.
+- **인증 실패 로그:** `error_kind`로 남긴다. 값은 `auth:no_credentials`, `auth:inactive`, `auth:unknown_session`, `auth:session_expired`, `auth:unknown_key`, `auth:not_approved`, `auth:csrf`, `auth:rate_limited`, `auth:idp_unavailable`, `auth:callback`이다. 콜백 실패에 원인 예외가 있으면 `auth:callback:<예외 클래스>`다(판정 R18).
 - **응답:**
   - 401 "로그인이 필요함"이다. 세션 쿠키가 있으면 지운다.
   - 403 "승인되지 않음"이다. 승인 대기와 회수를 구분하지 않는다.

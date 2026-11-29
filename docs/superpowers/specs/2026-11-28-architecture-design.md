@@ -161,6 +161,11 @@ interfaces (web, api)  ──▶  application  ──▶  domain
 
 ## 9. 인증과 인가
 
+> 5단계에서 정한 것(2026-11-29). 아래 항목과 어긋나면 5단계 설계(`2026-11-29-phase5-accounts-security-design.md`)를 따른다.
+> - 자격 증명은 경로별로 나눈다: `/api/v1`은 Bearer만, `/account`와 웹 경로는 세션 쿠키만(5단계 설계 §15.1, [ADR 0011](../../adr/0011-credentials-per-route.md)).
+> - 로그아웃은 서버 간 호출로 Keycloak SSO 세션까지 끝낸다(§15.7).
+> - 관리자 계정은 OTP 필수(Q83), Keycloak은 앱과 다른 호스트 `auth.<도메인>`(Q84), 임시 비밀번호의 남은 위험은 기록하고 받아들인다(Q85)(§16, [ADR 0010](../../adr/0010-asvs-6-3-3-optional-otp.md)).
+
 - **[설계 판단] 웹 로그인:** OIDC 인가 코드 흐름 + PKCE. app이 confidential client다. 토큰은 서버 쪽 세션 저장소(DB)에만 두고, 브라우저에는 HttpOnly·Secure·SameSite 세션 쿠키만 간다. 상태를 바꾸는 요청에는 CSRF 방어를 둔다. 라이브러리는 Authlib다.
 - **가입과 승인(§2, §3):** Keycloak 자체 가입 화면에서 아이디와 비밀번호만 받는다. 가입한 사람에게는 문진 역할(realm role)이 없다. 관리자가 Keycloak 관리 화면에서 역할을 주면 승인, 빼면 회수다. 잠금 해제와 임시 비밀번호 발급도 Keycloak 관리 화면에서 한다(Q42).
 - **API 키(§3):** 환자가 웹에서 발급하면 app이 Keycloak 관리 API로 그 환자 전용 confidential client(client credentials만 허용)를 만들고, 비밀값을 한 번만 보여 준다. 목록과 폐기도 app이 Keycloak에서 한다. 키와 환자의 대응은 문진 DB에 둔다.

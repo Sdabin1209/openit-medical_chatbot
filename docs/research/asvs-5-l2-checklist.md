@@ -137,6 +137,8 @@
 
 ## 5. 장별 점검표
 
+이 표는 5단계를 시작할 때의 분류다. 지금의 맡는 곳, 근거, 상태는 [점검표](../security/asvs-5-l2.md)가 정본이다. 그 밖에 이 표에서 틀린 것(ruff S 규칙, 10.4.5의 공개 client, 6.2.3의 현재 비밀번호 확인)도 거기에 바로잡았다.
+
 ### V1 Encoding and Sanitization
 
 | ID | 레벨 | 요약 | 분류 | 비고(단계, Keycloak 설정, 근거) |
@@ -332,7 +334,7 @@
 | 10.1.1 | L2 | 토큰은 꼭 필요한 구성요소에만 전달 | A(5단계) | 서버 쪽 세션에만 두고 브라우저에는 불투명 쿠키(설계서 §9). 토큰을 로그, 페이지에 내지 않는다 |
 | 10.1.2 | L2 | 인가 코드, ID 토큰은 같은 사용자 에이전트 세션에서 시작한 흐름의 값만 수락 | A(5단계) | state와 nonce를 로그인 전 세션에 묶는다(Authlib) |
 | 10.2.1 | L2 | 코드 흐름의 CSRF 방어(PKCE 또는 state) | A(5단계) | PKCE(S256)와 state를 모두 쓴다 |
-| 10.2.2 | L2 | 여러 인가 서버 사이 혼동 공격 방어 | N/A | 인가 서버가 Keycloak 하나다. iss 검증은 Authlib 기본으로 두 겹 방어가 된다 |
+| 10.2.2 | L2 | 여러 인가 서버 사이 혼동 공격 방어 | N/A | 인가 서버가 Keycloak 하나다. (2026-11-29 정정) iss 확인을 Authlib 기본에 맡기지 않고 앱이 `claims_options`로 명시한다 |
 | 10.3.1 | L2 | 자원 서버는 이 서비스용 토큰만 수락 | A(5단계) | 9.2.3과 같다 |
 | 10.3.2 | L2 | 위임 권한 클레임(sub, scope)으로 인가 결정 | A(5단계) | introspection의 scope와 realm 역할(문진 역할)로 결정한다 |
 | 10.3.3 | L2 | 사용자 식별은 재할당되지 않는 클레임으로 | A(5단계) | PatientId는 sub(설계서 §9). preferred_username 등 바뀔 수 있는 값은 쓰지 않는다 |
@@ -350,8 +352,8 @@
 | 10.4.11 | L2 | 클라이언트에는 필요한 scope만 | B(Keycloak) | Client scopes에서 쓰지 않는 기본 scope 제거. API 키 서비스 계정에는 최소 역할만 |
 | 10.5.1 | L2 | ID 토큰 재생 방어(nonce) | A(5단계) | nonce를 보내고 검증한다(Authlib) |
 | 10.5.2 | L2 | ID 토큰의 sub로 사용자 식별 | A(5단계) | 10.3.3과 같다 |
-| 10.5.3 | L2 | 인가 서버 메타데이터의 issuer가 다르면 거부 | A(5단계) | issuer를 설정 값으로 고정하고 discovery의 issuer를 비교한다 |
-| 10.5.4 | L2 | ID 토큰 aud가 client_id와 같음을 검증 | A(5단계) | Authlib 기본 검증 |
+| 10.5.3 | L2 | 인가 서버 메타데이터의 issuer가 다르면 거부 | A(5단계) | (2026-11-29 정정) discovery를 쓰지 않는다. issuer와 주소를 설정 값으로 등록하므로 비교할 메타데이터가 없고, ID 토큰의 iss를 확인한다 |
+| 10.5.4 | L2 | ID 토큰 aud가 client_id와 같음을 검증 | A(5단계) | (2026-11-29 정정) Authlib은 aud를 기본으로 확인하지 않는다. 앱이 aud=client_id를 필수로 건다 |
 | 10.5.5 | L2 | 백채널 로그아웃 시 DoS와 JWT 혼동 방지 | N/A | 백채널 로그아웃을 쓰지 않는다. 요청마다 introspection으로 회수를 확인한다. 쓰게 되면 5단계 |
 | 10.6.1 | L2 | OP의 response mode는 code 등만 | B(Keycloak) | Implicit과 Hybrid를 끈다(10.4.4) |
 | 10.6.2 | L2 | 강제 로그아웃 DoS 완화 | B(Keycloak) | Keycloak 로그아웃은 id_token_hint나 사용자 확인을 요구한다(기본). post_logout_redirect_uri도 등록 |
