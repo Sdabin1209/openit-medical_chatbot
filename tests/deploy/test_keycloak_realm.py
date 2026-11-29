@@ -836,6 +836,12 @@ def test_keycloak_cookie_attributes(keycloak: KeycloakRealm) -> None:
     with Recording(keycloak.url) as browser:
         tokens = _console_login(keycloak, browser, username, PASSWORD)
 
+    # The one cookie that is encrypted, not only signed (ASVS 11.3.1 to 11.3.3).
+    restart = seen["KC_RESTART"][0].split(".")
+    assert len(restart) == 5  # a JWE
+    header = json.loads(base64.urlsafe_b64decode(restart[0] + "=="))
+    assert (header["alg"], header["enc"]) == ("dir", "A256GCM")
+
     assert set(seen) == {
         "AUTH_SESSION_ID",
         "KC_AUTH_SESSION_HASH",
@@ -871,7 +877,21 @@ def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> 
         assert client["optionalClientScopes"] == [], client_id
 
 
-def test_account_rest_removes_otp_without_reauthentication(keycloak: KeycloakRealm) -> None:
+# The paths of the account API's credentials, with and without the version segment and a
+# trailing slash, and what Keycloak 26.8.2 answers to a DELETE there. The phase 7 proxy
+# block covers all four (ruling R23), the one that answers 404 today included.
+_CREDENTIAL_PATHS = (
+    ("credentials/{id}", 204),
+    ("credentials/{id}/", 204),
+    ("v1alpha1/credentials/{id}", 204),
+    ("v1alpha1/credentials/{id}/", 404),
+)
+
+
+@pytest.mark.parametrize(("path", "status"), _CREDENTIAL_PATHS)
+def test_account_rest_removes_otp_without_reauthentication(
+    keycloak: KeycloakRealm, path: str, status: int
+) -> None:
     """A gap the checklist records (ASVS 7.5.1): max_auth_age covers the account
     console's own screens, not Keycloak's account REST API. Phase 7 blocks the request
     at the proxy. The password cannot be changed or removed this way (ASVS 6.2.3).
@@ -897,9 +917,10 @@ def test_account_rest_removes_otp_without_reauthentication(keycloak: KeycloakRea
     )
     assert removed.status_code == 400, removed.text
 
-    otp = httpx.delete(f"{console}credentials/{stored['otp']}", headers=headers, timeout=_TIMEOUT)
-    assert otp.status_code == 204, otp.text
-    assert [c["type"] for c in keycloak.admin.get_credentials(user_id)] == ["password"]
+    otp = httpx.delete(console + path.format(id=stored["otp"]), headers=headers, timeout=_TIMEOUT)
+    assert otp.status_code == status, otp.text
+    left = {c["type"] for c in keycloak.admin.get_credentials(user_id)}
+    assert left == ({"password"} if status == 204 else {"password", "otp"})
 
 
 def test_disabling_keeps_the_sso_session_and_deleting_ends_it(keycloak: KeycloakRealm) -> None:
@@ -935,3 +956,81 @@ def test_disabling_keeps_the_sso_session_and_deleting_ends_it(keycloak: Keycloak
     keycloak.admin.delete_user(deleted)
     assert refresh(tokens["refresh_token"]) == 400
     assert keycloak.introspect(tokens["access_token"])["active"] is False
+
+
+def test_no_client_turns_on_token_encryption(keycloak: KeycloakRealm) -> None:
+    """ASVS 11.3.1 to 11.3.3. Keycloak offers RSA1_5, a weak padding, as a client's
+    choice for encrypting what it sends that client; no client chooses any encryption,
+    and the realm's only encryption keys are AES and RSA-OAEP."""
+    chosen = {
+        (c["clientId"], name)
+        for c in keycloak.admin.get_clients()
+        for name in c["attributes"]
+        if "encrypt" in name.lower() and c["clientId"] != TEST_CLIENT_ID
+    }
+    assert chosen == set()
+    keys = keycloak.admin.connection.raw_get(f"admin/realms/{keycloak.realm}/keys").json()["keys"]
+    assert {k["algorithm"] for k in keys if k["use"] == "ENC"} == {"AES", "RSA-OAEP"}
+
+
+def test_web_token_reaches_the_account_api(keycloak: KeycloakRealm) -> None:
+    """The recorded exception to ASVS 10.4.11 (ruling R25): openit-web has full scope,
+    so its token carries the user's account roles, which the app never uses. The account
+    API takes it for reading and for ending sessions. It removes no credential, since
+    without the `acr` scope the token states no level of authentication. The token
+    stays on the server."""
+    username, otp_secret = _name("fullscope"), new_otp_secret()
+    user_id = keycloak.make_user(username, PASSWORD, otp_secret=otp_secret)
+    verifier, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        asked = _browser_login(keycloak, browser, username, PASSWORD, challenge)
+        landed = browser.settle(
+            browser.submit(asked, "kc-otp-login-form", {"otp": totp(otp_secret)})
+        )
+    code = callback_code(landed)
+    assert code is not None, landed.text
+    exchanged = httpx.post(
+        keycloak.token_endpoint,
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+            "code_verifier": verifier,
+        },
+        auth=(WEB_CLIENT_ID, keycloak.web_client_secret),
+        timeout=_TIMEOUT,
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    token = exchanged.json()["access_token"]
+    assert "manage-account" in jwt_claims(token)["resource_access"]["account"]["roles"]
+
+    [otp] = [c for c in keycloak.admin.get_credentials(user_id) if c["type"] == "otp"]
+    account = _account_console(keycloak)
+    with httpx.Client(
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        timeout=_TIMEOUT,
+    ) as api:
+        assert api.get(f"{account}sessions/devices").status_code == 200
+        for path in ("credentials", "v1alpha1/credentials"):
+            refused = api.delete(f"{account}{path}/{otp['id']}")
+            assert refused.status_code == 403, refused.text
+        assert api.delete(f"{account}sessions", params={"current": "true"}).status_code == 204
+    assert keycloak.introspect(token)["active"] is False
+
+
+def test_reauthentication_asks_an_otp_user_for_the_code(keycloak: KeycloakRealm) -> None:
+    """ADR 0010: with a live SSO session, the app's `prompt=login` asks a user who has
+    OTP for the password and then the code again."""
+    username, otp_secret = _name("again"), new_otp_secret()
+    keycloak.make_user(username, PASSWORD, otp_secret=otp_secret)
+    _, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD, otp_secret)
+        page = browser.get(
+            keycloak.auth_endpoint, _authorize_params(challenge) | {"prompt": "login"}
+        )
+        assert page.status_code == 200, page.text
+        sent = browser.settle(browser.submit(page, "kc-form-login", {"password": PASSWORD}))
+
+    assert callback_code(sent) is None
+    assert "kc-otp-login-form" in page_forms(sent.text).actions
