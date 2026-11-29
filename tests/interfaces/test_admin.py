@@ -360,3 +360,125 @@ async def test_keys_revoke_unexpected_error_exits_3_without_detail(
     err = capsys.readouterr().err
     assert err.strip() == "key revocation failed: RuntimeError"
     assert idp.closed
+
+
+@pytest.fixture
+def _no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openit.interfaces.admin.SWEEP_SETTLE_SECONDS", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_sweep_lists_rowless_clients_and_deletes_nothing(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    [kept] = await _seed_keys(postgres_url, idp, "owner-1", 1)
+    stray = await idp.create_key_client("owner-1", "no row")
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        f"no row: {stray.client_id}",
+        "database knows 1 of 2 key client(s); 1 without a row",
+    ]
+    assert len(await idp.list_key_clients()) == 2
+    assert kept not in "".join(out)
+    assert idp.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env", "_no_settle")
+async def test_keys_sweep_delete_removes_them(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    [kept] = await _seed_keys(postgres_url, idp, "owner-1", 1)
+    stray = await idp.create_key_client("owner-1", "no row")
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep", "--delete"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [f"deleted {stray.client_id}", "deleted 1 key client(s)"]
+    assert [client_id for client_id, _ in await idp.list_key_clients()] == [kept]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env", "_no_settle")
+async def test_keys_sweep_delete_refuses_when_the_database_knows_none(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await upgrade_to_head(postgres_url)
+    await idp.create_key_client("owner-1", "one")
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep", "--delete"]) == 4
+    captured = capsys.readouterr()
+    assert "knows none of the 1 key client(s)" in captured.err
+    assert len(await idp.list_key_clients()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_sweep_with_nothing_to_do_exits_0(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await _seed_keys(postgres_url, idp, "owner-1", 1)
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "database knows 1 of 1 key client(s); 0 without a row"
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env", "_no_settle")
+@pytest.mark.parametrize("extra", [[], ["--delete"]])
+async def test_keys_sweep_identity_failure_exits_3(
+    postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+) -> None:
+    idp = _ClosableFake()
+    await _seed_keys(postgres_url, idp, "owner-1", 1)
+    idp.unreachable = True
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep", *extra]) == 3
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "identity server failed" in captured.err
+    assert "Traceback" not in captured.err
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env", "_no_settle")
+async def test_keys_sweep_delete_partial_failure_exits_3(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await _seed_keys(postgres_url, idp, "owner-1", 1)
+    await idp.create_key_client("owner-1", "no row")
+
+    async def down(client_uuid: str) -> None:
+        raise IdentityProviderError("down")
+
+    idp.delete_client = down  # type: ignore[method-assign]
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep", "--delete"]) == 3
+    assert "identity server failed" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_sweep_database_failure_exits_3_without_detail(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # No migration was run: the table is missing, which must not look like "nothing to do".
+    idp = _ClosableFake()
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "sweep"]) == 3
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "key sweep failed" in captured.err
+    assert "Traceback" not in captured.err

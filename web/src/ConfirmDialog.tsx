@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, type ReactNode } from "react";
+import { SessionWarningContext } from "./sessionWarningContext";
 
 interface Props {
   title: string;
@@ -19,6 +20,21 @@ export function ConfirmDialog({ title, confirmLabel, busy, onConfirm, onCancel, 
   /** True once this component ends the dialog itself, so its own close is not mistaken for the patient's. */
   const ending = useRef(false);
   const id = useId();
+  const warning = useContext(SessionWarningContext);
+  const cancel = useRef(onCancel);
+  useEffect(() => {
+    cancel.current = onCancel;
+  });
+
+  // A modal makes the page behind it inert, the expiry warning's button too: a question that was open
+  // when that warning appeared gives way to it, unless work it started is still running. One asked
+  // afterwards stays (the patient chose it), and the final warning has no button to reach.
+  const extendable = warning === "extendable";
+  const wasExtendable = useRef(extendable);
+  useEffect(() => {
+    if (extendable && !wasExtendable.current && !busy) cancel.current();
+    wasExtendable.current = extendable;
+  }, [extendable, busy]);
 
   useEffect(() => {
     const element = dialog.current;

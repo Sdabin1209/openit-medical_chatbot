@@ -28,6 +28,7 @@ uv run openit-serve                             # run the app
 uv run openit-admin errors list                 # operator commands on the server
 uv run openit-admin db upgrade                  # apply migrations
 uv run openit-admin keys revoke --owner <id>    # delete all of one patient's API keys (Q86)
+uv run openit-admin keys sweep [--delete]       # list (or delete) key clients the database has no row for (Q93)
 uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
 uv run pytest -q -m integration tests/browser/<file>  # browser tests (browsers in Docker); OPENIT_TEST_PLAYWRIGHT_IMAGE overrides the image
 
@@ -41,7 +42,7 @@ uv run python -m openit.interfaces.export_openapi web/openapi.json  # after an A
 
 Every commit must also pass the web tests, lint and typecheck. Add npm dependencies with `--before=<date 7 days ago>`: npm older than 11.10 ignores `min-release-age`. Serve the web screens by setting `OPENIT_WEB_DIR` to the built `web/dist`.
 
-The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL` and `OPENIT_SESSION_SECRET` (`src/openit/interfaces/settings.py`).
+The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL`, `OPENIT_SESSION_SECRET` and `OPENIT_ADDRESS_LIMITS` (`on` or `off`, no default: `on` on plain Linux, `off` on Docker Desktop, ADR 0014) (`src/openit/interfaces/settings.py`).
 
 ## Data and path rules
 
@@ -72,7 +73,7 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 
 ## Working process
 
-Follow the superpowers flow: judge → design → review → execute (§13). Take the recommended option without asking the user (requirements §13; reconfirmed by the user on 2026-11-28) and report results and the calls you made. Ask only for decisions that are truly the user's: spending money, opening external accounts or servers, irreversible or outward-facing actions.
+Follow the superpowers flow: judge → design → review → execute (§13), and use the superpowers and mattpocock skills where they fit (the user's standing instruction). Take the recommended option without asking the user (requirements §13; reconfirmed by the user on 2026-11-28) and report results and the calls you made. Ask only for decisions that are truly the user's: spending money, opening external accounts or servers, irreversible or outward-facing actions.
 
 - Give each reviewer `NoneCommit/requirements.md` and the user's decisions, and have them check that every decision traces to a requirement or a user decision.
 - Never rewrite existing commits (no rebase, amend, or force-push). Fix mistakes with a new commit.

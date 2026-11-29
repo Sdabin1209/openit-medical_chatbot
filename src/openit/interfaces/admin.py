@@ -11,6 +11,14 @@ separate process from the app, so it does not share the app's lock. In an accoun
 the order is: remove the `patient` role first (that blocks new keys), run `keys revoke`,
 log out all of the user's sessions, reset the password, then approve the account again
 (ADR 0010).
+
+`keys sweep` lists the key clients at the identity server that no database row names, and
+how many of its key clients the database knows. The app's daily cleanup never deletes them
+(it only warns, `cleanup:rowless_clients`). `keys sweep --delete` deletes them, but refuses
+(exit 4) when the database knows none of the provider's key clients, which is an empty,
+new or foreign database. It waits 10 seconds and reads the rows again first, and deletes
+only the clients still without a row. Compare the list with the Keycloak admin console
+before using `--delete` after a restore (user decision Q93).
 """
 
 import argparse
@@ -31,6 +39,7 @@ from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.adapters.keycloak.provider import KeycloakIdentityProvider
 from openit.application.api_keys import ApiKeyService
 from openit.application.model_errors import ModelErrorService
+from openit.domain.ports import IdentityProviderError
 from openit.domain.types import PatientId, StoredModelError
 from openit.interfaces.settings import DatabaseSettings, KeycloakSettings, problem_lines
 
@@ -39,6 +48,10 @@ EXIT_OK = 0
 EXIT_NOT_FOUND = 1
 EXIT_USAGE = 2
 EXIT_IDENTITY = 3
+EXIT_REFUSED = 4
+# How long `keys sweep --delete` waits before it reads the rows again, so that a key being
+# issued in the app (client first, row after) is not taken for a stray.
+SWEEP_SETTLE_SECONDS = 10
 
 
 def _kst_since(text: str) -> datetime:
@@ -88,6 +101,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     revoke = keys.add_parser("revoke", help="remove all of one patient's API keys")
     revoke.add_argument("--owner", required=True, help="the Keycloak user ID")
+    sweep = keys.add_parser(
+        "sweep", help="list the key clients that no database row names; --delete removes them"
+    )
+    sweep.add_argument("--delete", action="store_true", help="delete them (see the module note)")
     return parser
 
 
@@ -107,7 +124,7 @@ def _json(record: StoredModelError) -> str:
 
 
 async def _errors(args: argparse.Namespace, settings: DatabaseSettings) -> int:
-    engine = create_async_engine(settings.database_url)
+    engine = create_async_engine(settings.database_url.get_secret_value())
     try:
         service = ModelErrorService(
             sql_uow_factory(engine), SystemClock(), settings.model_error_retention_days
@@ -151,8 +168,10 @@ async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
     idp = _identity_provider(settings)
     engine: AsyncEngine | None = None
     try:
-        engine = create_async_engine(settings.database_url)
+        engine = create_async_engine(settings.database_url.get_secret_value())
         service = ApiKeyService(sql_uow_factory(engine), idp, SystemClock())
+        if args.action == "sweep":
+            return await _sweep(service, args.delete)
         try:
             result = await service.revoke_all(PatientId(args.owner))
         except Exception as error:  # a database outage must not look like "no keys"
@@ -174,9 +193,41 @@ async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
             await engine.dispose()
 
 
+async def _sweep(service: ApiKeyService, delete: bool) -> int:
+    try:
+        result = await service.sweep(delete=delete, settle_seconds=SWEEP_SETTLE_SECONDS)
+    except IdentityProviderError:
+        print("identity server failed; nothing was changed", file=sys.stderr)
+        return EXIT_IDENTITY
+    except Exception as error:  # a database outage must not look like "nothing to do"
+        print(f"key sweep failed: {type(error).__name__}", file=sys.stderr)
+        return EXIT_IDENTITY
+    summary = f"database knows {result.known} of {result.listed} key client(s)"
+    if result.refused:
+        print(
+            f"refused: the database knows none of the {result.listed} key client(s); "
+            "it may be empty, new or foreign. Nothing was deleted.",
+            file=sys.stderr,
+        )
+        return EXIT_REFUSED
+    if not delete:
+        for client_id in result.rowless:
+            print(f"no row: {client_id}")
+        print(f"{summary}; {len(result.rowless)} without a row")
+        return EXIT_OK
+    for client_id in result.deleted:
+        print(f"deleted {client_id}")
+    if result.failed:
+        left = len(result.rowless) - len(result.deleted)
+        print(f"identity server failed; up to {left} key client(s) remain", file=sys.stderr)
+        return EXIT_IDENTITY
+    print(f"deleted {len(result.deleted)} key client(s)")
+    return EXIT_OK
+
+
 async def _run(args: argparse.Namespace, settings: DatabaseSettings) -> int:
     if args.group == "db":
-        await upgrade_to_head(settings.database_url)
+        await upgrade_to_head(settings.database_url.get_secret_value())
         print("database is at the latest schema")
         return EXIT_OK
     return await _errors(args, settings)
@@ -192,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             and (args.id is None) == (args.session is None)
         ):
             parser.error("delete takes either an ID or --session, not both or neither")
-        if args.group == "keys":
+        if args.group == "keys" and args.action == "revoke":
             args.owner = args.owner.strip()
             if not args.owner:
                 parser.error("--owner must not be empty")

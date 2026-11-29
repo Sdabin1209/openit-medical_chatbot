@@ -14,6 +14,9 @@ import httpx
 from fastapi import FastAPI
 from limits.storage import MemoryStorage
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from prometheus_client import CollectorRegistry
+from prometheus_fastapi_instrumentator import Instrumentator
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.sessions import SessionMiddleware
@@ -53,6 +56,7 @@ from openit.interfaces.api.login import (
     login_router,
     logout_router,
 )
+from openit.interfaces.api.method_bound import BoundMethodMiddleware
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.request_id import RequestIdMiddleware
@@ -119,7 +123,8 @@ class _ApiApp(FastAPI):
 
     def build_middleware_stack(self) -> ASGIApp:
         docs = frozenset(path for path in (self.docs_url, self.redoc_url) if path is not None)
-        secured = SecurityHeadersMiddleware(super().build_middleware_stack(), without_policy=docs)
+        inner = BoundMethodMiddleware(super().build_middleware_stack())
+        secured = SecurityHeadersMiddleware(inner, without_policy=docs)
         return RequestIdMiddleware(NoStoreMiddleware(secured))
 
 
@@ -142,6 +147,8 @@ def create_api(
     is served when given."""
     app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
+        # A slash redirect would reach the metrics with the raw path as its label.
+        redirect_slashes=False,
         docs_url="/docs" if expose_api_docs else None,
         redoc_url="/redoc" if expose_api_docs else None,
         openapi_url="/openapi.json" if expose_api_docs else None,
@@ -154,6 +161,10 @@ def create_api(
     if web_identity_dependency is not None:
         app.dependency_overrides[web_patient] = web_identity_dependency
     register_problem_handlers(app)
+    # The standard HTTP metrics, labelled by route template only (an unmatched path is
+    # grouped), on a registry of the app's own. The proxy keeps /metrics from the outside.
+    metrics = Instrumentator(registry=CollectorRegistry())
+    metrics.instrument(app).expose(app, include_in_schema=False)
     app.include_router(health_router)
     # The same routes twice: bearer for API keys, cookie and CSRF for the browser.
     for prefix, patient in (
@@ -186,12 +197,12 @@ def vllm_health_url(base_url: str) -> str:
     return base_url.rstrip("/").removesuffix("/v1") + "/health"
 
 
-def _vllm_client(base_url: str) -> AsyncOpenAI:
+def _vllm_client(base_url: str, api_key: SecretStr | None) -> AsyncOpenAI:
     """The SDK follows redirects by default; a model server never needs one, and a
     followed one would send the patient's words elsewhere (ASVS 15.3.2)."""
     return AsyncOpenAI(
         base_url=base_url,
-        api_key="EMPTY",
+        api_key="EMPTY" if api_key is None else api_key.get_secret_value(),
         http_client=DefaultAsyncHttpxClient(follow_redirects=False),
     )
 
@@ -260,9 +271,10 @@ async def _stop(task: asyncio.Task[None]) -> None:
 async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> None:
     """Open the database, register the configured questionnaire, and build the model
     adapters and the services onto `app.state`; `stack` closes whatever was opened."""
-    engine = create_async_engine(settings.database_url)
+    database_url = settings.database_url.get_secret_value()
+    engine = create_async_engine(database_url)
     stack.push_async_callback(engine.dispose)
-    if not await is_at_head(settings.database_url):
+    if not await is_at_head(database_url):
         raise StartupRefused(_SCHEMA_BEHIND_HEAD)
     uow_factory = sql_uow_factory(engine)
     clock = SystemClock()
@@ -278,9 +290,9 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         await uow.commit()
 
     prompts = load_system_prompts(settings.prompts_dir)
-    client_a = _vllm_client(settings.vllm_a_url)
+    client_a = _vllm_client(settings.vllm_a_url, settings.vllm_api_key)
     stack.push_async_callback(client_a.close)
-    client_b = _vllm_client(settings.vllm_b_url)
+    client_b = _vllm_client(settings.vllm_b_url, settings.vllm_api_key)
     stack.push_async_callback(client_b.close)
     interpreter = VllmInterpreter(
         client_a,
@@ -326,7 +338,8 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         max_age=timedelta(hours=settings.session_max_hours),
     )
     api_keys = ApiKeyService(uow_factory, idp, clock)
-    rate_limits = RateLimits(MemoryStorage())
+    rate_limits = RateLimits(MemoryStorage(), address_limits=settings.address_limits == "on")
+    _log.info(f"address_limits_{settings.address_limits}")
     app.state.services = Services(
         sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
         turns=TurnService(

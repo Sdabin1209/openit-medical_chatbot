@@ -198,7 +198,7 @@ class KeycloakIdentityProvider:
                 if not isinstance(value, str) or not value:
                     raise _Unusable()
         except IdentityProviderError:
-            # Best effort: a client left behind is removed by the API-key cleanup.
+            # Best effort: a client left behind opens nothing and waits for `keys sweep`.
             with suppress(IdentityProviderError):
                 await self.delete_client(client_uuid)
             raise

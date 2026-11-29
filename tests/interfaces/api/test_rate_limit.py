@@ -54,6 +54,18 @@ async def test_default_limits(name: LimitName, allowed: int, window: int) -> Non
     assert window - 5 <= refused.value.retry_after <= window
 
 
+async def test_limits_off_count_nothing_by_address_but_still_by_patient() -> None:
+    limits = RateLimits(MemoryStorage(), address_limits=False)
+    for _ in range(100):
+        limits.check("auth", "k")
+        limits.check("bearer", "k")
+
+    for _ in range(30):
+        limits.check("turn", "k")
+    with pytest.raises(RateLimited):
+        limits.check("turn", "k")
+
+
 async def test_purge_drops_only_keys_with_an_empty_window() -> None:
     # Ruling R15: the storage trims old entries but keeps every key it has seen.
     storage = MemoryStorage()

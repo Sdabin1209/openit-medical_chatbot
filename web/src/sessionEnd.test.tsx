@@ -387,6 +387,53 @@ describe("a login replaced by a newer one", () => {
   });
 });
 
+// A second person logging in on a shared PC must not leave the first one's data in an older tab.
+describe("a newer login loading in another tab", () => {
+  it("a newer login clears an older tab", async () => {
+    await open();
+    await fromAnotherTab({ type: "login", login: "a newer one" });
+    expect(content()).not.toBeInTheDocument();
+    expect(replaced()).toBeVisible();
+  });
+
+  it("a not-approved newer login clears it too", async () => {
+    await open();
+    await fromAnotherTab({ type: "login", login: null });
+    expect(content()).not.toBeInTheDocument();
+    expect(replaced()).toBeVisible();
+  });
+
+  it("the same login loading again clears nothing", async () => {
+    await open();
+    await fromAnotherTab({ type: "login", login: "tok" });
+    expect(content()).toBeInTheDocument();
+    expect(replaced()).not.toBeInTheDocument();
+  });
+
+  it("ignores a login message without a string or null", async () => {
+    await open();
+    await fromAnotherTab({ type: "login", login: 5 });
+    await fromAnotherTab({ type: "login" });
+    expect(content()).toBeInTheDocument();
+  });
+
+  it("tells the other tabs which login it loaded", async () => {
+    await open();
+    await act(delivery);
+    expect(heard).toContainEqual({ type: "login", login: "tok" });
+  });
+
+  it("tells the other tabs when its login is not approved", async () => {
+    fakeFetch((call) =>
+      call.path === "/account/session" ? problem(403, "/problems/not-approved") : undefined,
+    );
+    render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/"] })} />);
+    await screen.findByText("관리자 승인 후 이용할 수 있습니다.");
+    await act(delivery);
+    expect(heard).toContainEqual({ type: "login", login: null });
+  });
+});
+
 describe("an approval revoked in use", () => {
   it("clears the screen at the next request, like the end of the login, and tells the others", async () => {
     await open((call) => (call.method === "DELETE" ? problem(403, "/problems/not-approved") : undefined));

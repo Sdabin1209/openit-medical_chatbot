@@ -2,7 +2,7 @@
 
 - `api_patient` (`/api/v1`): an `Authorization: Bearer` token only. Cookies are never
   read, so the API is not open to CSRF. Tokens tried are rate-limited per client address
-  before the identity provider is asked.
+  before the identity provider is asked, unless `OPENIT_ADDRESS_LIMITS` is `off` (ADR 0014).
 - `web_patient` (`/account` and the web routes): the session cookie only. On an unsafe
   method the CSRF token is checked against the stored session before the session is
   authenticated, so a forged request never counts as activity. Its 401 for a cookie

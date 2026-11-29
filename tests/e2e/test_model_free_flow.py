@@ -112,7 +112,7 @@ async def _models() -> AsyncIterator[Models]:
 def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> AppSettings:
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
+        database_url=SecretStr(database_url),
         questionnaire_dir=questionnaire_dir,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=models.a.base_url,
@@ -123,6 +123,7 @@ def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> App
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 

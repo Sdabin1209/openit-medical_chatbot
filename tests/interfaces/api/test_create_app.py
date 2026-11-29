@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -69,7 +69,7 @@ def test_vllm_health_url_strips_v1() -> None:
 def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> AppSettings:
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
+        database_url=SecretStr(database_url),
         questionnaire_dir=QUESTIONNAIRE_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=a.base_url,
@@ -80,6 +80,7 @@ def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> Ap
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 
@@ -269,7 +270,7 @@ def offline_settings() -> AppSettings:
     """Settings whose database is never reached: the engine connects lazily."""
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url="postgresql+asyncpg://openit:SECRET-PW@127.0.0.1:1/openit",
+        database_url=SecretStr("postgresql+asyncpg://openit:SECRET-PW@127.0.0.1:1/openit"),
         questionnaire_dir=QUESTIONNAIRE_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url="http://127.0.0.1:1/v1",
@@ -280,6 +281,7 @@ def offline_settings() -> AppSettings:
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 
@@ -471,7 +473,9 @@ async def test_vllm_clients_follow_no_redirect(
     monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
     monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
     async with FakeOpenAIServer() as server:
-        app = create_app(_settings(offline_settings().database_url, server, server))
+        app = create_app(
+            _settings(offline_settings().database_url.get_secret_value(), server, server)
+        )
         async with app.router.lifespan_context(app):
             assert len(clients) == 2
             for client in clients:
@@ -525,7 +529,12 @@ async def test_daily_maintenance_runs_every_job_though_one_fails(
     text = capsys.readouterr().err
     assert "text-that-must-not-be-logged" not in text
     lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
-    failures = {(line["level"], line.get("error_kind")) for line in lines}
+    # The startup line about the address limits is no failure.
+    failures = {
+        (line["level"], line.get("error_kind"))
+        for line in lines
+        if not line["event"].startswith("address_limits_")
+    }
     assert failures == {("warning", "internal:RuntimeError")}
 
 
@@ -533,3 +542,62 @@ def test_app_knows_the_account_console_url() -> None:
     app = create_app(offline_settings())
 
     assert app.state.account_console_url == f"{UNREACHED_IDP.rstrip('/')}/realms/openit/account"
+
+
+@pytest.mark.parametrize(("choice", "counts"), [("on", True), ("off", False)])
+@pytest.mark.asyncio
+async def test_address_limits_follow_the_setting_and_startup_logs_it(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    choice: Literal["on", "off"],
+    counts: bool,
+) -> None:
+    _start_without_database(monkeypatch)
+    app = create_app(offline_settings().model_copy(update={"address_limits": choice}))
+
+    async with app.router.lifespan_context(app):
+        limits = app.state.services.rate_limits
+        refused = False
+        try:
+            for _ in range(100):
+                limits.check("auth", "k")
+                limits.check("bearer", "k")
+        except RateLimited:
+            refused = True
+        for _ in range(30):
+            limits.check("turn", "p")
+        with pytest.raises(RateLimited):
+            limits.check("turn", "p")
+
+    assert refused is counts
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    events = {line["event"] for line in lines}
+    assert f"address_limits_{choice}" in events
+    assert f"address_limits_{'off' if choice == 'on' else 'on'}" not in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "expected"), [(None, "EMPTY"), ("model-key-value", "model-key-value")]
+)
+async def test_vllm_clients_carry_the_model_key(
+    monkeypatch: pytest.MonkeyPatch, key: str | None, expected: str
+) -> None:
+    clients: list[AsyncOpenAI] = []
+
+    def recording(adapter: Callable[..., Any]) -> Callable[..., Any]:
+        def build(client: AsyncOpenAI, *args: Any, **kwargs: Any) -> Any:
+            clients.append(client)
+            return adapter(client, *args, **kwargs)
+
+        return build
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
+    monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
+    settings = offline_settings().model_copy(
+        update={"vllm_api_key": None if key is None else SecretStr(key)}
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        assert [client.api_key for client in clients] == [expected, expected]
