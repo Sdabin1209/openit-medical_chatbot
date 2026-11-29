@@ -256,7 +256,7 @@
 | 7.3.1 | L2 | 비활동 타임아웃으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 비활동 30분: `application/test_auth::test_session_idle_and_max_age`, `application/test_auth::test_not_approved_traffic_does_not_extend_idle`, `deploy/test_keycloak_realm::test_session_lifetimes_and_event_storage`(통합). |
 | 7.3.2 | L2 | 절대 최대 수명으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 최대 12시간: 위와 같은 시험. |
 | 7.4.1 | L1 | 로그아웃 또는 만료 뒤 세션 사용 불가 | A5 | 앱 5단계 | 충족 | `e2e/test_login_flow::test_web_login_to_api_key_to_turn`(통합: Keycloak 세션 종료와 옛 쿠키 401), `e2e/test_login_flow::test_never_approved_user_can_log_out`(통합: 승인 전에도 로그아웃), `application/test_auth::test_end_session_deletes_even_if_idp_fails`, `application/test_auth::test_session_idle_and_max_age`. |
-| 7.4.2 | L1 | 계정 비활성, 삭제 시 모든 세션 종료 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비활성·삭제한 계정은 바로 거절된다(`adapters/keycloak/test_provider::test_disable_user_makes_tokens_inactive` (통합), `application/test_auth::test_bearer_paths`; 앱 세션 행은 비활성 상태의 다음 요청 때 지운다, `application/test_auth::test_session_paths`). 삭제는 Keycloak 세션을 끝내지만, 비활성화는 SSO 세션을 남겨 다시 켜면 되살아난다(`deploy/test_keycloak_realm::test_disabling_keeps_the_sso_session_and_deleting_ends_it` (통합)). 계정을 끈 다음 그 사용자의 세션을 끝내는 운영 절차("Logout all sessions")를 7단계가 둔다. 자동 종료를 만들지 않는 것은 사용자 수용 2026-11-29(Q87, 19)이다. 삭제한 환자의 키는 정리 작업이 지운다(`application/test_api_keys::test_cleanup_removes_orphans_both_ways`). (판정 R24) |
+| 7.4.2 | L1 | 계정 비활성, 삭제 시 모든 세션 종료 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비활성·삭제한 계정은 바로 거절된다(`adapters/keycloak/test_provider::test_disable_user_makes_tokens_inactive` (통합), `application/test_auth::test_bearer_paths`; 앱 세션 행은 비활성 상태의 다음 요청 때 지운다, `application/test_auth::test_session_paths`). 삭제는 Keycloak 세션을 끝내지만, 비활성화는 SSO 세션을 남겨 다시 켜면 되살아난다(`deploy/test_keycloak_realm::test_disabling_keeps_the_sso_session_and_deleting_ends_it` (통합)). 계정을 끈 다음 그 사용자의 세션을 끝내는 운영 절차("Logout all sessions")를 7단계가 둔다. 자동 종료를 만들지 않는 것은 사용자 수용 2026-11-29(Q87, 19)이다. 삭제한 환자의 키는 정리 작업이 지운다(`application/test_api_keys::test_cleanup_removes_ownerless_rows_and_keeps_rowless_clients`). (판정 R24) |
 | 7.4.3 | L2 | 인증 요소 변경 뒤 다른 세션 종료 선택지 제공 | B | Keycloak 설정 | 예외 | 비밀번호 변경과 OTP 설정 화면에는 '다른 세션 로그아웃'이 있다(실측 K5). OTP를 지우는 확인 화면에는 없다(실측 K5). 그때 환자는 계정 화면에서 세션을 끝낼 수 있다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). Keycloak 26.8.2의 화면은 고치지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 3). API 키 화면이 "기기 목록에서 로그아웃하세요"를 안내한다(web `pages/KeysPage.test.tsx`). |
 | 7.4.4 | L2 | 인증이 필요한 모든 화면에 로그아웃이 눈에 잘 띔 | A6 | 앱 6단계 | 충족 | 로그인한 모든 화면의 머리에 로그아웃이 있고(web `pages/Shell.test.tsx`), 승인 대기 화면에도 있다. 세 브라우저에서 로그아웃까지 확인한다(`browser/test_web_flow::test_a_patients_whole_visit` (통합), `test_everything_works_with_the_keyboard_alone` (통합)). |
 | 7.4.5 | L2 | 관리자가 개별, 전체 사용자 세션 종료 가능 | B | Keycloak 설정 | 충족 | 관리자가 사용자 하나와 realm 전체의 세션을 끝낸다(실측 K14). 앱 세션은 다음 요청의 introspection에서 끊긴다(`application/test_auth::test_session_paths`). |
@@ -616,7 +616,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 |---|---|---|
 | 턴(A·B 모델 호출, SSE) | GPU 점유, 긴 응답 | 동시 1개 대기열과 "대기 중" 이벤트, 첫 글자 20초, 그 뒤 30초, 출력 상한(A 800, B 152 토큰), 문진당 동시 1개(409), 30/분, 연결이 끊기면 버림 |
 | 요청마다 Keycloak 확인 | Keycloak 지연·장애 | 호출 시간 제한 5초, 닿지 않으면 503(열지 않음), `bearer` 60/분 |
-| API 키 발급(Keycloak client 생성) | client 쌓임 | 5개, 10/시, 하루 한 번 정리 |
+| API 키 발급(Keycloak client 생성) | client 쌓임 | 5개, 10/시. 행 없이 남은 client는 경고(`cleanup:rowless_clients`) 뒤 운영자가 `keys sweep`으로 지움 |
 | 하루 정리 작업 | Keycloak·DB 지연 | 단계마다 따로 실패, 다음 날 다시 |
 | 큰 요청 본문 | 메모리 | 프록시의 본문 크기 제한(7단계) |
 
@@ -637,7 +637,7 @@ SSE는 바로 시작해 대기를 알리므로, 대기 때문에 client 시간 �
 앱의 `error_kind`:
 - 인증·인가: `auth:no_credentials`, `auth:inactive`, `auth:unknown_session`, `auth:session_expired`, `auth:unknown_key`, `auth:not_approved`, `auth:csrf`, `auth:rate_limited`, `auth:idp_unavailable`, `auth:callback`, `auth:callback:<예외 클래스>`(다시 인증하지 않은 로그인은 `auth:callback:StaleAuthentication`)
 - 거절한 요청: `refused:not_found`, `refused:invalid_input`, `refused:key_limit`
-- 정리 작업: `cleanup:idp_unavailable`, `cleanup:all_owners_missing`
+- 정리 작업: `cleanup:idp_unavailable`, `cleanup:all_owners_missing`, `cleanup:rowless_clients`
 - 시작: `startup_refused`, `startup:<예외 클래스>`
 - 그 밖: `internal:<예외 클래스>`, 턴 실패 종류
 

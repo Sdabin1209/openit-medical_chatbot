@@ -2,9 +2,10 @@
 
 A key is a client at the identity provider plus a row in our table that names its
 owner. The two can disagree after a crash or a failed call, so each step undoes the
-provider side when the table side fails, and `cleanup` removes what is left on either
-side. The secret is returned once by `issue`; it is never stored or logged. No sub,
-client id or secret goes into an exception message or a log line.
+provider side when the table side fails. `cleanup` removes rows whose owner is gone; a
+client left without a row stays until the operator runs `keys sweep` (Q93). The secret
+is returned once by `issue`; it is never stored or logged. No sub, client id or secret
+goes into an exception message or a log line.
 """
 
 import asyncio
@@ -77,8 +78,8 @@ class ApiKeyService:
         self._idp = idp
         self._clock = clock
         self._limit = limit
-        # `issue` and `cleanup` never overlap: cleanup would delete the client of a key
-        # whose row is not yet committed. `revoke_all` takes it; `revoke` does not.
+        # `issue` and `cleanup` never overlap, so cleanup never judges a key that is half
+        # issued. `revoke_all` takes it; `revoke` does not.
         self._lock = asyncio.Lock()
         self._compensations: set[asyncio.Task[None]] = set()
 
@@ -284,7 +285,7 @@ class ApiKeyService:
     async def _compensate(self, client_uuid: str) -> None:
         """Delete the client, shielded so a repeated cancel does not stop it. A failure
         is logged by class name and swallowed; the caller re-raises the original error,
-        and a stray client is left for `cleanup`."""
+        and a stray client is left for `keys sweep`."""
         task = asyncio.ensure_future(self._idp.delete_client(client_uuid))
         self._compensations.add(task)
         task.add_done_callback(self._compensations.discard)
