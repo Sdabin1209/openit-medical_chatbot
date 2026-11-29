@@ -8,6 +8,7 @@ docs/security/asvs-5-l2.md whose evidence it is.
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -200,6 +201,29 @@ def _fail_logins(keycloak: KeycloakRealm, username: str, times: int) -> None:
     for _ in range(times):
         _refusal(partial(keycloak.user_token, username, "not the password at all"))
         time.sleep(_FAILURE_GAP_S)
+
+
+# Screens in Korean only: requirements §10 (Q39).
+
+
+def test_login_and_account_pages_are_korean(keycloak: KeycloakRealm) -> None:
+    _, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        login = browser.get(
+            f"{keycloak.realm_url}/protocol/openid-connect/auth", _authorize_params(challenge)
+        )
+        registration = browser.get(
+            f"{keycloak.realm_url}/protocol/openid-connect/registrations",
+            _authorize_params(challenge),
+        )
+        account = browser.get(_account_console(keycloak))
+    for page in (login, registration):
+        assert page.status_code == 200, page.text
+        assert re.search(r"<html[^>]*\blang=\"ko\"", page.text), page.text[:300]
+        labels = re.findall(r"<label[^>]*>(.*?)</label>", page.text, re.S)
+        assert labels and all(re.search(r"[가-힣]", label) for label in labels), labels
+    assert account.status_code == 200, account.text
+    assert '"locale":"ko"' in account.text.replace(" ", ""), account.text[:500]
 
 
 # Signup and approval: requirements §2, §3; design §4, §15.14.
@@ -570,7 +594,10 @@ def test_another_users_sso_session_refuses_the_console_login(
 
     assert callback_code(landed, _console_url(keycloak)) is None
     assert landed.status_code == 400, landed.text
-    assert "already authenticated as different user" in landed.text
+    # Keycloak's own text (ko): "authenticated as another user <name> in this session;
+    # log out first". The name is the seated user's, not the admin's.
+    assert "다른 사용자" in landed.text and "먼저 로그아웃" in landed.text, landed.text
+    assert seated in landed.text and admin not in landed.text
 
 
 # Clients and tokens: design §4, §15.14.
