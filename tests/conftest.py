@@ -15,5 +15,6 @@ def dataset_dir() -> Path:
 
 
 # Container-test fixtures, registered for every test directory.
+from tests.support.browser import browser_server  # noqa: E402,F401
 from tests.support.keycloak import keycloak, keycloak_url  # noqa: E402,F401
 from tests.support.postgres import postgres_container, postgres_url  # noqa: E402,F401
