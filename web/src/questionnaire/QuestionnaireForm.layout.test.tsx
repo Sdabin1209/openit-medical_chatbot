@@ -1,6 +1,6 @@
 /** jsdom does no layout, so these pin the markup and the style rules the layout rests on. */
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { QuestionnairePage } from "../api/types";
 import base from "../styles/base.css?raw";
 import madeUp from "./fixtures/made-up.json";
@@ -60,5 +60,40 @@ describe("form layout", () => {
   it("lets a column table scroll inside its own box", () => {
     expect(declarations(css, ".block-parts")).toMatch(/overflow-x:\s*auto/);
     expect(declarations(css, ".block-parts")).toMatch(/min-width:\s*0/);
+  });
+});
+
+/** jsdom measures nothing: give each table box the widths the test wants it to report. */
+function measured(content: number, box: number): void {
+  for (const [name, width] of [["scrollWidth", content], ["clientWidth", box]] as const) {
+    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => width });
+  }
+}
+
+describe("a table too wide for its box", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
+    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  });
+
+  it("can be reached and scrolled with the keyboard, and says what it is", () => {
+    measured(500, 300);
+    const { container } = show();
+    const boxes = [...container.querySelectorAll(".block-parts")];
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const box of boxes) {
+      expect(box).toHaveAttribute("tabindex", "0");
+      expect(box).toHaveAttribute("role", "group");
+      expect(box).toHaveAccessibleName(/좌우로 넘겨 보는 표$/);
+    }
+  });
+
+  it("adds no tab stop where the table fits", () => {
+    measured(300, 300);
+    const { container } = show();
+    for (const box of container.querySelectorAll(".block-parts")) {
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { QuestionnairePage } from "../api/types";
 import { toBlocks, type FieldView, type Part, type Unit } from "./layout";
 import "./questionnaire.css";
@@ -200,6 +200,38 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
   );
 }
 
+/**
+ * The tables of one form number. A table too wide for the paper scrolls inside this box; only
+ * then is the box a tab stop with a name, so the keyboard can scroll it too (WCAG 2.1.1).
+ */
+function BlockParts({ prefix, children }: { prefix: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+
+  useEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    const measure = () => setScrolls(element.scrollWidth > element.clientWidth);
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    // The box changes with the window, its tables with what is filled in.
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(element);
+    for (const table of element.children) watcher.observe(table);
+    return () => watcher.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={box}
+      className="block-parts"
+      {...(scrolls ? { tabIndex: 0, role: "group", "aria-label": `${prefix} 좌우로 넘겨 보는 표` } : {})}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function QuestionnaireForm({ page, highlight, showCurrent }: Props) {
   const root = useRef<HTMLElement>(null);
   const id = useId();
@@ -227,11 +259,11 @@ export function QuestionnaireForm({ page, highlight, showCurrent }: Props) {
             ) : (
               <div key={index} className="block">
                 <p className="block-number">{entry.prefix}</p>
-                <div className="block-parts">
+                <BlockParts prefix={entry.prefix}>
                   {entry.parts.map((part, partIndex) => (
                     <PartTable key={partIndex} part={part} current={page.current_item} highlight={highlight} />
                   ))}
-                </div>
+                </BlockParts>
               </div>
             ),
           )}
