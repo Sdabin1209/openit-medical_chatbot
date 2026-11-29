@@ -8,6 +8,7 @@ comes only from the phrase book.
 
 import builtins
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -16,15 +17,22 @@ from pydantic import BaseModel, ConfigDict
 from openit.application.errors import SessionBusy, SessionNotFound
 from openit.application.questionnaires import QuestionnaireService
 from openit.domain.enablement import enablement
-from openit.domain.ports import Clock, UnitOfWorkFactory
+from openit.domain.ports import Clock, ReadQuestionnaire, UnitOfWorkFactory
 from openit.domain.types import (
     Enablement,
+    Field,
+    PageWords,
     PatientId,
     SavedValue,
+    Section,
     SessionState,
     SessionStatus,
     StoredSession,
+    ValueKind,
+    number_text,
 )
+
+BLANK_MARK = "( )"  # where a numeric field's value goes in its label
 
 
 class _Frozen(BaseModel):
@@ -41,11 +49,28 @@ class SessionSummary(_Frozen):
     updated_at: datetime
 
 
+class OptionView(_Frozen):
+    code: str
+    display: str
+    selected: bool
+
+
+class GroupView(_Frozen):
+    id: str
+    label: str
+
+
 class FieldView(_Frozen):
     key: str
     value: SavedValue | None
     display: str | None
     blank_reason: str | None
+    label: str
+    kind: ValueKind
+    options: builtins.list[OptionView]
+    blanks: builtins.list[str]
+    group: GroupView | None
+    blank_reason_text: str | None
 
 
 class ItemView(_Frozen):
@@ -53,6 +78,24 @@ class ItemView(_Frozen):
     text: str
     applicability: Literal["enabled", "not_applicable", "parent_unanswered"]
     fields: builtins.list[FieldView]
+    prefix: str
+    applicability_text: str | None
+
+
+class NoteEntryView(_Frozen):
+    type: Literal["note"]
+    text: str
+
+
+class ItemEntryView(_Frozen):
+    type: Literal["item"]
+    item_id: str
+
+
+class SectionView(_Frozen):
+    id: str
+    title: str
+    entries: builtins.list[NoteEntryView | ItemEntryView]
 
 
 class QuestionnairePage(_Frozen):
@@ -61,6 +104,9 @@ class QuestionnairePage(_Frozen):
     session_id: UUID
     status: SessionStatus
     items: builtins.list[ItemView]
+    title: str
+    current_item: str | None
+    sections: builtins.list[SectionView]
 
 
 class Message(_Frozen):
@@ -75,6 +121,89 @@ _APPLICABILITY: dict[Enablement, Literal["enabled", "not_applicable", "parent_un
     Enablement.NOT_APPLICABLE: "not_applicable",
     Enablement.PARENT_UNANSWERED: "parent_unanswered",
 }
+
+
+def _applicability_text(applicability: str, page: PageWords | None) -> str | None:
+    if page is None:
+        return None
+    if applicability == "not_applicable":
+        return page.not_applicable
+    if applicability == "parent_unanswered":
+        return page.parent_unanswered
+    return None
+
+
+def _section_view(section: Section) -> SectionView:
+    entries: list[NoteEntryView | ItemEntryView] = []
+    for entry in section.entries:
+        if entry.note is not None:
+            entries.append(NoteEntryView(type="note", text=entry.note))
+        elif entry.item_id is not None:
+            entries.append(ItemEntryView(type="item", item_id=entry.item_id))
+    return SectionView(id=section.id, title=section.title, entries=entries)
+
+
+def _options(field: Field, value: SavedValue | None, page: PageWords | None) -> list[OptionView]:
+    if field.kind is ValueKind.BOOLEAN:
+        if page is None:
+            return []
+        return [
+            OptionView(code="true", display=page.boolean_true, selected=value is True),
+            OptionView(code="false", display=page.boolean_false, selected=value is False),
+        ]
+    return [
+        OptionView(code=c.code, display=c.display, selected=value == c.code) for c in field.choices
+    ]
+
+
+def _whole(number: Decimal) -> str:
+    return str(int(number)) if number == number.to_integral_value() else str(number)
+
+
+def _blanks(field: Field, value: SavedValue | None, split: tuple[int, ...] | None) -> list[str]:
+    if field.kind not in (ValueKind.INTEGER, ValueKind.DECIMAL):
+        return []
+    count = len(split) if split else max(field.text.count(BLANK_MARK), 1)
+    if value is None or isinstance(value, (bool, str)):
+        return [""] * count
+    if not split:
+        return [number_text(value)] + [""] * (count - 1)
+    rest = Decimal(str(value))
+    blanks = []
+    for factor in split[:-1]:
+        part, rest = divmod(rest, factor)
+        blanks.append(_whole(part))
+    return [*blanks, _whole(rest)]
+
+
+def _field_view(
+    field: Field, read: ReadQuestionnaire, state: SessionState, *, applicable: bool
+) -> FieldView | None:
+    page = read.page
+    value = state.saved.get(field.key) if applicable else None
+    reason = state.blank_reasons.get(field.key) if applicable else None
+    if page is not None and field.key in page.hidden_when_empty and value is None and not reason:
+        return None
+    return FieldView(
+        key=field.key,
+        value=value,
+        display=None if value is None else read.phrase_book.display(field.key, value),
+        blank_reason=reason,
+        label=field.text,
+        kind=field.kind,
+        options=_options(field, value, page) if applicable else _options(field, None, page),
+        blanks=_blanks(field, value, page.split.get(field.key) if page else None)
+        if applicable
+        else [],
+        group=(
+            GroupView(id=field.group_id, label=field.group_text)
+            if field.group_id is not None and field.group_text is not None
+            else None
+        ),
+        blank_reason_text=None
+        if page is None or reason is None
+        else page.blank_reasons.get(reason),
+    )
 
 
 class SessionService:
@@ -124,26 +253,32 @@ class SessionService:
     async def page(self, patient: PatientId, session_id: UUID) -> QuestionnairePage:
         session = await self._owned(patient, session_id)
         read = await self._questionnaires.version(session.questionnaire_version_id)
-        questionnaire, book, state = read.questionnaire, read.phrase_book, session.state
-        items = [
-            ItemView(
-                id=item.id,
-                text=item.text,
-                applicability=_APPLICABILITY[enablement(item, questionnaire, state.saved)],
-                fields=[
-                    FieldView(
-                        key=field.key,
-                        value=value,
-                        display=None if value is None else book.display(field.key, value),
-                        blank_reason=state.blank_reasons.get(field.key),
-                    )
-                    for field in item.fields
-                    for value in (state.saved.get(field.key),)
-                ],
+        questionnaire, state = read.questionnaire, session.state
+        items = []
+        for item in questionnaire.items:
+            applicability = _APPLICABILITY[enablement(item, questionnaire, state.saved)]
+            fields = [
+                _field_view(field, read, state, applicable=applicability == "enabled")
+                for field in item.fields
+            ]
+            items.append(
+                ItemView(
+                    id=item.id,
+                    text=item.text,
+                    applicability=applicability,
+                    fields=[view for view in fields if view is not None],
+                    prefix=item.prefix,
+                    applicability_text=_applicability_text(applicability, read.page),
+                )
             )
-            for item in questionnaire.items
-        ]
-        return QuestionnairePage(session_id=session.id, status=state.status, items=items)
+        return QuestionnairePage(
+            session_id=session.id,
+            status=state.status,
+            items=items,
+            title=questionnaire.title,
+            current_item=state.current_item if state.status is SessionStatus.ACTIVE else None,
+            sections=[_section_view(section) for section in questionnaire.sections],
+        )
 
     async def messages(self, patient: PatientId, session_id: UUID) -> builtins.list[Message]:
         await self._owned(patient, session_id)
