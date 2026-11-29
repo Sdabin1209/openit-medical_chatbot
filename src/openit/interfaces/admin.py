@@ -9,7 +9,8 @@ server failed.
 `keys revoke --owner <Keycloak user ID>` removes all of one patient's API keys. This is a
 separate process from the app, so it does not share the app's lock. In an account incident
 the order is: remove the `patient` role first (that blocks new keys), run `keys revoke`,
-reset the password, then approve the account again (ADR 0010).
+log out all of the user's sessions, reset the password, then approve the account again
+(ADR 0010).
 """
 
 import argparse
