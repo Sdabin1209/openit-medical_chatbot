@@ -1,9 +1,12 @@
 """The realm in deploy/keycloak/openit-realm.json, pinned on a real Keycloak.
 
 Each test names the requirement or design item it pins: requirements §2, §3 (Q16, Q42,
-Q83, Q85), design §4, §15.14, §15.15, §16, and ruling R5.
+Q83, Q85), design §4, §15.14, §15.15, §16, rulings R5 and R21, and the ASVS rows of
+docs/security/asvs-5-l2.md whose evidence it is.
 """
 
+import base64
+import hashlib
 import json
 import secrets
 import time
@@ -40,6 +43,7 @@ pytestmark = pytest.mark.integration
 
 PASSWORD = "correct horse battery staple"
 ADMIN_CONSOLE_CLIENT_ID = "security-admin-console"
+ACCOUNT_CONSOLE_CLIENT_ID = "account-console"
 # Keycloak locks for a minute on two failures closer together than this (its default
 # quickLoginCheckMilliSeconds, 1000), so the brute-force tests pace their failures.
 _FAILURE_GAP_S = 1.2
@@ -438,6 +442,9 @@ def test_tokens_carry_backend_audience(keycloak: KeycloakRealm) -> None:
                 "implicitFlowEnabled": False,
                 "directAccessGrantsEnabled": False,
                 "protocol": "openid-connect",
+                "fullScopeAllowed": False,
+                "defaultClientScopes": [],
+                "optionalClientScopes": [],
             },
         )
         assert made.status_code == 201, made.text
@@ -521,3 +528,330 @@ def test_session_lifetimes_and_event_storage(keycloak: KeycloakRealm) -> None:
     keycloak.make_user(username, PASSWORD)
     claims = jwt_claims(keycloak.user_token(username, PASSWORD)["access_token"])
     assert claims["exp"] - claims["iat"] == 5 * 60
+
+
+# Hardening found while writing the ASVS checklist: ruling R21.
+
+
+def _account_console(keycloak: KeycloakRealm) -> str:
+    """The account console's address, which is also its redirect URI."""
+    return f"{keycloak.realm_url}/account/"
+
+
+def _console_login(
+    keycloak: KeycloakRealm,
+    browser: FormBrowser,
+    username: str,
+    password: str,
+    otp_secret: str | None = None,
+) -> dict[str, Any]:
+    """The account console's token response for a real login: code with PKCE on its own
+    public client. `browser` keeps the SSO session."""
+    console = _account_console(keycloak)
+    verifier, challenge = pkce_pair()
+    params = _authorize_params(challenge, client_id=ACCOUNT_CONSOLE_CLIENT_ID, redirect_uri=console)
+    page = browser.get(keycloak.auth_endpoint, params)
+    assert page.status_code == 200, page.text
+    sent = browser.submit(page, "kc-form-login", {"username": username, "password": password})
+    sent = browser.settle(sent, stop_at=console)
+    if otp_secret is not None:
+        asked = browser.submit(sent, "kc-otp-login-form", {"otp": totp(otp_secret)})
+        sent = browser.settle(asked, stop_at=console)
+    code = callback_code(sent, console)
+    assert code is not None, sent.text
+    exchanged = httpx.post(
+        keycloak.token_endpoint,
+        data={
+            "grant_type": "authorization_code",
+            "client_id": ACCOUNT_CONSOLE_CLIENT_ID,
+            "code": code,
+            "redirect_uri": console,
+            "code_verifier": verifier,
+        },
+        timeout=_TIMEOUT,
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    body: dict[str, Any] = exchanged.json()
+    return body
+
+
+def _account_action(keycloak: KeycloakRealm, browser: FormBrowser, action: str) -> httpx.Response:
+    """What the account console does to change a credential: an authorization request
+    naming the action. Returns the page, or the redirect back to the console."""
+    console = _account_console(keycloak)
+    _, challenge = pkce_pair()
+    params = _authorize_params(challenge, client_id=ACCOUNT_CONSOLE_CLIENT_ID, redirect_uri=console)
+    asked = browser.get(keycloak.auth_endpoint, params | {"kc_action": action})
+    return browser.settle(asked, stop_at=console)
+
+
+def _age_the_login() -> None:
+    """max_auth_age 0 lets an action through only in the second of the login itself."""
+    time.sleep(2.1)
+
+
+@pytest.mark.parametrize("action", ["UPDATE_PASSWORD", "CONFIGURE_TOTP"])
+def test_credential_change_asks_for_the_password_again(
+    keycloak: KeycloakRealm, action: str
+) -> None:
+    """ASVS 6.2.3, 7.5.1."""
+    username = _name("reauth")
+    keycloak.make_user(username, PASSWORD)
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD)
+        _age_the_login()
+        page = _account_action(keycloak, browser, action)
+
+    assert page.status_code == 200, page.text
+    assert set(page_forms(page.text).actions) == {"kc-form-login"}
+    assert "password" in page_forms(page.text).inputs["kc-form-login"]
+
+
+def test_password_change_goes_through_after_the_password(keycloak: KeycloakRealm) -> None:
+    """The re-authentication leads on to the action, not back to itself."""
+    username = _name("changer")
+    keycloak.make_user(username, PASSWORD)
+    new_password = "another fifteen letters"
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD)
+        _age_the_login()
+        asked = _account_action(keycloak, browser, "UPDATE_PASSWORD")
+        sent = browser.submit(asked, "kc-form-login", {"password": PASSWORD})
+        form = browser.settle(sent, stop_at=_account_console(keycloak))
+        changed = browser.submit(
+            form,
+            "kc-passwd-update-form",
+            {"password-new": new_password, "password-confirm": new_password},
+        )
+        landed = browser.settle(changed, stop_at=_account_console(keycloak))
+
+    assert "kc_action_status=success" in landed.headers.get("location", ""), landed.text
+    keycloak.user_token(username, new_password)
+
+
+def test_removing_a_credential_asks_for_the_password_again(keycloak: KeycloakRealm) -> None:
+    """ASVS 6.2.3, 7.5.1."""
+    username, otp_secret = _name("remover"), new_otp_secret()
+    user_id = keycloak.make_user(username, PASSWORD, otp_secret=otp_secret)
+    [credential] = [c for c in keycloak.admin.get_credentials(user_id) if c["type"] == "otp"]
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD, otp_secret)
+        _age_the_login()
+        page = _account_action(keycloak, browser, f"delete_credential:{credential['id']}")
+
+    assert page.status_code == 200, page.text
+    assert "password" in page_forms(page.text).inputs["kc-form-login"]
+
+
+def test_recovery_codes_are_off(keycloak: KeycloakRealm) -> None:
+    """ASVS 6.5.2. Naming required actions in the realm file replaces Keycloak's
+    defaults, so the others are pinned too."""
+    actions = keycloak.admin.connection.raw_get(
+        f"admin/realms/{keycloak.realm}/authentication/required-actions"
+    ).json()
+    assert {a["alias"] for a in actions if a["enabled"]} == {
+        "UPDATE_PROFILE",
+        "VERIFY_EMAIL",
+        "CONFIGURE_TOTP",
+        "UPDATE_PASSWORD",
+        "webauthn-register",
+        "webauthn-register-passwordless",
+        "VERIFY_PROFILE",
+        "delete_credential",
+        "idp_link",
+        "update_user_locale",
+    }
+    assert not any(a["defaultAction"] for a in actions)
+    assert {a["alias"] for a in actions if a["config"].get("max_auth_age") == "0"} == {
+        "UPDATE_PASSWORD",
+        "CONFIGURE_TOTP",
+        "delete_credential",
+    }
+
+    username = _name("codes")
+    keycloak.make_user(username, PASSWORD)
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD)
+        page = _account_action(keycloak, browser, "CONFIGURE_RECOVERY_AUTHN_CODES")
+    assert "kc-recovery-codes-settings-form" not in page.text
+
+
+def test_account_client_cannot_start_a_login(keycloak: KeycloakRealm) -> None:
+    """ASVS 10.4.4, 10.4.6: Keycloak's built-in `account` client takes no code request,
+    and every client that does take one requires PKCE S256."""
+    console = _account_console(keycloak)
+    _, challenge = pkce_pair()
+    for sent_challenge in (None, challenge):
+        with FormBrowser(keycloak.url) as browser:
+            answer = browser.get(
+                keycloak.auth_endpoint,
+                _authorize_params(sent_challenge, client_id="account", redirect_uri=console),
+            )
+        assert answer.is_redirect, answer.text
+        assert "error=unauthorized_client" in answer.headers["location"]
+
+    taking_codes = {
+        c["clientId"]: c["attributes"].get("pkce.code.challenge.method")
+        for c in keycloak.admin.get_clients()
+        if c["standardFlowEnabled"] and not c["bearerOnly"] and c["clientId"] != TEST_CLIENT_ID
+    }
+    assert taking_codes == {
+        WEB_CLIENT_ID: "S256",
+        ACCOUNT_CONSOLE_CLIENT_ID: "S256",
+        ADMIN_CONSOLE_CLIENT_ID: "S256",
+    }
+
+
+def test_user_can_end_sessions_in_the_account_console(keycloak: KeycloakRealm) -> None:
+    """The account console works without the `account` client's flow, and ending a
+    session there revokes its tokens (ASVS 10.4.9)."""
+    username = _name("ender")
+    keycloak.make_user(username, PASSWORD)
+    console = _account_console(keycloak)
+
+    with FormBrowser(keycloak.url) as browser:
+        tokens = _console_login(keycloak, browser, username, PASSWORD)
+    other = keycloak.user_token(username, PASSWORD)
+    headers = {
+        "Authorization": f"Bearer {tokens['access_token']}",
+        "Accept": "application/json",
+    }
+    listed = httpx.get(f"{console}sessions/devices", headers=headers, timeout=_TIMEOUT)
+    assert listed.status_code == 200, listed.text
+    session_id = jwt_claims(other["access_token"])["sid"]
+    assert session_id in listed.text
+
+    ended = httpx.delete(f"{console}sessions/{session_id}", headers=headers, timeout=_TIMEOUT)
+
+    assert ended.status_code == 204, ended.text
+    assert keycloak.introspect(other["access_token"])["active"] is False
+    refreshed = httpx.post(
+        keycloak.token_endpoint,
+        data={
+            "grant_type": "refresh_token",
+            "client_id": TEST_CLIENT_ID,
+            "refresh_token": other["refresh_token"],
+        },
+        timeout=_TIMEOUT,
+    )
+    assert refreshed.status_code == 400, refreshed.text
+
+
+def test_realm_keys_are_rsa_3072_or_longer(keycloak: KeycloakRealm) -> None:
+    """ASVS 11.2.3. One RS256 signing key, and no shorter RSA key beside it."""
+    keys = keycloak.admin.connection.raw_get(f"admin/realms/{keycloak.realm}/keys").json()["keys"]
+    signing = [k for k in keys if k["algorithm"] == "RS256"]
+    assert len(signing) == 1
+
+    published = httpx.get(
+        f"{keycloak.realm_url}/protocol/openid-connect/certs", timeout=_TIMEOUT
+    ).json()["keys"]
+    lengths = {
+        k["kid"]: len(base64.urlsafe_b64decode(k["n"] + "==")) * 8
+        for k in published
+        if k["kty"] == "RSA"
+    }
+    assert lengths
+    assert all(bits >= 3072 for bits in lengths.values()), lengths
+    assert [k["kid"] for k in published if k["alg"] == "RS256"] == [signing[0]["kid"]]
+
+    username = _name("signed")
+    keycloak.make_user(username, PASSWORD)
+    header = keycloak.user_token(username, PASSWORD)["access_token"].split(".")[0]
+    assert json.loads(base64.urlsafe_b64decode(header + "=="))["kid"] == signing[0]["kid"]
+
+
+def test_token_without_the_backend_audience_is_inactive(keycloak: KeycloakRealm) -> None:
+    """ASVS 9.2.3, 10.3.1: the app does not read `aud`; Keycloak's introspection as
+    openit-backend refuses a token that does not name it."""
+    client_id, secret = _name("elsewhere"), secrets.token_urlsafe(32)
+    client_uuid = keycloak.admin.create_client(
+        {
+            "clientId": client_id,
+            "secret": secret,
+            "publicClient": False,
+            "serviceAccountsEnabled": True,
+            "standardFlowEnabled": False,
+        }
+    )
+    try:
+        without = keycloak.client_token(client_id, secret)["access_token"]
+        assert BACKEND_CLIENT_ID not in audiences(jwt_claims(without))
+        assert keycloak.introspect(without)["active"] is False
+
+        # The control: the same client with the audience scope is accepted.
+        scope = next(s for s in keycloak.admin.get_client_scopes() if s["name"] == AUDIENCE_SCOPE)
+        keycloak.admin.add_client_default_client_scope(client_uuid, scope["id"], {})
+        with_it = keycloak.client_token(client_id, secret)["access_token"]
+        assert BACKEND_CLIENT_ID in audiences(jwt_claims(with_it))
+        assert keycloak.introspect(with_it)["active"] is True
+    finally:
+        keycloak.admin.delete_client(client_uuid)
+
+
+def test_admin_events_hold_no_credentials(keycloak: KeycloakRealm) -> None:
+    """ASVS 16.2.5: admin events keep request details, with secrets masked or left out."""
+    first, second = "first-unlogged-password", "second-unlogged-password"
+    client_secret, otp_secret = "unlogged-client-secret-value", new_otp_secret()
+    username = _name("events")
+    user_id = keycloak.make_user(username, first, otp_secret=otp_secret)
+    keycloak.admin.set_user_password(user_id, second, temporary=False)
+    client_uuid = keycloak.admin.create_client(
+        {"clientId": _name("secretive"), "secret": client_secret, "publicClient": False}
+    )
+    try:
+        generated = keycloak.admin.generate_client_secrets(client_uuid)["value"]
+    finally:
+        keycloak.admin.delete_client(client_uuid)
+
+    events = keycloak.admin.get_admin_events({"max": 200})
+    written = json.dumps(events)
+    # The events are there, with their representations.
+    assert username in written
+    assert any(e.get("resourcePath") == f"users/{user_id}/reset-password" for e in events)
+    assert any(client_uuid in e.get("resourcePath", "") for e in events)
+    for secret in (first, second, client_secret, generated, otp_secret):
+        assert secret not in written
+
+
+def test_keycloak_cookie_attributes(keycloak: KeycloakRealm) -> None:
+    """The recorded exceptions to ASVS 3.3.1 to 3.3.3, and the grounds of 3.3.4: names
+    and attributes are Keycloak's own, which the realm does not set."""
+    username = _name("cookies")
+    keycloak.make_user(username, PASSWORD)
+    seen: dict[str, tuple[str, set[str]]] = {}
+
+    class Recording(FormBrowser):
+        def _keep_cookies(self, response: httpx.Response) -> httpx.Response:
+            for header in response.headers.get_list("set-cookie"):
+                cookie, *attributes = header.split(";")
+                name, _, value = cookie.partition("=")
+                if value.strip('"'):
+                    seen[name] = (value.strip('"'), {a.strip().lower() for a in attributes})
+            return super()._keep_cookies(response)
+
+    with Recording(keycloak.url) as browser:
+        tokens = _console_login(keycloak, browser, username, PASSWORD)
+
+    assert set(seen) == {
+        "AUTH_SESSION_ID",
+        "KC_AUTH_SESSION_HASH",
+        "KC_RESTART",
+        "KEYCLOAK_IDENTITY",
+        "KEYCLOAK_SESSION",
+    }
+    assert not any(name.startswith(("__Host-", "__Secure-")) for name in seen)
+    for _, attributes in seen.values():
+        assert {"secure", "samesite=none"} <= attributes
+    assert {name for name, (_, attributes) in seen.items() if "httponly" in attributes} == {
+        "AUTH_SESSION_ID",
+        "KC_RESTART",
+        "KEYCLOAK_IDENTITY",
+    }
+    # The two that scripts can read hold only a hash of the session ID.
+    digest = hashlib.sha384(jwt_claims(tokens["access_token"])["sid"].encode()).digest()
+    assert seen["KEYCLOAK_SESSION"][0] == base64.urlsafe_b64encode(digest).decode()
+    assert seen["KC_AUTH_SESSION_HASH"][0] == base64.b64encode(digest).decode()

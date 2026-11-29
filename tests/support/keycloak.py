@@ -322,10 +322,16 @@ class FormBrowser:
             self._http.post(actions[form_id], data=dict(fields), headers=self._cookie_header())
         )
 
-    def settle(self, response: httpx.Response) -> httpx.Response:
-        """Follow redirects while they stay on the Keycloak server."""
-        while response.is_redirect and response.headers["location"].startswith(self._keycloak_url):
-            response = self.get(response.headers["location"])
+    def settle(self, response: httpx.Response, stop_at: str | None = None) -> httpx.Response:
+        """Follow redirects while they stay on the Keycloak server. `stop_at` names a
+        redirect URI on Keycloak itself (the account console's) to stop in front of."""
+        while response.is_redirect:
+            location = response.headers["location"]
+            if not location.startswith(self._keycloak_url):
+                break
+            if stop_at is not None and location.startswith(stop_at):
+                break
+            response = self.get(location)
         return response
 
 
