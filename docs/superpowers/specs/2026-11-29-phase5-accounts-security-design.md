@@ -147,6 +147,7 @@
 ## 9. 로그 [R §9, ASVS 16.x]
 
 - 인증·인가 실패는 `error_kind`로 남긴다: `auth:no_credentials`, `auth:inactive`, `auth:not_approved`, `auth:csrf`, `auth:rate_limited`, `auth:idp_unavailable`. 요청 ID와 시각이 함께 남는다.
+- 앱이 거절한 요청은 `refused:not_found`(남의 것이거나 없는 문진·API 키의 404), `refused:invalid_input`(입력 검증 422), `refused:key_limit`(API 키 한도)을 남긴다(§15.21).
 - 사용자 식별자(sub, 아이디)는 앱 로그에 넣지 않는다. 누구인지는 Keycloak 이벤트 기록과 요청 ID로 찾는다 [D, R §9과 ASVS 16.2.1의 "누가"를 함께 만족시키는 방법]. 이 판단은 점검표에 적는다.
 
 ## 10. ASVS 점검표와 6.3.3 예외
@@ -307,6 +308,16 @@
     - **R14(§6, §15.2):** 쿠키 인증 경로는 `Form()`·`File()` 매개변수를 선언하지 않는다. 폼은 `csrf_token_from`(파일 없음, 작은 한도)으로만 읽는다. 선언한 JSON 본문은 허용한다(메모리, 크기는 Caddy).
     - **R17(§8, §15.3):** `/auth/logout`에는 주소별 속도 제한을 두지 않는다.
     - **R20(§15.10):** 정리 작업은 주인 확인 중 Keycloak 오류가 하나라도 나면 행을 하나도 지우지 않는다(`cleanup:idp_unavailable`). 서로 다른 주인이 둘 이상인데 모두 없다고 나오면 역시 지우지 않는다(`cleanup:all_owners_missing`). 삭제는 되돌릴 수 없고 정리는 매일 다시 돌기 때문이다.
+
+21. **ASVS 점검표를 쓰며 찾은 틈을 5단계에서 닫는다(판정 R21).** 위 장들과 어긋나면 이 항목을 따른다.
+    - **realm(§4, §15.14):**
+      - 필수 동작 `UPDATE_PASSWORD`, `CONFIGURE_TOTP`, `delete_credential`의 `max_auth_age`는 0이다. 복구 코드 필수 동작은 끈다.
+      - 내장 client `account`의 표준 흐름을 끈다. 계정 화면은 `account-console`로 로그인하므로 그대로 동작한다.
+      - realm의 RSA 키(서명 RS256, 암호화 RSA-OAEP)는 3072비트다.
+    - **API 키 client(§15.14):** `fullScopeAllowed`는 거짓이고, client 범위는 `openit-backend-audience` 하나다. realm 기본·선택 범위와 `service_account` 범위를 두지 않는다.
+    - **vLLM client:** 리디렉트를 따르지 않는다.
+    - **로그인(§3, §5):** 앱이 256비트 `nonce`를 만들고, 인가 요청에 `prompt=login`을 보낸다. SSO 세션이 살아 있어도 비밀번호를 다시 넣어야 앱 세션이 생긴다.
+    - **로그(§9):** 남의 것이거나 없는 문진·API 키의 404는 `refused:not_found`, 입력 검증 422는 `refused:invalid_input`, API 키 한도는 `refused:key_limit`이다. 누구인지, 무엇인지는 남기지 않는다. 없는 경로의 404와 405는 남기지 않는다.
 
 ## 16. 사용자 결정(2026-11-29)
 

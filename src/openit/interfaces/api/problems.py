@@ -27,7 +27,7 @@ from openit.interfaces.api.auth import WebNotAuthenticated, delete_session_cooki
 from openit.interfaces.api.login import LoginCallbackFailed
 
 log = structlog.get_logger("openit.api")
-_auth_log = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 
 def problem(status: int, title: str, detail: str) -> JSONResponse:
@@ -40,7 +40,14 @@ def problem(status: int, title: str, detail: str) -> JSONResponse:
 
 def _auth_failure(kind: str) -> None:
     """One line per failure, naming its kind only: never a sub, token or cookie (design §9)."""
-    _auth_log.warning("authentication failed", extra={"error_kind": f"auth:{kind}"})
+    _log.warning("authentication failed", extra={"error_kind": f"auth:{kind}"})
+
+
+def _refused(kind: str) -> None:
+    """One line per request the application refused, naming its kind only: no id, label
+    or input (design §15.21, ASVS 16.3.2, 16.3.3). An unknown route or method is not
+    such a refusal and is not logged."""
+    _log.warning("request refused", extra={"error_kind": f"refused:{kind}"})
 
 
 async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
@@ -93,16 +100,20 @@ async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
 
 
 async def _key_limit(_request: Request, _exc: Exception) -> JSONResponse:
+    _refused("key_limit")
     return problem(
         409, "API 키 한도 초과", "API 키를 더 만들 수 없습니다. 쓰지 않는 키를 지우세요."
     )
 
 
 async def _key_not_found(_request: Request, _exc: Exception) -> JSONResponse:
+    _refused("not_found")
     return problem(404, "API 키를 찾을 수 없음", "해당 API 키를 찾을 수 없습니다.")
 
 
 async def _not_found(_request: Request, _exc: Exception) -> JSONResponse:
+    # Another patient's questionnaire and a missing one look the same, here as well.
+    _refused("not_found")
     return problem(404, "문진을 찾을 수 없음", "해당 문진을 찾을 수 없습니다.")
 
 
@@ -117,10 +128,12 @@ async def _not_active(_request: Request, _exc: Exception) -> JSONResponse:
 
 
 async def _invalid_utterance(_request: Request, _exc: Exception) -> JSONResponse:
+    _refused("invalid_input")
     return problem(422, "보낼 수 없는 말", "입력한 내용을 처리할 수 없습니다.")
 
 
 async def _validation(_request: Request, _exc: Exception) -> JSONResponse:
+    _refused("invalid_input")
     return problem(422, "잘못된 요청", "요청 형식이 올바르지 않습니다.")
 
 
