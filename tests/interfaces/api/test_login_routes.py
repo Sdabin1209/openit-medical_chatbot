@@ -187,6 +187,25 @@ async def test_login_redirects_to_the_public_authorize_endpoint(login: Login) ->
     assert list(session[f"_state_keycloak_{query['state']}"]) == ["exp"]
 
 
+async def test_login_nonce_has_256_bits_and_differs_each_time(login: Login) -> None:
+    """ASVS 11.5.1: Authlib's own nonce is about 119 bits, so the app makes it."""
+    async with login.browser() as browser:
+        first = _query((await browser.get("/auth/login")).headers["location"])["nonce"]
+        second = _query((await browser.get("/auth/login")).headers["location"])["nonce"]
+
+    assert first != second
+    for nonce in (first, second):
+        assert len(base64.urlsafe_b64decode(nonce + "=" * (-len(nonce) % 4))) == 32
+
+
+async def test_login_asks_keycloak_to_authenticate_again(login: Login) -> None:
+    """ASVS 7.6.2: a live SSO session alone must not make an app session."""
+    async with login.browser() as browser:
+        response = await browser.get("/auth/login")
+
+    assert _query(response.headers["location"])["prompt"] == "login"
+
+
 async def test_login_callback_sets_session_cookie_and_redirects(login: Login) -> None:
     async with login.browser() as browser:
         callback = await login.start(browser, "/sessions/1?tab=2")

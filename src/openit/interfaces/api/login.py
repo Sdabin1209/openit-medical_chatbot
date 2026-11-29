@@ -11,6 +11,7 @@ The tokens stay on the server: the browser gets an opaque session cookie.
 """
 
 import logging
+import secrets
 import time
 import unicodedata
 from collections.abc import Callable
@@ -130,7 +131,12 @@ class LoginFlow:
 
     async def start(self, request: Request, next_path: str | None) -> Response:
         """Send the browser to Keycloak, keeping the state and `next_path` here."""
-        authorization = await self._client.create_authorization_url(self._redirect_uri)
+        # Authlib's own nonce has about 119 bits (ASVS 11.5.1); `finish` checks this one
+        # the same way. `prompt=login` makes Keycloak ask for the credentials even with a
+        # live SSO session, so following a link alone makes no session (ASVS 7.6.2).
+        authorization = await self._client.create_authorization_url(
+            self._redirect_uri, nonce=secrets.token_urlsafe(32), prompt="login"
+        )
         await self._client.save_authorize_data(
             request, redirect_uri=self._redirect_uri, next=next_path, **authorization
         )

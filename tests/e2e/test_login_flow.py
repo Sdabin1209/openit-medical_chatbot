@@ -49,6 +49,7 @@ from tests.support.keycloak import (
     REDIRECT_URI,
     FormBrowser,
     KeycloakRealm,
+    page_forms,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -231,6 +232,46 @@ async def test_web_login_to_api_key_to_turn(postgres_url: str, keycloak: Keycloa
             "/account/session", headers={"Cookie": f"{SESSION_COOKIE}={session_cookie}"}
         )
         assert replayed.status_code == 401, replayed.text
+
+
+def _enter_password(
+    keycloak: KeycloakRealm, pages: FormBrowser, authorize_url: str, username: str
+) -> str:
+    """Like `_submit_login_form`, in a browser at Keycloak that is kept: the login page
+    must come up, and with an SSO session it asks for the password alone."""
+    page = pages.get(authorize_url)
+    assert page.status_code == 200, page.headers.get("location", page.text)
+    asked = page_forms(page.text).inputs["kc-form-login"]
+    fields = {"username": username, "password": PASSWORD}
+    sent = pages.settle(
+        pages.submit(page, "kc-form-login", {k: v for k, v in fields.items() if k in asked})
+    )
+    assert sent.is_redirect, sent.text
+    return str(sent.headers["location"])
+
+
+async def test_login_asks_for_the_password_though_the_sso_session_lives(
+    postgres_url: str, keycloak: KeycloakRealm
+) -> None:
+    """ASVS 7.6.2: opening `/auth/login` with a live SSO session makes no app session
+    until the user enters the password."""
+    async with _service(postgres_url, keycloak) as service, service.client() as browser:
+        username, sub = service.user(approved=True)
+        cookies: list[str] = []
+        with FormBrowser(keycloak.url) as pages:
+            for _ in range(2):
+                start = await browser.get("/auth/login")
+                # The second time round, Keycloak still has the first login's session.
+                assert bool(keycloak.admin.get_sessions(sub)) is bool(cookies)
+                callback = await asyncio.to_thread(
+                    _enter_password, keycloak, pages, start.headers["location"], username
+                )
+                done = await browser.get(callback)
+                assert done.status_code == 303, done.text
+                cookies.append(browser.cookies[SESSION_COOKIE])
+
+        assert cookies[0] != cookies[1]
+        assert (await browser.get("/account/session")).status_code == 200
 
 
 async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) -> None:
