@@ -46,7 +46,7 @@ from openit.domain.types import (
     StoredSession,
 )
 from openit.interfaces.api import app as app_module
-from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_health_url
+from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_models_url
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.settings import AppSettings
 from tests.support.fake_openai import FakeOpenAIServer, FakeReply
@@ -60,10 +60,10 @@ LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
 UNREACHED_IDP = "http://127.0.0.1:1"
 
 
-def test_vllm_health_url_strips_v1() -> None:
-    assert vllm_health_url("http://h:8000/v1") == "http://h:8000/health"
-    assert vllm_health_url("http://h:8000/v1/") == "http://h:8000/health"
-    assert vllm_health_url("http://h:8000") == "http://h:8000/health"
+def test_vllm_models_url_ends_in_v1_models() -> None:
+    assert vllm_models_url("http://h:8000/v1") == "http://h:8000/v1/models"
+    assert vllm_models_url("http://h:8000/v1/") == "http://h:8000/v1/models"
+    assert vllm_models_url("http://h:8000") == "http://h:8000/v1/models"
 
 
 def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> AppSettings:
@@ -259,11 +259,80 @@ class _HangingEngine:
 async def test_readiness_database_check_that_hangs_counts_as_down() -> None:
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
     readiness = _readiness(
-        cast(AsyncEngine, _HangingEngine()), http, "http://a/v1", "http://b/v1", timeout=0.05
+        cast(AsyncEngine, _HangingEngine()), http, "http://a/v1", "http://b/v1", None, timeout=0.05
     )
     async with http, asyncio.timeout(5):
         checks = await readiness()
     assert checks == {"database": False, "vllm_a": True, "vllm_b": True}
+
+
+class _OkEngine:
+    def connect(self) -> AbstractAsyncContextManager[Any]:
+        @asynccontextmanager
+        async def ok() -> AsyncIterator[Any]:
+            class Connection:
+                async def execute(self, *_: Any) -> None:
+                    return None
+
+            yield Connection()
+
+        return ok()
+
+
+@pytest.mark.asyncio
+async def test_readiness_asks_each_model_server_with_the_key() -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        good = request.headers.get("authorization") == "Bearer model-key"
+        # vLLM's /health says 200 with a wrong key; /v1/models says 401.
+        return httpx.Response(200 if good or request.url.host == "open" else 401)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    readiness = _readiness(
+        cast(AsyncEngine, _OkEngine()),
+        http,
+        "http://a:1/v1",
+        "http://open/v1",
+        SecretStr("model-key"),
+    )
+    async with http:
+        checks = await readiness()
+    assert checks == {"database": True, "vllm_a": True, "vllm_b": True}
+    assert sorted(seen) == [
+        ("http://a:1/v1/models", "Bearer model-key"),
+        ("http://open/v1/models", "Bearer model-key"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_readiness_counts_a_model_server_that_refuses_the_key_as_down() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    readiness = _readiness(
+        cast(AsyncEngine, _OkEngine()), http, "http://a/v1", "http://b/v1", SecretStr("wrong")
+    )
+    async with http:
+        checks = await readiness()
+    assert checks == {"database": True, "vllm_a": False, "vllm_b": False}
+
+
+@pytest.mark.asyncio
+async def test_readiness_sends_no_header_without_a_key() -> None:
+    headers: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers.append(request.headers.get("authorization"))
+        return httpx.Response(200)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    readiness = _readiness(cast(AsyncEngine, _OkEngine()), http, "http://a/v1", "http://b/v1", None)
+    async with http:
+        await readiness()
+    assert headers == [None, None]
 
 
 def offline_settings() -> AppSettings:

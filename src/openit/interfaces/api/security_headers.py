@@ -14,6 +14,11 @@ CONTENT_SECURITY_POLICY: Final = (
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
     "form-action 'self'"
 )
+# Data answers are never documents: `sandbox` keeps one that a browser is made to render
+# from running anything (ASVS 3.2.1). HTML and static assets keep the policy above as is.
+_SANDBOXED_TYPES: Final = frozenset(
+    {"application/json", "application/problem+json", "text/event-stream"}
+)
 
 
 class SecurityHeadersMiddleware:
@@ -32,7 +37,12 @@ class SecurityHeadersMiddleware:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 if with_policy:
-                    headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+                    media_type = headers.get("content-type", "").split(";")[0].strip().lower()
+                    headers["Content-Security-Policy"] = (
+                        f"{CONTENT_SECURITY_POLICY}; sandbox"
+                        if media_type in _SANDBOXED_TYPES
+                        else CONTENT_SECURITY_POLICY
+                    )
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["Referrer-Policy"] = "no-referrer"
             await send(message)

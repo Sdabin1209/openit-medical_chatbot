@@ -192,9 +192,10 @@ def create_api(
     return app
 
 
-def vllm_health_url(base_url: str) -> str:
-    """vLLM serves /health at its root, beside the OpenAI-compatible /v1 (design §15.9)."""
-    return base_url.rstrip("/").removesuffix("/v1") + "/health"
+def vllm_models_url(base_url: str) -> str:
+    """The readiness probe: `/v1/models` answers 401 to a wrong key, while vLLM's /health
+    answers 200 without one (phase 7b design §10)."""
+    return base_url.rstrip("/").removesuffix("/v1") + "/v1/models"
 
 
 def _vllm_client(base_url: str, api_key: SecretStr | None) -> AsyncOpenAI:
@@ -221,6 +222,7 @@ def _readiness(
     http: httpx.AsyncClient,
     a_url: str,
     b_url: str,
+    api_key: SecretStr | None,
     *,
     timeout: float = READINESS_TIMEOUT_SECONDS,
 ) -> Callable[[], Awaitable[dict[str, bool]]]:
@@ -234,16 +236,18 @@ def _readiness(
             return False
         return True
 
-    async def vllm(health_url: str) -> bool:
+    headers = {} if api_key is None else {"Authorization": f"Bearer {api_key.get_secret_value()}"}
+
+    async def vllm(models_url: str) -> bool:
         try:
-            response = await http.get(health_url)
+            response = await http.get(models_url, headers=headers)
         except Exception:
             return False
         return response.status_code == 200
 
     async def readiness() -> dict[str, bool]:
         db, a, b = await asyncio.gather(
-            database(), vllm(vllm_health_url(a_url)), vllm(vllm_health_url(b_url))
+            database(), vllm(vllm_models_url(a_url)), vllm(vllm_models_url(b_url))
         )
         return {"database": db, "vllm_a": a, "vllm_b": b}
 
@@ -352,7 +356,9 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         ),
         auth=auth,
         api_keys=api_keys,
-        readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
+        readiness=_readiness(
+            engine, http, settings.vllm_a_url, settings.vllm_b_url, settings.vllm_api_key
+        ),
         rate_limits=rate_limits,
         api_key_issue_max_session=timedelta(minutes=settings.api_key_issue_max_session_minutes),
     )

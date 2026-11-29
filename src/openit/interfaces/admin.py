@@ -194,15 +194,23 @@ async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
 
 
 async def _sweep(service: ApiKeyService, delete: bool) -> int:
+    def report(client_id: str) -> None:
+        print(f"deleted {client_id}", flush=True)
+
     try:
-        result = await service.sweep(delete=delete, settle_seconds=SWEEP_SETTLE_SECONDS)
+        if delete:
+            # The count comes first, so the operator sees it before anything is deleted.
+            found = await service.sweep(delete=False)
+            print(f"database knows {found.known} of {found.listed} key client(s)", flush=True)
+        result = await service.sweep(
+            delete=delete, settle_seconds=SWEEP_SETTLE_SECONDS, on_deleted=report
+        )
     except IdentityProviderError:
         print("identity server failed; nothing was changed", file=sys.stderr)
         return EXIT_IDENTITY
     except Exception as error:  # a database outage must not look like "nothing to do"
         print(f"key sweep failed: {type(error).__name__}", file=sys.stderr)
         return EXIT_IDENTITY
-    summary = f"database knows {result.known} of {result.listed} key client(s)"
     if result.refused:
         print(
             f"refused: the database knows none of the {result.listed} key client(s); "
@@ -213,10 +221,9 @@ async def _sweep(service: ApiKeyService, delete: bool) -> int:
     if not delete:
         for client_id in result.rowless:
             print(f"no row: {client_id}")
+        summary = f"database knows {result.known} of {result.listed} key client(s)"
         print(f"{summary}; {len(result.rowless)} without a row")
         return EXIT_OK
-    for client_id in result.deleted:
-        print(f"deleted {client_id}")
     if result.failed:
         left = len(result.rowless) - len(result.deleted)
         print(f"identity server failed; up to {left} key client(s) remain", file=sys.stderr)

@@ -68,6 +68,7 @@ class FakeOpenAIServer:
         app = Starlette(
             routes=[
                 Route("/health", self._health),
+                Route("/v1/models", self._health),
                 Route("/v1/chat/completions", self._completions, methods=["POST"]),
                 Route("/redirected", self._redirected, methods=["GET", "POST"]),
             ]

@@ -398,7 +398,11 @@ async def test_keys_sweep_delete_removes_them(
     _use(monkeypatch, idp)
     assert await _run(["keys", "sweep", "--delete"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out == [f"deleted {stray.client_id}", "deleted 1 key client(s)"]
+    assert out == [
+        "database knows 1 of 2 key client(s)",
+        f"deleted {stray.client_id}",
+        "deleted 1 key client(s)",
+    ]
     assert [client_id for client_id, _ in await idp.list_key_clients()] == [kept]
 
 
@@ -466,7 +470,9 @@ async def test_keys_sweep_delete_partial_failure_exits_3(
     idp.delete_client = down  # type: ignore[method-assign]
     _use(monkeypatch, idp)
     assert await _run(["keys", "sweep", "--delete"]) == 3
-    assert "identity server failed" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert "identity server failed" in captured.err
+    assert captured.out.splitlines() == ["database knows 1 of 2 key client(s)"]
 
 
 @pytest.mark.asyncio
