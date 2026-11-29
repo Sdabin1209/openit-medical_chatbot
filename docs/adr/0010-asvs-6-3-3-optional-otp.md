@@ -26,14 +26,14 @@ ASVS 5.0.0 6.3.3(L2) 원문은 다음과 같다.
 | 세션 수명: 비활동 30분, 최대 12시간, 접근 토큰 5분 | realm `ssoSession*`, `accessTokenLifespan`; `interfaces/settings.py`, `application/auth.py` |
 | 토큰은 서버에만, `__Host-` 세션 쿠키, CSRF 토큰 | `interfaces/api/auth.py`, `login.py`(ADR 0002, 0011) |
 | 앱 경로의 속도 제한(앱의 `/auth/login`·`/auth/callback`과 Bearer 확인은 주소별, 턴·문진 시작·키 발급은 환자별). Keycloak의 로그인·가입 화면에는 걸리지 않는다 | `interfaces/api/rate_limit.py` |
-| 앱 로그인마다 다시 인증(`prompt=login`을 보내고 ID 토큰의 `auth_time`을 확인, 시계 오차 30초), 비밀번호·OTP를 바꾸거나 지우는 계정 화면은 다시 인증 | `interfaces/api/login.py`; realm `requiredActions`의 `max_auth_age` |
+| 앱 로그인마다 다시 인증(`prompt=login`을 보내고 ID 토큰의 `auth_time`을 확인, 시계 오차 5초), 비밀번호·OTP를 바꾸거나 지우는 계정 화면은 다시 인증 | `interfaces/api/login.py`; realm `requiredActions`의 `max_auth_age` |
 | API 키는 웹 세션에서만 발급·폐기, 환자당 5개, 폐기 즉시 무효 | `interfaces/api/account.py`, `application/api_keys.py` |
 | 로그인과 관리 작업 기록 | realm `eventsEnabled`, `adminEventsEnabled`, `adminEventsDetailsEnabled` |
 | 누구나 OTP를 켤 수 있음 | Keycloak 계정 화면 |
 
 크리덴셜 스터핑(많은 계정에 한 번씩)과 자동 가입을 막는 통제는 아직 없다. 계정별 잠금은 이를 막지 못한다. 7단계가 프록시의 속도 제한으로 막는다(ASVS 2.4.1, 6.1.1, 6.3.1; 판정 R22).
 
-API 키는 기계 자격 증명(Keycloak이 만든 긴 client secret)이다. 환자가 켠 OTP는 키 인증에는 적용되지 않는다. 대신 키는 웹 로그인 세션에서만 만들 수 있고 앱은 그 로그인을 위한 인증이 아니면 거절하므로(`interfaces/api/test_login_routes::test_authentication_from_before_the_login_is_refused`, `e2e/test_login_flow::test_login_with_prompt_taken_out_is_refused`), OTP를 켠 뒤의 새 로그인에서는 OTP를 거친 사람만 키를 만든다(다시 인증할 때 OTP를 묻는다: `deploy/test_keycloak_realm::test_reauthentication_asks_an_otp_user_for_the_code`). 예외는 시계 오차 30초 안에 앞선 인증뿐이다. 인증 경로 전체는 [ASVS 점검표](../security/asvs-5-l2.md) 부록 D에 있다.
+API 키는 기계 자격 증명(Keycloak이 만든 긴 client secret)이다. 환자가 켠 OTP는 키 인증에는 적용되지 않는다. 대신 키는 웹 로그인 세션에서만 만들 수 있고 앱은 그 로그인을 위한 인증이 아니면 거절하므로(`interfaces/api/test_login_routes::test_authentication_from_before_the_login_is_refused`, `e2e/test_login_flow::test_login_with_prompt_taken_out_is_refused`), OTP를 켠 뒤의 새 로그인에서는 OTP를 거친 사람만 키를 만든다(다시 인증할 때 OTP를 묻는다: `deploy/test_keycloak_realm::test_reauthentication_asks_an_otp_user_for_the_code`). 예외는 시계 오차 5초 안에 앞선 인증뿐이다. 인증 경로 전체는 [ASVS 점검표](../security/asvs-5-l2.md) 부록 D에 있다.
 
 ## 남은 위험
 

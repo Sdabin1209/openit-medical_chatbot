@@ -28,7 +28,7 @@
 17. `openit-backend` 비밀값이 새면 client를 마음대로 고칠 수 있다(ADR 0010 남은 위험 3).
 18. 크리덴셜 스터핑과 자동 가입의 방어는 7단계까지 없다(2.4.1, 6.1.1, 6.3.1). 표준 Caddy에는 속도 제한 모듈이 없어 7단계에서 프록시를 어떻게 할지 정해야 한다.
 19. 7.4.2(L1): 계정을 비활성화해도 SSO 세션은 남아 다시 켜면 되살아난다. 7단계의 운영 절차(세션 끝내기)로 넘겼다.
-20. 7.6.2: 앱 로그인의 `auth_time` 확인은 Keycloak과의 시계 오차 30초를 받는다. 로그인 시작보다 30초까지 앞선 인증은 다시 인증하지 않아도 앱 세션이 될 수 있다(ADR 0010).
+20. 7.6.2: 앱 로그인의 `auth_time` 확인은 Keycloak과의 시계 오차 5초를 받는다. 로그인 시작보다 5초까지 앞선 인증은 다시 인증하지 않아도 앱 세션이 될 수 있다(ADR 0010).
 
 요구사항이나 사용자 답으로 이미 정해진 예외는 대기가 아니다: 2.2.3(§0.2), 6.3.3(Q16, Q71), 6.4.1(Q42, Q85), 12.3.1·12.3.3(Q23), 13.3.1(Q59), 16.2.1(§9).
 
@@ -260,7 +260,7 @@
 | 7.5.1 | L2 | 인증에 영향을 주는 계정 속성 변경 전 완전 재인증 | B | Keycloak 설정 | 7단계 몫 | 넘김: `UPDATE_PASSWORD`, `CONFIGURE_TOTP`, `delete_credential`의 `max_auth_age=0`으로 계정 화면은 다시 인증하게 한다(`deploy/test_keycloak_realm::test_credential_change_asks_for_the_password_again`, `deploy/test_keycloak_realm::test_removing_a_credential_asks_for_the_password_again` (통합)). 이메일·전화는 사용자가 고칠 수 없다(user profile). 그러나 Keycloak 계정 REST API는 SSO 세션만으로 받은 계정 화면의 토큰으로 OTP를 재인증 없이 지운다. 경로는 `/realms/openit/account/credentials/{id}`와 `/realms/openit/account/v1alpha1/credentials/{id}`다(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication` (통합)). 계정 화면은 이 요청을 쓰지 않으므로 7단계가 프록시에서 두 경로를 끝의 `/` 유무와 함께 막는다(판정 R23). API 키 발급에 재인증을 둘지는 6단계가 정한다. |
 | 7.5.2 | L2 | 사용자가 활성 세션 목록을 보고 종료 | B | Keycloak 설정 | 예외 | 계정 화면의 Device activity에서 세션을 보고 끝낸다. 끝낼 때 다시 인증하게 하지 않는다: 로그인 때의 토큰만으로 끝난다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). Keycloak 기본 기능을 고치거나 확장하지 않는다(설계 판단, 판정 R22; 요구사항이 정한 것은 아니다). |
 | 7.6.1 | L2 | RP와 IdP 사이 세션 수명, 종료가 문서대로 동작 | A5 | 앱 5단계 | 충족 | 앱 최대 12시간과 SSO max 12시간이 같고, refresh가 거절되면 앱 세션을 끝낸다. `adapters/keycloak/test_provider::test_refresh_and_end_session`(통합), `application/test_auth::test_session_paths`. 부록 E. |
-| 7.6.2 | L2 | 세션 생성에는 사용자 동의나 명시적 동작 필요 | A5 | 앱 5단계 | 충족 | 앱 세션은 `/auth/callback`에서만 만든다. `GET /auth/login`은 `prompt=login`을 보내고, 콜백은 ID 토큰의 `auth_time`이 이 로그인을 시작한 때(시계 오차 30초)보다 앞서거나 없으면 거절한다. 그래서 SSO 세션만으로는, 주소에서 `prompt`를 빼도, 앱 세션이 생기지 않는다(`interfaces/api/test_login_routes::test_login_asks_keycloak_to_authenticate_again`, `interfaces/api/test_login_routes::test_authentication_from_before_the_login_is_refused`, `e2e/test_login_flow::test_login_asks_for_the_password_though_the_sso_session_lives` (통합), `e2e/test_login_flow::test_login_with_prompt_taken_out_is_refused` (통합)). 남는 것: 비밀번호를 넣은 지 30초 안의 로그인은 그 인증을 받아들인다. |
+| 7.6.2 | L2 | 세션 생성에는 사용자 동의나 명시적 동작 필요 | A5 | 앱 5단계 | 충족 | 앱 세션은 `/auth/callback`에서만 만든다. `GET /auth/login`은 `prompt=login`을 보내고, 콜백은 ID 토큰의 `auth_time`이 이 로그인을 시작한 때(시계 오차 5초)보다 앞서거나 없으면 거절한다. 그래서 SSO 세션만으로는, 주소에서 `prompt`를 빼도, 앱 세션이 생기지 않는다(`interfaces/api/test_login_routes::test_login_asks_keycloak_to_authenticate_again`, `interfaces/api/test_login_routes::test_authentication_from_before_the_login_is_refused`, `e2e/test_login_flow::test_login_asks_for_the_password_though_the_sso_session_lives` (통합), `e2e/test_login_flow::test_login_with_prompt_taken_out_is_refused` (통합)). 남는 것: 비밀번호를 넣은 지 5초 안의 로그인은 그 인증을 받아들인다. |
 
 ### V8 Authorization
 
@@ -523,7 +523,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 
 - **값의 근거:** NIST SP 800-63B-4의 AAL2 권고(비활동 1시간 이하, 전체 24시간 이하)보다 짧다. 벗어난 것이 없다. 건강 정보를 다루므로 비활동은 30분으로 둔다.
 - 앱의 비활동 시계는 승인까지 통과한 요청만 늦춘다(CSRF 실패, 승인 안 됨, 토큰 갱신은 늦추지 않는다).
-- **새 로그인:** `/auth/login`은 `prompt=login`을 보내고, 콜백은 `auth_time`이 로그인 시작(시계 오차 30초) 뒤인지 확인한다. SSO 세션이 살아 있어도 다시 인증해야 앱 세션이 생긴다(7.6.2).
+- **새 로그인:** `/auth/login`은 `prompt=login`을 보내고, 콜백은 `auth_time`이 로그인 시작(시계 오차 5초) 뒤인지 확인한다. SSO 세션이 살아 있어도 다시 인증해야 앱 세션이 생긴다(7.6.2).
 - **동시 로그인:** 계정당 웹 세션 수를 제한하지 않는다. 그래서 한도에 닿는 동작도 없다. 환자는 계정 화면에서 SSO 세션을 보고 끝낸다.
 - **연합(앱 ↔ Keycloak):**
   - 앱 세션은 요청마다 introspection한다. 관리자·환자가 Keycloak에서 세션을 끝내거나 계정을 끄면 다음 요청이 401이다.

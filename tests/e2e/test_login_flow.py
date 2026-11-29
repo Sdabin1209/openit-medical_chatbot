@@ -312,8 +312,8 @@ async def test_login_with_prompt_taken_out_is_refused(
                 _enter_password, keycloak, pages, start.headers["location"], username
             )
             assert (await owner.get(callback)).status_code == 303
-            # Past the 30 s the app allows between Keycloak's clock and its own.
-            await asyncio.sleep(32)
+            # Past the 5 s the app allows between Keycloak's clock and its own.
+            await asyncio.sleep(7)
 
             start = await intruder.get("/auth/login")
             asked = urlsplit(start.headers["location"])

@@ -47,7 +47,7 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - **Compose must refuse to start Keycloak** unless `OPENIT_PUBLIC_BASE_URL`, `OPENIT_WEB_CLIENT_SECRET` and `OPENIT_BACKEND_CLIENT_SECRET` are set and non-empty, with a deploy test that no literal `${` reaches a client secret (ruling R7). An unset value stays as the public string `${OPENIT_WEB_CLIENT_SECRET}` and the import still succeeds.
 - `start`, not `start-dev`. `KC_HOSTNAME` is the public `https://auth.<domain>`.
 - **Behind Caddy, Keycloak needs its proxy settings** (`KC_PROXY_HEADERS`, `KC_HTTP_ENABLED`). Without them its events record Caddy's address, not the client's.
-- **App and Keycloak clocks** must agree: a Keycloak clock more than 30 s behind the app refuses every login (`auth:callback:StaleAuthentication`).
+- **App and Keycloak clocks** must agree within 5 s (Q87): a Keycloak clock more than 5 s behind the app refuses every login (`auth:callback:StaleAuthentication`), and one ahead widens the window by as much. On one host they share the clock. If Keycloak moves to another host, both hosts need NTP synchronisation.
 - **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
 - **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
 - **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):

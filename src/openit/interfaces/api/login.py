@@ -55,8 +55,9 @@ _PROVIDER: Final = "keycloak"
 _HTTP_TIMEOUT_SECONDS: Final = 5.0
 # A `next` is kept in memory for as long as its login, so its size is bounded.
 _NEXT_MAX_LENGTH: Final = 2048
-# How far the identity provider's clock may run behind ours.
-_CLOCK_SKEW_SECONDS: Final = 30
+# How far the identity provider's clock may run behind ours: `auth_time` is a whole
+# second, plus a little drift (Q87). Moving Keycloak to another host needs NTP on both.
+_CLOCK_SKEW_SECONDS: Final = 5
 
 
 @dataclass(frozen=True)

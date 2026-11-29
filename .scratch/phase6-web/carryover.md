@@ -55,7 +55,7 @@ Turn each into 충족 or 예외 there.
 
 ## Done in phase 5 that the screens build on
 
-- `/auth/login` sends `prompt=login`, and the callback refuses an ID token whose `auth_time` is from before the login started, less 30 s (7.6.2; `auth:callback:StaleAuthentication`): Keycloak asks for the password every time, also with a live SSO session. Redirecting to it on a 401 therefore shows a password form; do not call it silently or in the background.
+- `/auth/login` sends `prompt=login`, and the callback refuses an ID token whose `auth_time` is from before the login started, less 5 s (7.6.2, Q87; `auth:callback:StaleAuthentication`): Keycloak asks for the password every time, also with a live SSO session. Redirecting to it on a 401 therefore shows a password form; do not call it silently or in the background.
 - Refused requests log `refused:not_found`, `refused:invalid_input` or `refused:key_limit` from the handlers in `interfaces/api/problems.py`. A web route that renders its own error page must keep that line.
 
 ## API key screen

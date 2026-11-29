@@ -320,7 +320,7 @@
       - `openit-web`의 client 범위는 `basic`, `roles`, `openit-backend-audience`다. 앱이 쓰지 않는 `profile`, `web-origins`, `acr`는 뺐다.
     - **API 키 client(§15.14):** `fullScopeAllowed`는 거짓이고, client 범위는 `openit-backend-audience` 하나다. realm 기본·선택 범위와 `service_account` 범위를 두지 않는다.
     - **vLLM client:** 리디렉트를 따르지 않는다.
-    - **로그인(§3, §5):** 앱이 256비트 `nonce`를 만들고, 인가 요청에 `prompt=login`을 보낸다. `prompt`는 브라우저를 거치므로 뺄 수 있다. 그래서 앱은 로그인 시작 때를 서버의 로그인 캐시에 두고, 콜백에서 ID 토큰의 `auth_time`이 그보다 30초(시계 오차) 넘게 앞서거나 없으면 400(`auth:callback:StaleAuthentication`)으로 거절한다. SSO 세션이 살아 있어도 다시 인증해야 앱 세션이 생긴다.
+    - **로그인(§3, §5):** 앱이 256비트 `nonce`를 만들고, 인가 요청에 `prompt=login`을 보낸다. `prompt`는 브라우저를 거치므로 뺄 수 있다. 그래서 앱은 로그인 시작 때를 서버의 로그인 캐시에 두고, 콜백에서 ID 토큰의 `auth_time`이 그보다 5초(시계 오차, Q87에서 30초를 줄임) 넘게 앞서거나 없으면 400(`auth:callback:StaleAuthentication`)으로 거절한다. SSO 세션이 살아 있어도 다시 인증해야 앱 세션이 생긴다.
     - **로그(§9):** 남의 것이거나 없는 문진·API 키의 404는 `refused:not_found`, 입력 검증 422는 `refused:invalid_input`, API 키 한도는 `refused:key_limit`이다. 누구인지, 무엇인지는 남기지 않는다. 없는 경로의 404와 405는 남기지 않는다.
 
 22. **고치지 않는 Keycloak 동작과 남은 방어(판정 R22).**
