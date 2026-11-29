@@ -544,3 +544,25 @@ async def test_cleanup_is_silent_when_the_provider_lists_no_key_clients(
     with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
         assert await setup.service.cleanup() == 0
     assert caplog.records == []
+
+
+async def test_cleanup_warns_when_rows_exist_but_the_provider_lists_no_key_clients(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A database with keys against a provider that has none (the wrong realm, or a
+    # provider restored without its clients) is not a fresh install: say so, delete nothing.
+    setup = Setup()
+    async with setup.factory() as uow:
+        added = await uow.api_keys.add_if_under_limit(
+            StoredApiKey(
+                client_id="key-gone",
+                client_uuid="gone-uuid",
+                owner_sub=BOB,
+                label="gone",
+                created_at=NOW,
+            ),
+            5,
+        )
+        assert added
+        await uow.commit()
+    await _assert_sweep_deletes_nothing(setup, caplog)

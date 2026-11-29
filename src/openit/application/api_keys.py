@@ -155,7 +155,8 @@ class ApiKeyService:
         there, so the clients without a row stay too (ruling R28). Nor does anything
         happen unless at least one row names a listed client: a database that knows
         none of the keys proves nothing about them. A provider that lists no key clients
-        at all is the exception: there is nothing to protect, and no warning.
+        at all is the exception when the database has no key rows either: a fresh install
+        has nothing to protect, and no warning. Rows with no listed client keep the warning.
 
         Known limit: a partly restored older backup that still knows some of the keys
         passes that test, and the newer clients it lacks then count as stray and go."""
@@ -164,7 +165,14 @@ class ApiKeyService:
             if listed is None:
                 return 0
             if not listed:
-                return 0  # no key client exists, so there is nothing to protect or remove
+                # No key client exists, so there is nothing to remove. Silent only on a
+                # database without keys too; rows the provider does not know are a mismatch.
+                if await self._has_rows():
+                    _log.warning(
+                        "api key cleanup removed nothing",
+                        extra={"error_kind": "cleanup:no_known_client"},
+                    )
+                return 0
             listed_ids = {client_id for client_id, _ in listed}
             if not await self._knows_a_client(listed_ids):
                 _log.warning(
@@ -182,6 +190,10 @@ class ApiKeyService:
         half-restored database knows none, and then every client would look stray."""
         async with self._uow_factory() as uow:
             return any(row.client_id in listed for row in await uow.api_keys.all())
+
+    async def _has_rows(self) -> bool:
+        async with self._uow_factory() as uow:
+            return bool(await uow.api_keys.all())
 
     async def _key_clients(self) -> builtins.list[tuple[str, str]] | None:
         """The provider's key clients, or None when it does not give them."""
