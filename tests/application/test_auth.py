@@ -528,6 +528,35 @@ async def test_a_refused_refresh_is_not_tried_again_by_the_waiting_requests() ->
     assert setup.service._refresh_locks == {}
 
 
+async def test_requests_waiting_on_a_failed_refresh_fail_with_it() -> None:
+    """One unanswered refresh, not one per waiting request: the timeouts would add up, and
+    a token the provider had already rotated would be spent again."""
+    setup = Setup()
+    session = await setup.login()
+    setup.clock.advance(timedelta(minutes=6))
+    setup.idp.unreachable = True
+
+    results = await asyncio.gather(
+        *(setup.service.authenticate_session(session.session_id) for _ in range(3)),
+        return_exceptions=True,
+    )
+
+    assert all(isinstance(result, IdentityUnavailable) for result in results), results
+    assert all(
+        isinstance(result.__cause__, IdentityProviderError)
+        for result in results
+        if isinstance(result, IdentityUnavailable)
+    )
+    assert setup.idp.refresh_calls == 1
+    assert await setup.stored(session.session_id) is not None
+    assert setup.service._refresh_locks == {}
+
+    # The next request, after the burst, tries again.
+    setup.idp.unreachable = False
+    assert (await setup.service.authenticate_session(session.session_id)).patient == ALICE
+    assert setup.idp.refresh_calls == 2
+
+
 async def test_refreshing_one_session_does_not_hold_up_another() -> None:
     setup = Setup()
     slow, quick = await setup.login(), await setup.login()

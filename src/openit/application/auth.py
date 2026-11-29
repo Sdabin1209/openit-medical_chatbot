@@ -9,7 +9,8 @@
   request that passes counts as activity for the idle limit.
 - Refresh tokens rotate (ASVS 10.4.5), and using a spent one ends the login. So one
   session refreshes once at a time, under a lock in this process: there is one app
-  process (ADR 0004).
+  process (ADR 0004). When a refresh gets no usable answer, the requests that waited
+  for it fail with it instead of each asking again.
 
 Nothing is cached, and an unreachable identity provider fails closed. Each step opens
 its own short unit of work, so no transaction stays open across a provider call.
@@ -54,10 +55,12 @@ class NewSession(_Frozen):
 
 @dataclass
 class _RefreshLock:
-    """One session's refresh lock, and how many requests hold or await it."""
+    """One session's refresh lock, how many requests hold or await it, and the failed
+    refresh they share. All of it goes when the last of them leaves."""
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     users: int = 0
+    failure: IdentityProviderError | None = None
 
 
 def _id_hash(session_id: str) -> str:
@@ -208,7 +211,11 @@ class AuthService:
     async def _refreshed(self, id_hash: str) -> Tokens:
         """New tokens for a session whose access token has expired. A refresh is not
         activity, so `last_seen_at` stays; only an approved request touches it."""
-        async with self._refresh_turn(id_hash):
+        async with self._refresh_turn(id_hash) as turn:
+            if turn.failure is not None:
+                # Asking again would add up the timeouts, and might spend a second time
+                # a token that the provider rotated before its answer was lost.
+                raise IdentityUnavailable() from turn.failure
             # Read again: a request that held the lock before may have refreshed the
             # session, or ended it.
             session = await self._load(id_hash)
@@ -218,7 +225,11 @@ class AuthService:
                 return session.tokens
             used = session.tokens.refresh_token
             with _reaching_idp():
-                refreshed = await self._idp.refresh(used)
+                try:
+                    refreshed = await self._idp.refresh(used)
+                except IdentityProviderError as error:
+                    turn.failure = error
+                    raise
             if refreshed is None:
                 current = await self._load(id_hash)
                 if current is not None and current.tokens.refresh_token != used:
@@ -232,7 +243,7 @@ class AuthService:
             return refreshed
 
     @asynccontextmanager
-    async def _refresh_turn(self, id_hash: str) -> AsyncIterator[None]:
+    async def _refresh_turn(self, id_hash: str) -> AsyncIterator[_RefreshLock]:
         """Hold the session's refresh lock."""
         entry = self._refresh_locks.get(id_hash)
         if entry is None:
@@ -240,7 +251,7 @@ class AuthService:
         entry.users += 1
         try:
             async with entry.lock:
-                yield
+                yield entry
         finally:
             entry.users -= 1
             if entry.users == 0:

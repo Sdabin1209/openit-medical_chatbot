@@ -22,7 +22,7 @@ API 키의 발급·목록·폐기는 웹 세션에서만 한다. 새는 키 하�
 
 - **API 키는 주인 환자의 권한 전부를 가진다.** 키에 읽기 전용 같은 범위를 나누지 않는다(ASVS 10.3.2, 사용자 수용).
 - **웹 세션의 접근 토큰에는 `patient` 역할만 있다.** audience는 `openit-backend`뿐이고 계정 API는 그 토큰을 거절한다. 앱이 다른 역할을 보게 되면 realm의 `openit-web` `scopeMappings`에 더해야 한다. 없으면 introspection에 그 역할이 보이지 않는다.
-- **refresh 토큰은 회전한다.** 쓴 토큰을 다시 쓰면 그 로그인이 폐기된다. 그래서 `AuthService`가 세션 ID 해시마다 asyncio 잠금을 걸고, 잠금 안에서 행을 다시 읽어 이미 갱신됐으면 그 토큰을 쓴다. 잠금은 프로세스 안에 있으므로 앱은 프로세스 하나여야 한다(ADR 0004). 6단계의 웹 경로는 같은 `AuthService` 하나를 쓴다. 로그아웃은 잠금을 잡지 않는다. 쓴 refresh 토큰으로도 Keycloak은 세션을 끝낸다(`adapters/keycloak/test_provider::test_end_session_with_a_spent_refresh_token_ends_it`).
+- **refresh 토큰은 회전한다.** 쓴 토큰을 다시 쓰면 그 로그인이 폐기된다. 그래서 `AuthService`가 세션 ID 해시마다 asyncio 잠금을 걸고, 잠금 안에서 행을 다시 읽어 이미 갱신됐으면 그 토큰을 쓴다. 잠금은 프로세스 안에 있으므로 앱은 프로세스 하나여야 한다(ADR 0004). 6단계의 웹 경로는 같은 `AuthService` 하나를 쓴다. 로그아웃은 잠금을 잡지 않는다. 쓴 refresh 토큰으로도 Keycloak은 세션을 끝낸다(`adapters/keycloak/test_provider::test_end_session_with_a_spent_refresh_token_ends_it`). Keycloak이 답하지 않으면 그 잠금을 기다리던 요청은 다시 부르지 않고 함께 503이 되며, 그 뒤의 요청은 다시 시도한다. 갱신의 답이 사라지거나 저장하지 못하면 다음 요청이 쓴 토큰을 다시 써서 Keycloak이 그 로그인을 폐기하고 환자는 다시 로그인한다(받아들임, Q87의 6번).
 
 ## Considered Options
 
