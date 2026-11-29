@@ -387,8 +387,3 @@ class KeycloakIdentityProvider:
         if response.status_code >= 500:
             raise IdentityProviderError(f"the identity provider failed: {endpoint}")
         return response
-
-    @staticmethod
-    def _expect(response: httpx.Response, *statuses: int) -> None:
-        if response.status_code not in statuses:
-            raise _Unusable()

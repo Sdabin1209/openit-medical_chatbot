@@ -267,10 +267,11 @@ def _scripted() -> tuple[Setup, _Scripted]:
 
 
 @pytest.mark.parametrize("failing", [ALICE, CAROL])
-async def test_cleanup_aborts_row_sweep_on_any_provider_error(
+async def test_cleanup_ends_the_run_on_any_provider_error(
     failing: PatientId, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Ruling R20: whichever owner is checked first, nothing of anyone's rows goes.
+    # Rulings R20 and R28: whichever owner is checked first, nothing goes, neither
+    # anyone's rows nor the clients without one.
     setup, idp = _scripted()
     for owner in (ALICE, BOB, CAROL):
         await setup.service.issue(owner, "kept")
@@ -281,12 +282,12 @@ async def test_cleanup_aborts_row_sweep_on_any_provider_error(
     with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
         removed = await setup.service.cleanup()
 
-    # The client without a row still goes.
-    assert removed == 1
+    assert removed == 0
     assert len(await setup.rows()) == 3
     clients = [client_id for client_id, _ in await setup.clients()]
-    assert sorted(clients) == sorted(row.client_id for row in await setup.rows())
-    assert stray.client_id not in clients
+    assert sorted(clients) == sorted(
+        [stray.client_id, *(row.client_id for row in await setup.rows())]
+    )
     [record] = caplog.records
     assert getattr(record, "error_kind", None) == "cleanup:idp_unavailable"
     for private in (ALICE, BOB, CAROL, *clients):
@@ -358,6 +359,9 @@ async def test_cleanup_keeps_everything_when_all_distinct_owners_missing(
     await setup.service.issue(BOB, "third")
     setup.idp.delete_user(ALICE)
     setup.idp.delete_user(BOB)
+    # A client without a row stays as well: with an app on the wrong database, that is
+    # every key there is (ruling R28).
+    await setup.idp.create_key_client("someone", "no row")
     rows, clients = await setup.rows(), await setup.clients()
 
     with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
@@ -395,3 +399,36 @@ async def test_cleanup_removes_a_lone_ownerless_row() -> None:
     assert await setup.service.cleanup() == 1
     assert await setup.rows() == []
     assert await setup.clients() == []
+
+
+async def test_cleanup_keeps_an_ownerless_row_whose_client_is_not_listed() -> None:
+    # Ruling R28: a provider that does not list the row's client, such as another realm
+    # with the same credentials, says nothing about that row's owner either.
+    class OtherRealm(_Scripted):
+        def __init__(self) -> None:
+            super().__init__()
+            self.unlisted: set[str] = set()
+            self.deleted: list[str] = []
+
+        async def list_key_clients(self) -> list[tuple[str, str]]:
+            listed = await super().list_key_clients()
+            return [client for client in listed if client[0] not in self.unlisted]
+
+        async def delete_client(self, client_uuid: str) -> None:
+            self.deleted.append(client_uuid)
+            await super().delete_client(client_uuid)
+
+    setup, idp = Setup(), OtherRealm()
+    setup.idp = idp
+    setup.service = ApiKeyService(setup.factory, idp, FixedClock())
+    idp.add_user(BOB, roles=("patient",))
+    unlisted = await setup.service.issue(BOB, "unlisted")
+    await setup.service.issue(BOB, "listed")
+    idp.delete_user(BOB)
+    idp.unlisted = {unlisted.client_id}
+    rows = {row.label: row for row in await setup.rows()}
+
+    assert await setup.service.cleanup() == 1
+
+    assert [row.label for row in await setup.rows()] == ["unlisted"]
+    assert idp.deleted == [rows["listed"].client_uuid]

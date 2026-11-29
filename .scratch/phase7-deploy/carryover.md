@@ -57,7 +57,7 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" 
 - One realm must not serve two app databases: each would delete the other's `key-` clients.
 - **After granting admin, log that user out** (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`). Otherwise the SSO session opens the admin console without OTP (ADR 0010, residual risk 2).
 - Temporary password (Q42, Q85): a random value, handed over directly, with "Temporary" on. Identity check before removing someone's OTP (6.4.4).
-- Watch the cleanup logs: `cleanup:idp_unavailable` and `cleanup:all_owners_missing` mean no row was removed. An owner check that always fails stalls the sweep (ruling R20).
+- Watch the cleanup logs: `cleanup:idp_unavailable` and `cleanup:all_owners_missing` mean that run removed nothing, neither a row nor a client (rulings R20, R28). An owner check that always fails stalls the whole cleanup, as do rows that all belong to deleted patients when there are two or more of them. A row of a deleted patient whose client is already gone is never removed by the cleanup.
 - Secret rotation (checklist appendix G): client secrets, `session_secret`, DB password, HF token; yearly and on suspected leak.
 - How an API user gets a token (client credentials) and calls `/api/v1`.
 - When upgrading `limits`, recheck `RateLimits.purge` (it uses `MemoryStorage.locks`). When upgrading Keycloak, rerun the container tests: the introspection behaviour the app relies on is not documented.

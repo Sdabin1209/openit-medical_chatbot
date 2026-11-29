@@ -120,11 +120,15 @@ class ApiKeyService:
 
         A deleted key cannot be brought back, so nothing happens unless the provider
         first gives its client list: an admin API that answers 404 to everything would
-        make every owner look gone."""
+        make every owner look gone. And when the owners cannot be trusted, the run ends
+        there, so the clients without a row stay too (ruling R28)."""
         async with self._lock:
-            if await self._key_clients() is None:
+            listed = await self._key_clients()
+            if listed is None:
                 return 0
-            removed = await self._remove_ownerless_rows()
+            removed = await self._remove_ownerless_rows({client_id for client_id, _ in listed})
+            if removed is None:
+                return 0
             return removed + await self._remove_rowless_clients()
 
     async def _key_clients(self) -> builtins.list[tuple[str, str]] | None:
@@ -135,11 +139,14 @@ class ApiKeyService:
             _log.warning("api key cleanup could not list clients: %s", type(error).__name__)
             return None
 
-    async def _remove_ownerless_rows(self) -> int:
+    async def _remove_ownerless_rows(self, listed: set[str]) -> int | None:
         """Delete the rows, and their clients, whose owner the provider no longer has.
+        Only a row whose client ID is in `listed`, the provider's own key clients, may
+        go (ruling R28). Returns the number removed, or None when the owners cannot be
+        trusted, so nothing is to be removed.
 
-        No row goes when any owner cannot be checked, since a provider that fails for
-        one may answer wrongly for others, nor when every one of several owners is
+        That is so when any owner cannot be checked, since a provider that fails for
+        one may answer wrongly for others, and when every one of several owners is
         missing: all patients being deleted at once is less likely than that
         (ruling R20)."""
         async with self._uow_factory() as uow:
@@ -152,16 +159,16 @@ class ApiKeyService:
                     missing.add(owner)
         except IdentityProviderError:
             _log.warning(
-                "api key cleanup kept every row", extra={"error_kind": "cleanup:idp_unavailable"}
+                "api key cleanup removed nothing", extra={"error_kind": "cleanup:idp_unavailable"}
             )
-            return 0
+            return None
         if len(owners) > 1 and len(missing) == len(owners):
             _log.warning(
-                "api key cleanup kept every row",
+                "api key cleanup removed nothing",
                 extra={"error_kind": "cleanup:all_owners_missing"},
             )
-            return 0
-        ownerless = [row for row in rows if row.owner_sub in missing]
+            return None
+        ownerless = [row for row in rows if row.owner_sub in missing and row.client_id in listed]
         removed = 0
         for row in ownerless:
             try:
