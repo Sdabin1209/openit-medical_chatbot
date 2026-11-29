@@ -9,7 +9,8 @@
 #   whole settings file. `${NAME:?...}` stops compose before it creates anything; a name
 #   with no value under `environment:` is passed through only when it is set.
 # - Only the proxy publishes ports: 80 and 443, and 8443 on 127.0.0.1 for the server
-#   itself. It alone is on a network that leads outside.
+#   itself. It and models-fetch alone are on networks that lead outside; models-fetch
+#   goes out to Hugging Face only (ASVS 13.2.4, 13.2.5).
 # - Files mounted from deploy/ must be world-readable: the containers have users of
 #   their own.
 
@@ -34,6 +35,49 @@ x-keycloak-image: &keycloak-image quay.io/keycloak/keycloak:26.8.2@sha256:7e66a9
 
 # The app image, built from the Dockerfile here by `app`, also runs the migrations.
 x-app-image: &app-image ${COMPOSE_PROJECT_NAME}-app
+
+# vLLM 0.34.0 (docs/research/compose-bundle.md section 2).
+x-vllm-image: &vllm-image vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+
+# The two weight folders under /models: in the volume `models`, or in OPENIT_MODELS_DIR.
+x-weights: &weights ${OPENIT_MODELS_DIR:-models}:/models:ro
+
+# What the two model servers share. They serve local folders and reach nothing outside.
+x-vllm: &vllm
+  restart: unless-stopped
+  logging: *logging
+  image: *vllm-image
+  environment:
+    # vLLM's --api-key, read from here: not on a command line, and not in its log.
+    VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
+    HF_HUB_OFFLINE: "1"
+    VLLM_NO_USAGE_STATS: "1"
+  # One GPU for both: each takes its share of the memory (--gpu-memory-utilization).
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+  healthcheck:
+    # Ready when /v1/models answers to the key; /health answers without it.
+    test:
+      - CMD
+      - python3
+      - -I
+      - -c
+      - "import os,urllib.request as u;u.urlopen(u.Request('http://127.0.0.1:8000/v1/models',headers={'Authorization':'Bearer '+os.environ['VLLM_API_KEY']}),timeout=5)"
+    interval: 15s
+    timeout: 10s
+    retries: 3
+    # Loading takes minutes; model B also waits for model A.
+    start_period: ${OPENIT_VLLM_START_PERIOD:-30m}
+  stop_grace_period: 30s
+  depends_on:
+    models-fetch:
+      condition: service_completed_successfully
+  networks: [internal]
 
 services:
   postgres:
@@ -205,6 +249,78 @@ services:
         condition: service_completed_successfully
     networks: [internal, edge]
 
+  # The weights: downloaded from Hugging Face into the volume `models`, unless they are on
+  # this computer already (deploy/models/fetch.py). Only this service has the token.
+  # It and the model servers start after the rest: when a service fails, Compose starts
+  # none of those still waiting, and a failed download or GPU must not keep the login and
+  # the app from starting.
+  models-fetch:
+    <<: *one-shot
+    image: *vllm-image
+    entrypoint: ["python3", "-I", "/opt/openit/fetch.py"]
+    environment:
+      OPENIT_HF_REPO:
+      OPENIT_HF_REVISION:
+      OPENIT_HF_TOKEN:
+      OPENIT_MODELS_DIR:
+      OPENIT_A_MODEL_FOLDER: ${OPENIT_A_MODEL_FOLDER:-merged_A_1118_w4a16}
+      OPENIT_B_MODEL_FOLDER: ${OPENIT_B_MODEL_FOLDER:-merged_B_1118_w4a16}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ./deploy/models/fetch.py:/opt/openit/fetch.py:ro
+      - models:/download
+      - *weights
+    depends_on:
+      proxy:
+        condition: service_started
+    networks: [download]
+
+  # Model A (interpreter) and model B (counselor). The app does not wait for them.
+  vllm-a:
+    <<: *vllm
+    command:
+      - /models/${OPENIT_A_MODEL_FOLDER:-merged_A_1118_w4a16}
+      - --served-model-name
+      - openit-a
+      - --max-model-len
+      - ${OPENIT_A_MAX_MODEL_LEN:-5120}
+      - --gpu-memory-utilization
+      - ${OPENIT_VLLM_GPU_MEMORY_UTILIZATION:-0.45}
+      - --structured-outputs-config.backend
+      - xgrammar
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    volumes:
+      - *weights
+      - vllm-cache:/root/.cache/vllm
+
+  vllm-b:
+    <<: *vllm
+    # Starts `vllm serve` once model A answers (deploy/vllm/wait_for.py).
+    entrypoint:
+      - python3
+      - -I
+      - /opt/openit/wait_for.py
+      - http://vllm-a:8000/v1/models
+      - vllm
+      - serve
+    command:
+      - /models/${OPENIT_B_MODEL_FOLDER:-merged_B_1118_w4a16}
+      - --served-model-name
+      - openit-b
+      - --max-model-len
+      - ${OPENIT_B_MAX_MODEL_LEN:-4096}
+      - --gpu-memory-utilization
+      - ${OPENIT_VLLM_GPU_MEMORY_UTILIZATION:-0.45}
+      - --structured-outputs-config.backend
+      - xgrammar
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    volumes:
+      - *weights
+      - vllm-cache:/root/.cache/vllm
+      - ./deploy/vllm/wait_for.py:/opt/openit/wait_for.py:ro
+
   # The only way in (ADR 0012): deploy/nginx.
   proxy:
     <<: *service
@@ -270,6 +386,12 @@ networks:
           ip_range: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.128/25
   # The proxy's way to its clients.
   public:
+  # models-fetch's way to Hugging Face.
+  download:
 
 volumes:
   postgres-data:
+  # The downloaded weights.
+  models:
+  # What vLLM compiles, so a recreated server does not compile it again.
+  vllm-cache:

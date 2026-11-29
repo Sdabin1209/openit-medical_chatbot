@@ -1,9 +1,10 @@
 """The bundle under test: `docker compose` over compose.yaml and tests/deploy/compose.test.yaml.
 
 `bundle(directory)` writes a throwaway install into `directory` (a `.env` with random
-secrets, a self-signed certificate for the two test domains and a password list) under a
-project name of its own. `up()` starts it; leaving the `with` block (or `down()`) removes
-its containers, networks, volumes and app image. proxy_support.py reaches its proxy.
+secrets, a self-signed certificate for the two test domains, a password list and a
+weights directory without weights) under a project name of its own. `up()` starts it;
+leaving the `with` block (or `down()`) removes its containers, networks, volumes and app
+image. proxy_support.py reaches its proxy.
 
 The test override replaces the model servers with fake_vllm.py. Nothing the operator or
 the developer has set reaches compose: `OPENIT_*` and `COMPOSE_*` are taken out of the
@@ -48,6 +49,8 @@ SECRET_NAMES = (
     "OPENIT_KEYCLOAK_CONFIG_SECRET",
     "OPENIT_VLLM_API_KEY",
 )
+# The weight folders the bundle serves unless the settings name others.
+MODEL_FOLDERS = ("merged_A_1118_w4a16", "merged_B_1118_w4a16")
 # Every setting compose refuses to start without.
 REQUIRED = (
     "OPENIT_DOMAIN",
@@ -103,12 +106,24 @@ def _certificate(directory: Path) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+def _model_folders(directory: Path) -> Path:
+    """A weights directory as models-fetch wants it, without weights: the fake model
+    servers read nothing. World-readable: in the bundle tests the app image reads it."""
+    for folder in MODEL_FOLDERS:
+        (directory / folder).mkdir(parents=True, exist_ok=True)
+        (directory / folder).chmod(0o755)
+        _write(directory / folder / "config.json", b"{}", 0o644)
+    directory.chmod(0o755)
+    return directory
+
+
 def _default_values(directory: Path) -> dict[str, str]:
     cert_file, key_file = _certificate(directory)
     # Keycloak runs as a user of its own, so the mounted list must be world-readable.
     password_list = _write(
         directory / "passwords.txt", b"passwordpassword\nqwertyuiopasdfgh\n", 0o644
     )
+    models = _model_folders(directory / "models")
     return {
         "OPENIT_DOMAIN": DOMAIN,
         "OPENIT_AUTH_DOMAIN": AUTH_DOMAIN,
@@ -119,6 +134,8 @@ def _default_values(directory: Path) -> dict[str, str]:
         # The proxy's certificate and key.
         "OPENIT_TLS_CERT_FILE": str(cert_file),
         "OPENIT_TLS_KEY_FILE": str(key_file),
+        # Weights already on this computer, so models-fetch downloads nothing.
+        "OPENIT_MODELS_DIR": str(models),
         # A network of this install's own: the proxy has a fixed address on `edge`, and
         # Docker refuses a second network on the same subnet.
         "OPENIT_EDGE_SUBNET_PREFIX": f"10.{64 + secrets.randbelow(64)}.{secrets.randbelow(256)}",

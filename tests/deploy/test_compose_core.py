@@ -35,8 +35,8 @@ from tests.support.keycloak import (
 
 pytestmark = pytest.mark.integration
 
-ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master")
-LONG_RUNNING = ("postgres", "keycloak", "app", "proxy")
+ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master", "models-fetch")
+LONG_RUNNING = ("postgres", "keycloak", "app", "proxy", "vllm-a", "vllm-b")
 # Which install secrets each service is given (ASVS 13.2.2): its own and no other.
 SECRETS_OF = {
     "postgres": {
@@ -60,6 +60,10 @@ SECRETS_OF = {
         "OPENIT_VLLM_API_KEY",
     },
     "proxy": set(),
+    # The Hugging Face token is not one of these: test_models.py.
+    "models-fetch": set(),
+    "vllm-a": {"OPENIT_VLLM_API_KEY"},
+    "vllm-b": {"OPENIT_VLLM_API_KEY"},
 }
 
 
@@ -118,9 +122,13 @@ def test_only_the_proxy_publishes_and_only_it_leads_outside(unstarted: Bundle) -
     assert not model["networks"]["public"].get("internal")
     on = {
         network: {name for name, s in services.items() if network in s["networks"]}
-        for network in ("edge", "public")
+        for network in ("edge", "public", "download")
     }
-    assert on == {"edge": {"app", "keycloak", "proxy"}, "public": {"proxy"}}
+    assert on == {
+        "edge": {"app", "keycloak", "proxy"},
+        "public": {"proxy"},
+        "download": {"models-fetch"},
+    }
     assert model["name"] == unstarted.project
 
 

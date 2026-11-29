@@ -49,6 +49,10 @@ def test_the_sample_shows_the_defaults_that_apply() -> None:
             assert float(shown) == float(field.default), name
     compose = COMPOSE_FILE.read_text(encoding="utf-8")
     for name, default in re.findall(r"\$\{(OPENIT_[A-Z0-9_]+):-([^}]*)\}", compose):
+        if name == "OPENIT_MODELS_DIR":
+            # Unset, the weights are in the volume `models`: no value of the setting.
+            assert (default, optional[name]) == ("models", "")
+            continue
         assert optional[name] == default, name
 
 
