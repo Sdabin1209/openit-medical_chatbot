@@ -9,6 +9,8 @@
 - **[추론]** 문서에 직접 없고 동작 원리에서 이끌어 냄
 - **[미확인]** 확인하지 못함
 
+**추가 실측(2026-11-29):** 이 PC(Docker Desktop, WSL2)에 nginx를 `0.0.0.0:18080`으로 띄우고, 같은 망의 다른 기기(Android 휴대폰 Chrome)에서 접속했다. nginx가 본 주소는 Docker 망 게이트웨이(`172.16.0.1`)였고, WSL 셸에서 접속했을 때와 같았다. 아래의 "다른 기기에서는 시험하지 않았다"는 Docker Desktop에 대해서는 이 실측으로 바뀐다.
+
 ## 1. 결론
 
 - 주소 보존이 **보고된** 구성은 "WSL2 안에 Docker Engine 직접 설치 + `networkingMode=mirrored`"와 "일반 리눅스의 Docker Engine(IPv4)"뿐이다. 앞의 것은 Microsoft나 Docker 공식 문서가 보존을 보증하지 않는다. 사용자 보고뿐이다 [포럼].
