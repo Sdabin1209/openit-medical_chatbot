@@ -51,6 +51,8 @@ from tests.deploy.proxy_support import (
 from tests.support.browser import BROWSERS
 from tests.support.docker_probe import docker_unreachable
 from tests.support.keycloak import (
+    FRAMED_ANCESTORS,
+    FRAMED_PAGES,
     FRAMED_POLICY,
     REALM_FILE,
     SCREEN_POLICY,
@@ -331,14 +333,14 @@ _SCREENS: Final = 24
 
 
 def _assert_policies(policies: dict[str, set[tuple[str, ...]]]) -> None:
-    """Every document carried its realm's one policy, the framed ones without
-    `frame-ancestors`."""
+    """Every document carried its realm's one policy; the framed ones Keycloak's policy
+    without `frame-ancestors` and the proxy's `frame-ancestors 'self'` beside it."""
     framed = {path: lines for path, lines in policies.items() if _FRAMED.search(path)}
     # The consoles loaded the frames they check the login with.
     assert any(path.endswith("/login-status-iframe.html") for path in framed), sorted(policies)
     for path, lines in policies.items():
-        expected = FRAMED_POLICY if path in framed else SCREEN_POLICY
-        assert lines == {(expected,)}, (path, lines)
+        expected = (FRAMED_POLICY, FRAMED_ANCESTORS) if path in framed else (SCREEN_POLICY,)
+        assert lines == {expected}, (path, lines)
 
 
 @pytest.mark.asyncio
@@ -407,6 +409,23 @@ def test_master_answers_carry_the_policy_and_keycloaks_other_headers(
     ):
         assert answer.all(header) == [defaults[name]], header
     assert not answer.all("Content-Security-Policy-Report-Only")
+
+
+@pytest.mark.parametrize("page", FRAMED_PAGES)
+@pytest.mark.parametrize(("port", "realm"), [(443, "openit"), (8443, "master"), (8443, "openit")])
+def test_the_framed_pages_may_be_framed_by_their_own_origin_only(
+    proxy: Proxy, port: int, realm: str, page: str
+) -> None:
+    """ASVS 3.4.6. Keycloak sends these pages without `frame-ancestors`; the proxy adds a
+    policy of its own that allows the same origin only (the consoles that frame them), and
+    leaves Keycloak's as it is."""
+    answer = proxy.raw(
+        "GET", AUTH_DOMAIN, f"/realms/{realm}/protocol/openid-connect/{page}", port=port
+    )
+
+    assert answer.status == 200 and not answer.from_proxy, answer.body[:300]
+    assert answer.all("Content-Security-Policy") == [FRAMED_POLICY, FRAMED_ANCESTORS]
+    assert answer.all("X-Frame-Options") == []
 
 
 async def _master_admin(watch: Watch, operator: Operator) -> None:

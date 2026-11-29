@@ -44,7 +44,7 @@ from tests.deploy.proxy_support import (
     web_login,
 )
 from tests.support.docker_probe import docker_unreachable
-from tests.support.keycloak import new_otp_secret, totp
+from tests.support.keycloak import FRAMED_ANCESTORS, new_otp_secret, totp
 
 pytestmark = pytest.mark.integration
 
@@ -179,12 +179,23 @@ def test_a_host_of_no_server_gets_no_answer(proxy: Proxy) -> None:
 _OWN_POLICY: Final = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 
-def _assert_security_headers(answer: Answer, *, hsts: bool = True) -> None:
+# Keycloak's pages its consoles frame, which it sends without `frame-ancestors`.
+_FRAMED_PAGE: Final = re.compile(
+    r"^/realms/[^/]+/protocol/openid-connect/(login-status-iframe|3p-cookies/step[12])\.html$"
+)
+
+
+def _assert_security_headers(answer: Answer, *, hsts: bool = True, path: str = "") -> None:
     """Exactly one of each, whoever made the answer (ASVS 3.4.1, 3.4.4, 3.4.6). An
-    upstream's own policy is its own: only nginx's is checked by value."""
+    upstream's own policy is its own: only nginx's is checked by value. Keycloak's framed
+    pages also get the proxy's `frame-ancestors 'self'`, as a second policy."""
     assert answer.all("Strict-Transport-Security") == ([HSTS] if hsts else [])
     assert answer.all("X-Content-Type-Options") == ["nosniff"], answer.headers
     policies = answer.all("Content-Security-Policy")
+    if _FRAMED_PAGE.match(path):
+        assert len(policies) == 2 and policies[1] == FRAMED_ANCESTORS, answer.headers
+        assert "frame-ancestors" not in policies[0], answer.headers
+        policies = policies[:1]
     assert len(policies) == 1, answer.headers
     if answer.from_proxy:
         assert policies == [_OWN_POLICY]
@@ -226,18 +237,25 @@ def _assert_security_headers(answer: Answer, *, hsts: bool = True) -> None:
         ("DELETE", AUTH_DOMAIN, 443, "/realms/openit/account/credentials/x", 403),
         ("GET", AUTH_DOMAIN, 8443, "/realms/master/.well-known/openid-configuration", 200),
         ("GET", AUTH_DOMAIN, 8443, "/admin/", 302),  # the proxy's own
+        (
+            "GET",
+            AUTH_DOMAIN,
+            8443,
+            "/realms/master/protocol/openid-connect/3p-cookies/step2.html",
+            200,
+        ),
     ],
 )
 def test_every_answer_carries_one_of_each_security_header(
     proxy: Proxy, method: str, host: str, port: int, path: str, status: int
 ) -> None:
     """Keycloak and the app send their own; the proxy adds what an answer lacks.
-    Keycloak's two framed pages (step1.html, login-status-iframe.html) send a policy
-    without `frame-ancestors`, and keep it."""
+    Keycloak's framed pages (step1.html, login-status-iframe.html) send a policy without
+    `frame-ancestors` and keep it; the proxy adds `frame-ancestors 'self'` beside it."""
     answer = proxy.raw(method, host, path, port=port)
 
     assert answer.status == status, answer.body
-    _assert_security_headers(answer)
+    _assert_security_headers(answer, path=path)
 
 
 @pytest.mark.parametrize(

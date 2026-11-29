@@ -39,7 +39,8 @@ limit_req_log_level info;
 
 # An answer without nosniff or a policy of its own gets one here: every answer of nginx's
 # own, and an upstream's that sent none (ASVS 3.4.4, 3.4.6). One that has its own keeps it
-# alone: an empty value adds no header.
+# alone: an empty value adds no header. (auth.conf adds a second policy to the three pages
+# Keycloak's consoles frame.)
 map $upstream_http_x_content_type_options $openit_nosniff {
     "" nosniff;
     default "";

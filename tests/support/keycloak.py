@@ -66,14 +66,18 @@ AUDIENCE_SCOPE = "openit-backend-audience"
 ADMIN_GROUP = "openit-admins"
 PATIENT_ROLE = "patient"
 TEST_CLIENT_ID = "openit-test-direct"
-# The policy the openit realm's screens are sent (ASVS 3.4.3, 3.4.6), and what Keycloak
-# makes of it for the pages its consoles load in a frame: no `frame-ancestors`.
-# tests/deploy/test_content_policy.py says what it does and does not block.
+# The policy the realms' screens are sent (ASVS 3.4.3, 3.4.6), and what Keycloak makes of
+# it for the pages its consoles load in a frame: no `frame-ancestors`. On those pages the
+# proxy adds a second policy, FRAMED_ANCESTORS, and a browser enforces both.
+# tests/deploy/test_content_policy.py says what they do and do not block.
 SCREEN_POLICY = (
     "frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none';"
     " script-src 'self' 'unsafe-inline';"
 )
 FRAMED_POLICY = SCREEN_POLICY.replace(" frame-ancestors 'self';", "")
+FRAMED_ANCESTORS = "frame-ancestors 'self'"
+# Those pages, under /realms/<realm>/protocol/openid-connect/.
+FRAMED_PAGES = ("login-status-iframe.html", "3p-cookies/step1.html", "3p-cookies/step2.html")
 # The master realm's service account, which config-cli logs in as.
 CONFIG_CLIENT_ID = "openit-config"
 # The name config-cli's settings reach Keycloak by.
