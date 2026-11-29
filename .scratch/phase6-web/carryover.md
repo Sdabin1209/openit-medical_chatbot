@@ -18,6 +18,13 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 6" 
 - `jinja2` returns to the dependencies (ADR 0002) and joins both forbidden import-linter contracts in the same commit.
 - `__Host-` cookies are `Secure`. Browser tests need https, or a browser that treats `localhost` as secure.
 
+## Pages and navigation (phase 5 final review)
+
+- **The approval-pending and revoked page.** Decide what it shows (the 403 is JSON today) and how it logs out (`GET /auth/session` above gives the token).
+- **Link to the Keycloak account console** (`https://auth.<domain>/realms/openit/account`). It is where a patient turns OTP on (Q16) and changes the password; nothing in the app points there.
+- **`/`** is where a login lands without `next`, and it is a 404 today.
+- **Shared PC.** With a live SSO session, the `prompt=login` page asks for the current user's password only. The next person must use "restart login", so make logout prominent.
+
 ## Streaming (phase 4 review)
 
 - Turns stream over POST SSE (ADR 0008), so `EventSource` cannot read them. Use `fetch` streaming. ADR 0002's "htmx (SSE extension)" is to be reconsidered; if htmx's SSE extension is required, add a web-only route over the same use case.
@@ -53,6 +60,6 @@ Turn each into 충족 or 예외 there.
 
 ## API key screen
 
-- **Keys survive a password reset or change** (ADR 0010, residual risk 4; the user's decision is pending). The screen is how a patient sees and revokes keys, so show the list plainly, with label and date.
+- **Keys survive a password reset or change, and revocation or disabling only pauses them** (ADR 0010, residual risk 4, ruling R27; the user's decision is pending). The screen is how a patient sees and revokes keys, so show the list plainly, with label and date.
 - The secret is in the issue response only. Label: 1 to 64 characters, no control characters. The sixth key is 409.
 - Users get a token from Keycloak's token endpoint by client credentials and call `/api/v1` with it. The user-facing document for this is phase 7's.

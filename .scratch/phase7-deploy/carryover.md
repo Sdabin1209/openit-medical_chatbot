@@ -2,6 +2,13 @@
 
 Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" notes of the phase 4 final review (`.scratch/phase5-accounts-security/carryover.md`). Read this before designing phase 7. The ASVS rows phase 7 owns are listed at the end; turn each into 충족 or 예외 in `docs/security/asvs-5-l2.md`.
 
+## Release gates
+
+Until these two tests exist and pass, the deployment is open; do not release without them.
+
+- The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Caddy" below).
+- The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
+
 ## Rate limits at the proxy (ruling R22; ASVS 2.4.1, 6.1.1, 6.3.1)
 
 - Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
@@ -26,6 +33,8 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" 
 - Run `openit-serve --host 0.0.0.0` (there is no workers flag; keep it that way).
 - **`OPENIT_FORWARDED_ALLOW_IPS` is Caddy's address**, with a deploy test. Otherwise every client shares Caddy's address and one `bearer` and `auth` bucket, so a second patient is refused (requirements §6).
 - **Migrations:** the app refuses a DB behind head, so compose needs a one-shot `openit-admin db upgrade` before the app starts. That is the 갱신 command (§9).
+- **No HTTP proxy variables.** The app's httpx clients and Authlib honour `HTTP_PROXY`. The app container sets none, or sets `NO_PROXY` for Keycloak and vLLM, so client secrets and patient words stay inside.
+- **Never start the app against an empty, new or foreign database while Keycloak holds keys:** the startup cleanup deletes them. This includes the middle of a restore (wider than ruling R19's "older backup").
 - **Health checks:** the container healthcheck calls `/healthz`. `/readyz` (DB, Keycloak, vLLM) is for readiness and monitoring only: vLLM being down must not restart the app.
 - **Shutdown:** set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.
 - **Settings:** `database_url` as `SecretStr`; bounds on settings: `turn_concurrency >= 1`, positive budgets and session lifetimes, `stale_lock_seconds` above the longest turn, `model_error_retention_days >= 1`.
@@ -36,6 +45,8 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" 
 
 - **Compose must refuse to start Keycloak** unless `OPENIT_PUBLIC_BASE_URL`, `OPENIT_WEB_CLIENT_SECRET` and `OPENIT_BACKEND_CLIENT_SECRET` are set and non-empty, with a deploy test that no literal `${` reaches a client secret (ruling R7). An unset value stays as the public string `${OPENIT_WEB_CLIENT_SECRET}` and the import still succeeds.
 - `start`, not `start-dev`. `KC_HOSTNAME` is the public `https://auth.<domain>`.
+- **Behind Caddy, Keycloak needs its proxy settings** (`KC_PROXY_HEADERS`, `KC_HTTP_ENABLED`). Without them its events record Caddy's address, not the client's.
+- **App and Keycloak clocks** must agree: a Keycloak clock more than 30 s behind the app refuses every login (`auth:callback:StaleAuthentication`).
 - **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
 - **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
 - **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):
@@ -44,15 +55,23 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" 
   - Phase 5 already set `max_auth_age=0`, turned recovery codes and the `account` client's flow off, made the RSA keys 3072 and narrowed `openit-web`. The file now names `requiredActions` and the key providers, and naming any replaces all of Keycloak's defaults: after a Keycloak upgrade, add new default required actions to the file.
 - Consider scoping `openit-backend`'s `manage-clients` with fine-grained admin permissions v2 (ADR 0010, residual risk 3).
 - **Password blocklist for production:** mount it at `data/password-blacklists/openit-common-passwords.txt`. At least the top 3,000 passwords that fit the policy (15 or more), an offline breached list, and the context words of the checklist's appendix C (6.2.4, 6.2.11, 6.2.12). The committed file is five test entries.
+- **Check the blocklist's false-positive rate** once the production list is mounted. Keycloak's blocklist is a Bloom filter: with the 5-line test file, the final review saw an ordinary passphrase ("a brand new long passphrase") refused as blacklisted, as were 2 of 300 random strings.
 
 ## Install and the first admin
 
+- **Generate `session_secret` and the client secrets as random values at install;** the settings accept any non-empty string.
 - The first admin is made at install, with the password shown once (Q59). Admins need OTP (Q83): put the user in `openit-admins` and check that the first login demands the OTP setup.
 - Delete the bootstrap admin of the master realm afterwards (6.3.2). The master realm is outside Q83; decide how the operator protects it.
 
 ## Operator runbook
 
 - **After disabling an account, end its sessions** (Sessions, Logout all sessions). Disabling refuses it at once but keeps the SSO session, which works again if the account is enabled again (7.4.2).
+- **Before re-approving a compromised account, remove its API keys** (ruling R27, ADR 0010 risk 4). Removing the `patient` role or disabling the account only pauses them: the same secrets work again afterwards. Keycloak does not show whose a `key-<uuid>` client is.
+  - Find them in the app DB: `SELECT client_id, client_uuid, label, created_at FROM api_keys WHERE owner_sub = '<the user's ID in the admin console>';`.
+  - Delete each client in Keycloak. The `openit-admins` role cannot (no `manage-clients`), and the master bootstrap admin is deleted at install: use the Admin REST API with `openit-backend`'s client credentials, `DELETE /admin/realms/openit/clients/{client_uuid}`. The runbook must give the exact commands.
+  - Or the patient deletes them first. That works only while the patient is approved and enabled (`/account/api-keys` refuses otherwise), so before the role is removed.
+  - A row left behind opens nothing; it stays in the patient's list and counts towards the five until the patient revokes it.
+  - **Pending the user:** revoke keys on password reset, or add an `openit-admin` command that lists and removes a patient's keys.
 - **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
 - One realm must not serve two app databases: each would delete the other's `key-` clients.
 - **After granting admin, log that user out** (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`). Otherwise the SSO session opens the admin console without OTP (ADR 0010, residual risk 2).
