@@ -204,5 +204,6 @@ source_modules = [
     "openit.interfaces.api.turns",
     "openit.interfaces.api.login",
     "openit.interfaces.api.account",
+    "openit.interfaces.api.web",
 ]
 forbidden_modules = ["openit.interfaces.api.app"]

@@ -130,10 +130,6 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 
 > **2026-11-29 바로잡는 설계로 대체됨.** 문구는 단순 문자열이고 자리표는 `{value}`뿐이다. 질문 문장은 공식 양식의 문장이며, 추출 도구는 `topic`과 `label`만 만든다. 아래의 Jinja2 틀, 짝 합치기, `state_fallback` 등은 폐기된 설계다. 바른 계약은 `docs/superpowers/specs/2026-11-29-model-input-correction-design.md` §3·§9다. 역사를 남기려고 본문은 지우지 않았다.
 
-### `page`(1.3.0, `phrases.yaml`)
-
-위 바로잡는 설계와 별개로 1.3.0에서 더한 부분이다. 웹 화면이 보여 주는 낱말과 칸 배치다. `boolean`(`"true"`, `"false"`), `blank_reasons`(사유 → 낱말), `not_applicable`, `parent_unanswered`, `fields`(칸 키 → `split` 또는 `hidden_when_empty`; 뒤의 것은 값이나 비움 사유가 있을 때만 칸을 보인다). 불러오기 검사(각각 `ContractProblem`): `blank_reasons`에 `REASK_LIMIT`이 있다, 빈 낱말이 없다, `fields`의 키는 모두 칸 키다, `split`은 integer·decimal 칸에만 쓰고 1 이상의 정수를 내림차순으로, 1로 끝나게, 칸 문구의 `( )` 수와 같게(2 이상) 적는다, `( )`가 둘 이상인 숫자 칸에는 `split`이 있어야 한다. `page`가 없는 내용도 `page = None`으로 불러와 저장된 옛 판은 읽히지만, `QuestionnaireService.activate`는 `page`가 없으면 `QuestionnaireUnreadable`로 거절한다.
-
 **식별**: 두 파일 모두 첫머리에 `questionnaire: {url, version}`을 적는다. 본체와 정확히 같아야 불러온다.
 
 **판은 세 파일 전체다 [설계 판단].** 세 파일 중 어느 하나라도 바뀌면 `version`을 올린다. 불러오기는 세 파일 내용의 해시(SHA-256, 파일 이름 순으로 이어 붙임)를 함께 낸다. 4단계의 판 등록은 같은 `url|version`인데 해시가 다르면 서비스를 시작하지 않는다(운영자가 판을 올려야 함). 불러오기의 입력은 디렉터리가 아니라 세 파일의 내용(문자열 셋)이다. 그래서 4단계가 DB에 남긴 옛 판도 같은 함수로 다시 불러올 수 있다. 디렉터리에서 읽는 것은 얇은 도우미 하나다.
@@ -168,6 +164,10 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 2. 없으면 대상 칸 하나하나의 (reason, 칸) 문구를 칸 순서대로 `", "`로 잇는다. MISSING과 UNCLEAR_TARGET은 칸별 기본 문구를 함께 쓴다(문구 분석 4.1).
 3. 둘 다 없으면 `None`이다. 2단계는 이것을 Q64의 "B 입력을 만들 수 없음"으로 처리한다.
 - 2를 두는 이유: Q64는 학습되지 않은 조합을 서비스가 판단하지 않고, 문구로 만들 수 없을 때만 오류로 하라고 한다. 칸별 문구로 만들 수 있는 조합은 만든다.
+
+### `page`(1.3.0, `phrases.yaml`)
+
+위 바로잡는 설계와 별개로 1.3.0에서 더한 부분이다. 웹 화면이 보여 주는 낱말과 칸 배치다. `boolean`(`"true"`, `"false"`), `blank_reasons`(사유 → 낱말), `not_applicable`, `parent_unanswered`, `fields`(칸 키 → `split` 또는 `hidden_when_empty`; 뒤의 것은 값이나 비움 사유가 있을 때만 칸을 보인다). 불러오기 검사(각각 `ContractProblem`): `blank_reasons`에 `REASK_LIMIT`이 있다, 빈 낱말이 없다, `fields`의 키는 모두 칸 키다, `split`은 integer·decimal 칸에만 쓰고 1 이상의 정수를 내림차순으로, 1로 끝나게, 칸 문구의 `( )` 수와 같게(2 이상) 적는다, `( )`가 둘 이상인 숫자 칸에는 `split`이 있어야 한다. `page`가 없는 내용도 `page = None`으로 불러와 저장된 옛 판은 읽히지만, `QuestionnaireService.activate`는 `page`가 없으면 `QuestionnaireUnreadable`로 거절한다.
 
 ## 8. 코드 경계
 

@@ -25,7 +25,6 @@ BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"
 TABLES_FILE = "phrase-tables.yaml"
 _NUMERIC = (ValueKind.INTEGER, ValueKind.DECIMAL)
-# A blank in a field's text.
 
 
 @dataclass(frozen=True)
