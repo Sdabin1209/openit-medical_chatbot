@@ -434,6 +434,63 @@ async def test_cleanup_keeps_an_ownerless_row_whose_client_is_not_listed() -> No
     assert idp.deleted == [rows["listed"].client_uuid]
 
 
+async def _assert_sweep_deletes_nothing(setup: Setup, caplog: pytest.LogCaptureFixture) -> None:
+    rows, clients = await setup.rows(), await setup.clients()
+    with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
+        removed = await setup.service.cleanup()
+    assert removed == 0
+    assert await setup.rows() == rows
+    assert await setup.clients() == clients
+    [record] = caplog.records
+    assert getattr(record, "error_kind", None) == "cleanup:no_known_client"
+    for private in (ALICE, BOB, *(client_id for client_id, _ in clients)):
+        assert private not in record.getMessage()
+
+
+async def test_cleanup_deletes_no_client_with_an_empty_key_table(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # An empty, new or half-restored database knows none of the clients (a key cannot
+    # be brought back once deleted).
+    setup = Setup()
+    await setup.idp.create_key_client(ALICE, "one")
+    await setup.idp.create_key_client(BOB, "two")
+    await _assert_sweep_deletes_nothing(setup, caplog)
+
+
+async def test_cleanup_deletes_no_client_when_no_row_is_listed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    setup = Setup()
+    await setup.idp.create_key_client(ALICE, "one")
+    async with setup.factory() as uow:
+        added = await uow.api_keys.add_if_under_limit(
+            StoredApiKey(
+                client_id="key-foreign",
+                client_uuid="foreign-uuid",
+                owner_sub=BOB,
+                label="foreign",
+                created_at=NOW,
+            ),
+            5,
+        )
+        assert added
+        await uow.commit()
+    await _assert_sweep_deletes_nothing(setup, caplog)
+
+
+async def test_cleanup_still_removes_a_stray_beside_a_known_key() -> None:
+    setup = Setup()
+    kept = await setup.service.issue(ALICE, "kept")
+    stray = await setup.idp.create_key_client(ALICE, "no row")
+
+    assert await setup.service.cleanup() == 1
+
+    clients = [client_id for client_id, _ in await setup.clients()]
+    assert clients == [kept.client_id]
+    assert stray.client_id not in clients
+
+
 async def test_revoke_all_removes_only_that_owners_keys() -> None:
     setup = Setup()
     await setup.service.issue(ALICE, "one")

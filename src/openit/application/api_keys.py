@@ -152,15 +152,30 @@ class ApiKeyService:
         A deleted key cannot be brought back, so nothing happens unless the provider
         first gives its client list: an admin API that answers 404 to everything would
         make every owner look gone. And when the owners cannot be trusted, the run ends
-        there, so the clients without a row stay too (ruling R28)."""
+        there, so the clients without a row stay too (ruling R28). Nor does anything
+        happen unless at least one row names a listed client: a database that knows
+        none of the keys proves nothing about them."""
         async with self._lock:
             listed = await self._key_clients()
             if listed is None:
                 return 0
-            removed = await self._remove_ownerless_rows({client_id for client_id, _ in listed})
+            listed_ids = {client_id for client_id, _ in listed}
+            if not await self._knows_a_client(listed_ids):
+                _log.warning(
+                    "api key cleanup removed nothing",
+                    extra={"error_kind": "cleanup:no_known_client"},
+                )
+                return 0
+            removed = await self._remove_ownerless_rows(listed_ids)
             if removed is None:
                 return 0
             return removed + await self._remove_rowless_clients()
+
+    async def _knows_a_client(self, listed: set[str]) -> bool:
+        """Whether any row names a client the provider lists. An empty, new, foreign or
+        half-restored database knows none, and then every client would look stray."""
+        async with self._uow_factory() as uow:
+            return any(row.client_id in listed for row in await uow.api_keys.all())
 
     async def _key_clients(self) -> builtins.list[tuple[str, str]] | None:
         """The provider's key clients, or None when it does not give them."""
