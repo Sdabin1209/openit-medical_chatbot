@@ -12,7 +12,7 @@
 # - Files mounted from deploy/ must be world-readable: the containers have users of
 #   their own.
 
-name: openit
+name: openit-intake
 
 x-logging: &logging
   driver: local
@@ -46,8 +46,16 @@ services:
       - postgres-data:/var/lib/postgresql
       - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/openit.sh:ro
     healthcheck:
-      # Over TCP: the server that runs the init script listens on its socket only.
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      # Two checks. Over TCP, because the server that runs the init script listens on its
+      # socket only. And what the script's last statement leaves: after a failed first
+      # start the restarted server skips the script and serves with nothing, or part, of
+      # it, and must never count as healthy (deploy/openit.env.example says how to recover).
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U postgres &&
+          psql -U postgres -d postgres -tAc "SELECT NOT has_database_privilege('public', datname, 'CONNECT')
+          FROM pg_database WHERE datname = 'keycloak'" | grep -qx t
       interval: 5s
       timeout: 5s
       retries: 12
@@ -73,6 +81,8 @@ services:
   keycloak:
     <<: *service
     image: *keycloak-image
+    # Refuses to start without a password list, then runs kc.sh with the command.
+    entrypoint: ["/bin/bash", "/opt/openit/start-keycloak.sh"]
     command: ["start"]
     environment:
       KC_DB: postgres
@@ -84,11 +94,15 @@ services:
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      # With metrics on, /health/ready also checks the database. Both are on port 9000,
+      # which nothing publishes or proxies.
+      KC_METRICS_ENABLED: "true"
       # The master realm's service account, made at the first start only. Changing the
       # secret here later does not change it in Keycloak.
       KC_BOOTSTRAP_ADMIN_CLIENT_ID: openit-config
       KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
     volumes:
+      - ./deploy/keycloak/start-keycloak.sh:/opt/openit/start-keycloak.sh:ro
       # The realm's password policy reads it, so it must be there before the realm.
       - type: bind
         source: ${OPENIT_PASSWORD_LIST:?the file of refused passwords}

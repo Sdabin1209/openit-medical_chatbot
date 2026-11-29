@@ -1,24 +1,24 @@
 """The install bundle's core (phase 7 part 2 design §4, §5, §7, §8; carryover rulings R7,
 "The app container"): PostgreSQL, the migrations, Keycloak with its realm, and the app.
 
-The first half reads the compose model only. The second half starts one install with the
-fake model servers and removes it again.
+First the compose model only; then installs that must not come up; then one install with
+the fake model servers. Each removes what it made. What needs no Docker is in
+test_compose_static.py.
 """
 
 import json
 import re
-import subprocess
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from openit.interfaces.settings import AppSettings
 from tests.deploy.compose_support import (
     AUTH_DOMAIN,
-    COMPOSE_FILE,
     DOMAIN,
-    ENV_EXAMPLE,
+    REQUIRED,
     ROOT,
     SECRET_NAMES,
     Bundle,
@@ -34,13 +34,6 @@ from tests.support.keycloak import (
 
 pytestmark = pytest.mark.integration
 
-REQUIRED = (
-    "OPENIT_DOMAIN",
-    "OPENIT_AUTH_DOMAIN",
-    *SECRET_NAMES,
-    "OPENIT_PASSWORD_LIST",
-    "OPENIT_ADDRESS_LIMITS",
-)
 ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master")
 LONG_RUNNING = ("postgres", "keycloak", "app")
 # Which install secrets each service is given (ASVS 13.2.2): its own and no other.
@@ -106,48 +99,6 @@ def test_compose_refuses_a_missing_install_value(unstarted: Bundle, name: str, h
     assert re.search(rf"required variable {name} is missing a value", result.stderr), result.stderr
 
 
-def _example() -> tuple[dict[str, str], dict[str, str]]:
-    """The sample's settings: those to fill in, and the optional ones shown commented."""
-    filled_in: dict[str, str] = {}
-    optional: dict[str, str] = {}
-    for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
-        if found := re.fullmatch(r"(# )?(OPENIT_[A-Z0-9_]+)=(.*)", line):
-            (optional if found[1] else filled_in)[found[2]] = found[3]
-    return filled_in, optional
-
-
-def test_the_sample_names_every_variable_compose_reads() -> None:
-    filled_in, optional = _example()
-    assert set(filled_in) == set(REQUIRED)
-    assert set(filled_in.values()) == {""}, "no value, and so no secret, in the sample"
-
-    compose = COMPOSE_FILE.read_text(encoding="utf-8")
-    required = set(re.findall(r"\$\{(OPENIT_[A-Z0-9_]+):\?", compose))
-    assert required == set(REQUIRED)
-    defaulted = set(re.findall(r"\$\{(OPENIT_[A-Z0-9_]+):-", compose))
-    # A name with an empty value under `environment:` passes through only when set.
-    passed = set(re.findall(r"^\s+(OPENIT_[A-Z0-9_]+):$", compose, re.M))
-    assert defaulted | passed == set(optional)
-
-
-def test_the_sample_shows_the_defaults_that_apply() -> None:
-    _, optional = _example()
-    for name, shown in optional.items():
-        field = AppSettings.model_fields.get(name.removeprefix("OPENIT_").lower())
-        if field is not None:
-            assert float(shown) == float(field.default), name
-    compose = COMPOSE_FILE.read_text(encoding="utf-8")
-    for name, default in re.findall(r"\$\{(OPENIT_[A-Z0-9_]+):-([^}]*)\}", compose):
-        assert optional[name] == default, name
-
-
-def test_the_filled_settings_file_cannot_be_committed() -> None:
-    ignored = subprocess.run(
-        ["git", "check-ignore", "--quiet", ".env"], cwd=ROOT, timeout=30, check=False
-    )
-    assert ignored.returncode == 0
-
-
 def test_nothing_is_published_and_the_networks_lead_nowhere(unstarted: Bundle) -> None:
     model = _model(unstarted)
     assert set(model["services"]) == {*ONE_SHOT, *LONG_RUNNING}
@@ -157,7 +108,6 @@ def test_nothing_is_published_and_the_networks_lead_nowhere(unstarted: Bundle) -
     on_edge = {name for name, s in model["services"].items() if "edge" in s["networks"]}
     assert on_edge == {"app", "keycloak"}
     assert model["name"] == unstarted.project
-    assert re.search(r"^name: openit$", COMPOSE_FILE.read_text(encoding="utf-8"), re.M)
 
 
 def test_every_service_rotates_its_log_and_restarts_as_its_kind(unstarted: Bundle) -> None:
@@ -216,6 +166,110 @@ def test_the_keycloak_tests_apply_the_realm_with_the_bundles_environment(
         assert applied[name] == given[name].replace("$$", "$"), name
     assert set(master_url_environment(values)) == set(services["keycloak-master"]["environment"])
     assert services["keycloak-config"]["image"] == DEFAULT_CONFIG_IMAGE
+
+
+def _until(condition: Callable[[], bool], what: str, seconds: float = 90.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, f"not within {seconds} s: {what}"
+        time.sleep(1.0)
+
+
+def _up(install: Bundle, *args: str) -> int:
+    """`up --wait` on some services, expected to be able to fail; its exit status."""
+    return install.compose(
+        "up", "--detach", "--wait", "--wait-timeout", "120", *args, check=False
+    ).returncode
+
+
+# --- Installs that must not come up ------------------------------------------------------
+
+
+def _failing_init(directory: Path, how: str) -> Path:
+    """A first-start script that fails, and an override that mounts it instead of ours,
+    with a healthcheck quick enough to watch."""
+    real = (ROOT / "deploy" / "postgres" / "init.sh").read_text(encoding="utf-8")
+    if how == "at-once":  # as an init.sh the server cannot read
+        script = "#!/bin/sh\nexit 1\n"
+    else:  # everything but the last statement
+        assert real.count("\nREVOKE ") == 1
+        script = real.replace("\nREVOKE ", "\nSELECT no_such_function();\nREVOKE ")
+    broken = directory / "init.sh"
+    broken.write_text(script, encoding="utf-8")
+    broken.chmod(0o755)
+    override = directory / "broken-init.yaml"
+    override.write_text(
+        "services:\n"
+        "  postgres:\n"
+        "    volumes:\n"
+        f"      - {broken}:/docker-entrypoint-initdb.d/openit.sh:ro\n"
+        "    healthcheck:\n"
+        "      interval: 1s\n"
+        "      start_period: 5s\n"
+        "      retries: 5\n",
+        encoding="utf-8",
+    )
+    return override
+
+
+@pytest.mark.parametrize("how", ["at-once", "at-the-last-statement"])
+def test_a_failed_first_start_of_postgres_never_counts_as_healthy(tmp_path: Path, how: str) -> None:
+    """The restarted server skips the init script and serves without what it should have
+    made; only removing the volume runs the script again."""
+    _require_docker()
+    with bundle(tmp_path) as install:
+        install.extra_files = (_failing_init(tmp_path, how),)
+
+        assert _up(install, "postgres") != 0
+
+        def serves() -> bool:
+            ready = install.exec(
+                "postgres", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", check=False
+            )
+            return ready.returncode == 0
+
+        def health() -> str:
+            state = install.containers()["postgres"]["State"]
+            return str(state["Health"]["Status"])
+
+        _until(serves, "the restarted server accepts connections")
+        _until(lambda: health() == "unhealthy", "the restarted server is unhealthy")
+        assert _up(install, "postgres") != 0
+        assert serves() and health() != "healthy"
+        assert "Skipping initialization" in install.logs(["postgres"], tail=200)
+
+
+@pytest.fixture(scope="module")
+def unlisted(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Bundle]:
+    _require_docker()
+    with bundle(tmp_path_factory.mktemp("no-list")) as install:
+        yield install
+
+
+@pytest.mark.parametrize("case", ["missing", "a-directory", "empty", "blank-lines", "unreadable"])
+def test_keycloak_does_not_start_without_a_password_list(unlisted: Bundle, case: str) -> None:
+    """ASVS 6.2.4: the realm's policy reads the file, and an empty one refuses nothing."""
+    path = unlisted.directory / case
+    if case == "a-directory":
+        path.mkdir()
+    elif case != "missing":
+        content = {"empty": "", "blank-lines": "\n  \n\n", "unreadable": "passwordpassword\n"}
+        path.write_text(content[case], encoding="utf-8")
+        path.chmod(0 if case == "unreadable" else 0o644)
+    unlisted.write_env({**unlisted.values, "OPENIT_PASSWORD_LIST": str(path)})
+
+    result = unlisted.compose(
+        "up", "--detach", "--wait", "--wait-timeout", "120", "--force-recreate", "keycloak",
+        check=False,
+    )  # fmt: skip
+
+    assert result.returncode != 0
+    if "bind source path does not exist" in result.stderr:
+        assert case == "missing"  # Docker Engine on Linux refuses the mount itself
+        return
+    logs = unlisted.logs(["keycloak"], tail=200)
+    assert "OPENIT_PASSWORD_LIST" in logs, logs or result.stderr
+    assert "Listening on" not in logs
 
 
 # --- The running install ----------------------------------------------------------------
@@ -343,8 +397,17 @@ def test_the_realm_holds_the_install_values_and_public_addresses(running: Bundle
 @pytest.mark.parametrize(
     ("account", "password", "own", "other"),
     [
-        ("openit", "OPENIT_APP_DB_PASSWORD", "openit", "keycloak"),
-        ("keycloak", "OPENIT_KEYCLOAK_DB_PASSWORD", "keycloak", "openit"),
+        (account, password, own, other)
+        for account, password, own, others in (
+            ("openit", "OPENIT_APP_DB_PASSWORD", "openit", ("keycloak", "postgres", "template1")),
+            (
+                "keycloak",
+                "OPENIT_KEYCLOAK_DB_PASSWORD",
+                "keycloak",
+                ("openit", "postgres", "template1"),
+            ),
+        )
+        for other in others
     ],
 )
 def test_each_database_account_opens_its_own_database_only(
@@ -383,3 +446,51 @@ def test_the_update_command_runs_the_one_shots_again(running: Bundle) -> None:
     for name in after:
         assert after[name]["Id"] != before[name]["Id"], name
     _assert_ready(running)
+
+
+def test_a_plain_up_runs_the_one_shots_again(running: Bundle) -> None:
+    """The migrations and the realm are applied on every `up`, not on an update only."""
+    before = running.containers()
+
+    running.compose("up", "--detach", "--wait")
+
+    def rerun() -> bool:
+        now = running.containers()
+        return all(
+            now[name]["State"]["StartedAt"] > before[name]["State"]["StartedAt"]
+            and now[name]["State"]["Status"] == "exited"
+            for name in ONE_SHOT
+        )
+
+    _until(rerun, "every one-shot ran again", 180.0)
+    after = running.containers()
+    _assert_one_shots_succeeded(after)
+    for name in LONG_RUNNING:
+        assert after[name]["Id"] == before[name]["Id"], name
+
+
+def test_keycloak_metrics_stay_on_the_management_port(running: Bundle) -> None:
+    script = """
+import urllib.request, urllib.error
+try:
+    print(urllib.request.urlopen('http://keycloak:8080/metrics', timeout=10).status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+    assert running.python("app", script).strip() == "404"
+
+
+def test_keycloak_is_not_ready_without_its_database(running: Bundle) -> None:
+    check = running.config()["services"]["keycloak"]["healthcheck"]["test"]
+    assert check[0] == "CMD"
+
+    def ready() -> bool:
+        return running.exec("keycloak", *check[1:], check=False).returncode == 0
+
+    assert ready()
+    running.compose("stop", "postgres")
+    try:
+        _until(lambda: not ready(), "Keycloak's healthcheck fails without PostgreSQL")
+    finally:
+        running.compose("start", "postgres")
+    _until(ready, "Keycloak is ready again")

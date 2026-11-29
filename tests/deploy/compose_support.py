@@ -46,6 +46,14 @@ SECRET_NAMES = (
     "OPENIT_KEYCLOAK_CONFIG_SECRET",
     "OPENIT_VLLM_API_KEY",
 )
+# Every setting compose refuses to start without.
+REQUIRED = (
+    "OPENIT_DOMAIN",
+    "OPENIT_AUTH_DOMAIN",
+    *SECRET_NAMES,
+    "OPENIT_PASSWORD_LIST",
+    "OPENIT_ADDRESS_LIMITS",
+)
 
 _UP_TIMEOUT_S = 1200
 _WAIT_TIMEOUT_S = 600
@@ -126,6 +134,8 @@ class Bundle:
     project: str
     directory: Path
     values: dict[str, str]
+    # Further override files a test adds, after the test override.
+    extra_files: tuple[Path, ...] = ()
 
     @property
     def env_file(self) -> Path:
@@ -149,7 +159,9 @@ class Bundle:
     ) -> subprocess.CompletedProcess[str]:
         """`docker compose` on this install. `override=False` is what the operator runs:
         compose.yaml alone."""
-        files = [COMPOSE_FILE, TEST_OVERRIDE] if override else [COMPOSE_FILE]
+        files = [COMPOSE_FILE]
+        if override:
+            files += [TEST_OVERRIDE, *self.extra_files]
         command = ["docker", "compose", "--project-name", self.project]
         command += ["--env-file", str(self.env_file)]
         for file in files:

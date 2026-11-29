@@ -12,5 +12,6 @@ CREATE ROLE openit LOGIN PASSWORD :'app_password';
 CREATE ROLE keycloak LOGIN PASSWORD :'keycloak_password';
 CREATE DATABASE openit OWNER openit;
 CREATE DATABASE keycloak OWNER keycloak;
-REVOKE CONNECT, TEMPORARY ON DATABASE openit, keycloak, postgres FROM PUBLIC;
+-- Keep this the last statement: compose.yaml's healthcheck takes it as done.
+REVOKE CONNECT, TEMPORARY ON DATABASE openit, keycloak, postgres, template1 FROM PUBLIC;
 SQL
