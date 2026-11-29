@@ -51,6 +51,7 @@ API 키는 기계 자격 증명(Keycloak이 만든 긴 client secret)이다. 환
    - 통제: 역할 회수와 비활성화는 그 동안 키를 바로 막는다(`adapters/keycloak/test_provider::test_role_removal_blocks_web_and_key_at_once`, `application/test_auth::test_bearer_paths`). 승인된 환자는 자기 키를 보고(`GET /account/api-keys`) 폐기할 수 있다(`DELETE`, `interfaces/api/test_account_routes::test_api_key_routes_issue_list_revoke`). 회수된 환자는 이 경로를 쓰지 못한다. 화면은 6단계다.
    - 통제(Q86, 운영 절차는 7단계 문서, 판정 R27): 운영자는 서버에서 `openit-admin keys revoke --owner <Keycloak 사용자 ID>`로 한 환자의 키를 모두 지운다. ID는 Keycloak 관리 화면의 그 사용자 페이지에서 읽는다. 순서는 (1) `patient` 역할을 먼저 뺀다(새 키 발급이 막힌다), (2) `keys revoke`, (3) 그 사용자의 Logout all sessions(Q87), (4) 비밀번호 재설정, (5) 다시 승인이다. 명령은 앱과 다른 프로세스라 앱의 잠금을 공유하지 않으므로, 역할을 먼저 빼는 순서가 그 틈을 막는다. 순서는 명령이 강제하지 않고 절차가 지킨다. 종료 코드는 0 폐기함, 1 그 주인의 키 없음, 2 설정 오류, 3 인증 서버 실패(남은 키 수를 알리며, 지운 것은 그대로 지워진 채 남는다). 또는 회수하기 전에 환자가 먼저 폐기한다.
    - 결정(사용자, Q86): 위 운영자 명령을 둔다. 비밀번호를 다시 설정할 때 키를 자동으로 폐기하지는 않는다.
+   - 알려진 한계(일일 정리): 정리는 키 행이 하나도 인증 서버의 key client를 가리키지 않으면 아무것도 지우지 않는다(비거나 새 데이터베이스를 지키려고). 그러나 일부 키만 아는 옛 백업을 되살린 데이터베이스는 이 검사를 넘고, 그 백업에 없는 더 새로운 key client는 행이 없다고 보여 지워진다. 백업을 되살린 뒤에는 정리가 돌기 전에 이 점을 확인한다. 인증 서버에 key client가 하나도 없으면 지킬 것이 없으므로 경고 없이 끝낸다.
 5. **열려 있는 브라우저에서 OTP 삭제(7단계까지).** Keycloak 계정 REST API는 SSO 세션만으로 받은 토큰으로 OTP 자격 증명을 재인증 없이 지운다(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication`). 비밀번호는 이렇게 바꾸거나 지우지 못한다.
    - 통제(7단계, 판정 R23): 계정 화면은 이 요청을 쓰지 않으므로 nginx에서 `DELETE` `/realms/openit/account/credentials/*`와 `/realms/openit/account/v1alpha1/credentials/*`를 끝의 `/` 유무와 함께 막는다(ASVS 7.5.1).
 

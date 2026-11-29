@@ -154,11 +154,17 @@ class ApiKeyService:
         make every owner look gone. And when the owners cannot be trusted, the run ends
         there, so the clients without a row stay too (ruling R28). Nor does anything
         happen unless at least one row names a listed client: a database that knows
-        none of the keys proves nothing about them."""
+        none of the keys proves nothing about them. A provider that lists no key clients
+        at all is the exception: there is nothing to protect, and no warning.
+
+        Known limit: a partly restored older backup that still knows some of the keys
+        passes that test, and the newer clients it lacks then count as stray and go."""
         async with self._lock:
             listed = await self._key_clients()
             if listed is None:
                 return 0
+            if not listed:
+                return 0  # no key client exists, so there is nothing to protect or remove
             listed_ids = {client_id for client_id, _ in listed}
             if not await self._knows_a_client(listed_ids):
                 _log.warning(

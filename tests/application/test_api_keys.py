@@ -534,3 +534,13 @@ async def test_revoke_all_for_an_unknown_owner_returns_nothing() -> None:
     assert result.client_ids == ()
     assert not result.failed
     assert len(await setup.rows()) == 1
+
+
+async def test_cleanup_is_silent_when_the_provider_lists_no_key_clients(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A fresh install has nothing to protect and would otherwise warn every day.
+    setup = Setup()
+    with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
+        assert await setup.service.cleanup() == 0
+    assert caplog.records == []
