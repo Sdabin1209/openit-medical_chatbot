@@ -1,5 +1,5 @@
 """Applying the realm with keycloak-config-cli, the only way the install applies it, and
-the master realm's address after it.
+the master realm's address and content policy after it.
 
 Keycloak runs as the bundle runs it (phase 7 part 2 design §7): `start`, no
 `--import-realm`, a public hostname behind a proxy, and one master-realm service account
@@ -180,7 +180,7 @@ def test_the_realm_needs_no_keycloak_import(keycloak: BundleKeycloak) -> None:
     assert {r["realm"] for r in admin.get_realms()} == {"master", REALM}
 
 
-def test_the_master_realm_gets_the_loopback_address_and_nothing_else(
+def test_the_master_realm_gets_its_address_and_content_policy_and_nothing_else(
     installed: tuple[BundleKeycloak, dict[str, Any]],
 ) -> None:
     keycloak, before = installed
@@ -190,7 +190,12 @@ def test_the_master_realm_gets_the_loopback_address_and_nothing_else(
     assert after["attributes"] == before["attributes"] | _DEFAULTS_WRITTEN_OUT | {
         "frontendUrl": MASTER_URL
     }
-    for part in before.keys() - {"attributes"}:
+    headers = before["realm"]["browserSecurityHeaders"]
+    assert headers["contentSecurityPolicy"] != SCREEN_POLICY
+    assert after["realm"] == before["realm"] | {
+        "browserSecurityHeaders": headers | {"contentSecurityPolicy": SCREEN_POLICY}
+    }
+    for part in before.keys() - {"attributes", "realm"}:
         assert after[part] == before[part], part
 
     # An update, which sets the address again, changes nothing at all.
@@ -457,48 +462,56 @@ def test_applying_the_same_files_puts_the_files_values_back(keycloak: BundleKeyc
 
 
 def test_the_screens_carry_the_policy_and_keycloaks_other_headers(
-    keycloak: BundleKeycloak,
+    installed: tuple[BundleKeycloak, dict[str, Any]],
 ) -> None:
-    """ASVS 3.4.3, 3.4.6. Only the policy differs from Keycloak's own headers, which the
-    master realm keeps: nothing changes them there, so a default that a Keycloak upgrade
-    changes shows here. The file names every header, so an update returns each to its
-    value."""
+    """ASVS 3.4.3, 3.4.6: the openit realm (config-cli) and the master realm (the one-shot
+    after it) send the same policy, and both keep Keycloak's other headers. Only the policy
+    differs from the headers Keycloak gave master by itself, before anything was set there,
+    so a default that a Keycloak upgrade changes shows here. An update returns the policy to
+    both; the openit realm's file names every header, so it returns each of that realm's."""
+    keycloak, before = installed
 
     def realms_headers(realm: str) -> dict[str, str]:
         headers: dict[str, str] = keycloak.admin(realm).get_realm(realm)["browserSecurityHeaders"]
         return headers
 
-    default = realms_headers("master")
-    changed_by_hand = default | {"xFrameOptions": "ALLOWALL"}
-    keycloak.admin().update_realm(REALM, {"browserSecurityHeaders": changed_by_hand})
-    assert realms_headers(REALM) == changed_by_hand
+    def change(realm: str, header: str, value: str) -> None:
+        changed = realms_headers(realm) | {header: value}
+        keycloak.admin(realm).update_realm(realm, {"browserSecurityHeaders": changed})
+        assert realms_headers(realm) == changed
+
+    default: dict[str, str] = before["realm"]["browserSecurityHeaders"]
+    change(REALM, "xFrameOptions", "ALLOWALL")
+    for realm in (REALM, "master"):
+        change(realm, "contentSecurityPolicy", "frame-src 'none';")
 
     keycloak.apply()
 
     expected = default | {"contentSecurityPolicy": SCREEN_POLICY}
-    assert realms_headers(REALM) == expected
-    for path, status in (
-        (f"/realms/{REALM}/account/", 200),
-        (f"/realms/{REALM}/protocol/openid-connect/logout", 200),
-        (f"/realms/{REALM}/protocol/openid-connect/auth?client_id=no-such-client", 400),
-        (f"/admin/{REALM}/console/", 200),
-    ):
-        page = httpx.get(
-            f"{keycloak.url}{path}",
-            headers={"X-Forwarded-Host": AUTH_DOMAIN, "X-Forwarded-Proto": "https"},
-            timeout=_TIMEOUT,
-        )
-        assert page.status_code == status, (path, page.text[:500])
-        for name, header in (
-            ("contentSecurityPolicy", "Content-Security-Policy"),
-            ("xContentTypeOptions", "X-Content-Type-Options"),
-            ("xFrameOptions", "X-Frame-Options"),
-            ("referrerPolicy", "Referrer-Policy"),
-            ("xRobotsTag", "X-Robots-Tag"),
-            ("strictTransportSecurity", "Strict-Transport-Security"),
+    for realm, host in ((REALM, AUTH_DOMAIN), ("master", f"{AUTH_DOMAIN}:8443")):
+        assert realms_headers(realm) == expected, realm
+        for path, status in (
+            (f"/realms/{realm}/account/", 200),
+            (f"/realms/{realm}/protocol/openid-connect/logout", 200),
+            (f"/realms/{realm}/protocol/openid-connect/auth?client_id=no-such-client", 400),
+            (f"/admin/{realm}/console/", 200),
         ):
-            assert page.headers.get_list(header) == [expected[name]], (path, header)
-        assert "content-security-policy-report-only" not in page.headers, path
+            page = httpx.get(
+                f"{keycloak.url}{path}",
+                headers={"X-Forwarded-Host": host, "X-Forwarded-Proto": "https"},
+                timeout=_TIMEOUT,
+            )
+            assert page.status_code == status, (path, page.text[:500])
+            for name, header in (
+                ("contentSecurityPolicy", "Content-Security-Policy"),
+                ("xContentTypeOptions", "X-Content-Type-Options"),
+                ("xFrameOptions", "X-Frame-Options"),
+                ("referrerPolicy", "Referrer-Policy"),
+                ("xRobotsTag", "X-Robots-Tag"),
+                ("strictTransportSecurity", "Strict-Transport-Security"),
+            ):
+                assert page.headers.get_list(header) == [expected[name]], (path, header)
+            assert "content-security-policy-report-only" not in page.headers, path
 
 
 def test_the_realm_file_suits_the_admin_api() -> None:

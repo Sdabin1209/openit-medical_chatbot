@@ -194,7 +194,8 @@ services:
         condition: service_healthy
     networks: [internal]
 
-  # The master realm's public address, which config-cli cannot set (see the script).
+  # The master realm's public address, which config-cli cannot set, and its content
+  # policy (see the script).
   keycloak-master:
     <<: *one-shot
     image: *keycloak-image

@@ -1,17 +1,20 @@
 """The content policy on Keycloak's screens (ASVS 3.4.3, 3.4.6; phase 7 part 2 design §7).
 
-The bundle's openit realm in real browsers, through the proxy. The screens a patient and
-an openit admin meet are driven to their ends: any refusal by a content policy fails, and
-so does a screen that does not work.
+The bundle's two realms in real browsers, through the proxy. The screens a patient and an
+openit admin meet, and the master realm's login and admin console on the server's own
+listener (8443), are driven to their ends: any refusal by a content policy fails, and so
+does a screen that does not work.
 
 What the policy blocks: `<base>`, plugins, scripts from another origin or a `data:` URL,
 and `eval`, `new Function` and string timers. What it does not block: an inline script, an
 event handler attribute or a `javascript:` link that someone gets into a page. Keycloak
 26.8.2's screens need `'unsafe-inline'`: the login screens' inline scripts and handlers
-hold values of the one login, so no hash holds, and they carry no nonce. The realm has one
-policy, for the consoles too.
+hold values of the one login, so no hash holds, and they carry no nonce. Each realm has one
+policy, for the consoles too, and both have the same: the openit realm from its file, the
+master realm from deploy/keycloak/set-master-url.sh.
 """
 
+import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -30,12 +33,13 @@ from playwright.async_api import (
     expect,
 )
 
-from tests.deploy.compose_support import Bundle, bundle
+from tests.deploy.compose_support import AUTH_DOMAIN, Bundle, bundle
 from tests.deploy.proxy_support import (
     ACCOUNT_CONSOLE,
     ADMIN_CONSOLE,
     APP,
     AUTH,
+    MASTER,
     PASSWORD,
     REALM_URL,
     Operator,
@@ -46,7 +50,13 @@ from tests.deploy.proxy_support import (
 )
 from tests.support.browser import BROWSERS
 from tests.support.docker_probe import docker_unreachable
-from tests.support.keycloak import FRAMED_POLICY, SCREEN_POLICY, new_otp_secret, totp
+from tests.support.keycloak import (
+    FRAMED_POLICY,
+    REALM_FILE,
+    SCREEN_POLICY,
+    new_otp_secret,
+    totp,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -60,6 +70,7 @@ document.addEventListener("securitypolicyviolation", (e) => console.warn(
 """
 # What a browser itself writes to the console when a policy refuses something.
 _CSP_WORDS: Final = re.compile(r"content[- ]security[- ]policy", re.IGNORECASE)
+_MASTER_CONSOLE: Final = f"{MASTER}/admin/master/console/"
 # Errors of the admin console's own, seen under Keycloak's default policy too; the screens
 # work all the same. It trips over a password field filled at once (each engine says it its
 # own way), and Firefox and WebKit have no "clipboard-write" permission for it to ask about
@@ -128,7 +139,7 @@ class Watch:
 
         def keep(response: Response) -> None:
             html = "text/html" in response.headers.get("content-type", "")
-            if response.url.startswith(f"{AUTH}/") and html:
+            if response.url.startswith((f"{AUTH}/", f"{MASTER}/")) and html:
                 watch.documents.append(response)
 
         context.on("console", note)
@@ -136,7 +147,8 @@ class Watch:
 
         def failed(error: Error) -> None:
             url = watch.page.url
-            known = url.startswith(ADMIN_CONSOLE) and _KNOWN_ERRORS.search(error.message)
+            console = url.startswith((ADMIN_CONSOLE, _MASTER_CONSOLE))
+            known = console and _KNOWN_ERRORS.search(error.message)
             if not known:
                 watch.broken.append(f"{url}: {error.message}")
 
@@ -329,6 +341,17 @@ async def _error_page(watch: Watch) -> None:
 _SCREENS: Final = 24
 
 
+def _assert_policies(policies: dict[str, set[tuple[str, ...]]]) -> None:
+    """Every document carried its realm's one policy, the framed ones without
+    `frame-ancestors`."""
+    framed = {path: lines for path, lines in policies.items() if _FRAMED.search(path)}
+    # The consoles loaded the frames they check the login with.
+    assert any(path.endswith("/login-status-iframe.html") for path in framed), sorted(policies)
+    for path, lines in policies.items():
+        expected = FRAMED_POLICY if path in framed else SCREEN_POLICY
+        assert lines == {(expected,)}, (path, lines)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", BROWSERS)
 async def test_every_screen_works_under_the_policy(
@@ -361,12 +384,105 @@ async def test_every_screen_works_under_the_policy(
             await browser.close()
 
     assert len(screens) == _SCREENS, screens
-    framed = {path: lines for path, lines in policies.items() if _FRAMED.search(path)}
-    # The consoles loaded the frames they check the login with.
-    assert any(path.endswith("/login-status-iframe.html") for path in framed), sorted(policies)
-    for path, lines in policies.items():
-        expected = FRAMED_POLICY if path in framed else SCREEN_POLICY
-        assert lines == {(expected,)}, (path, lines)
+    _assert_policies(policies)
+
+
+# --- The master realm, on the server's own listener -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/realms/master/account/", 200),
+        ("/realms/master/protocol/openid-connect/logout", 200),
+        ("/realms/master/protocol/openid-connect/auth?client_id=no-such-client", 400),
+        ("/admin/master/console/", 200),
+    ],
+)
+def test_master_answers_carry_the_policy_and_keycloaks_other_headers(
+    proxy: Proxy, path: str, status: int
+) -> None:
+    """ASVS 3.4.3, 3.4.6. The other headers are as the openit realm's file has them, which
+    are Keycloak's defaults (test_realm_apply.py)."""
+    defaults = json.loads(REALM_FILE.read_text(encoding="utf-8"))["browserSecurityHeaders"]
+
+    answer = proxy.raw("GET", AUTH_DOMAIN, path, port=8443)
+
+    assert answer.status == status, answer.body[:300]
+    assert answer.all("Content-Security-Policy") == [SCREEN_POLICY]
+    for header, name in (
+        ("X-Content-Type-Options", "xContentTypeOptions"),
+        ("X-Frame-Options", "xFrameOptions"),
+        ("Referrer-Policy", "referrerPolicy"),
+        ("X-Robots-Tag", "xRobotsTag"),
+    ):
+        assert answer.all(header) == [defaults[name]], header
+    assert not answer.all("Content-Security-Policy-Report-Only")
+
+
+async def _master_admin(watch: Watch, operator: Operator) -> None:
+    """The master login, the admin console's screens for both realms and logging out."""
+    page = watch.page
+    username = _name("master")
+    operator.make_user(username, realm="master", roles=("admin",))
+
+    await page.goto(_MASTER_CONSOLE)
+    await expect(page.locator("#kc-login")).to_be_visible()
+    await watch.screen("master login")
+    await page_sign_in(page, username, "not the password at all")
+    # The master realm is not translated.
+    await expect(page.get_by_text("Invalid username or password.")).to_be_visible()
+    await watch.screen("master wrong-password")
+    await page_sign_in(page, username)
+    await expect(page.get_by_test_id("nav-item-realms")).to_be_visible()
+    await watch.screen("master console")
+
+    async def menu(realm: str) -> None:
+        for item, path in (
+            ("nav-item-users", f"/admin/realms/{realm}/ui-ext/brute-force-user"),
+            ("nav-item-clients", f"/admin/realms/{realm}/clients"),
+            ("nav-item-roles", f"/admin/realms/{realm}/roles"),
+            ("nav-item-sessions", f"/admin/realms/{realm}/ui-ext/sessions"),
+            ("nav-item-authentication", f"/admin/realms/{realm}/"),
+            ("nav-item-realm-settings", f"/admin/realms/{realm}"),
+        ):
+            await page_open(page, item, path)
+            await watch.screen(f"master {realm} {item}")
+
+    await menu("master")
+    await page_open(page, "nav-item-realms", "/admin/realms")
+    await page.locator("a", has_text="openit").first.click()
+    await menu("openit")
+
+    await page.goto(f"{MASTER}/realms/master/protocol/openid-connect/logout")
+    await expect(page.locator("#kc-logout")).to_be_visible()
+    await watch.screen("master logout-confirm")
+    await page.click("#kc-logout")
+    await expect(page.locator("#kc-logout")).to_have_count(0)
+    await watch.screen("master logged-out")
+
+
+_MASTER_SCREENS: Final = 17
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", BROWSERS)
+async def test_the_master_login_and_console_work_under_the_policy(
+    engine: str, browsers: str, operator: Operator
+) -> None:
+    async with async_playwright() as playwright:
+        browser = await getattr(playwright, engine).connect(browsers)
+        try:
+            context = await browser.new_context(
+                ignore_https_errors=True, viewport={"width": 1400, "height": 1000}
+            )
+            watch = await Watch.on(context)
+            await _master_admin(watch, operator)
+            assert watch.refused == [] and watch.broken == [], (watch.refused, watch.broken)
+            assert len(watch.screens) == _MASTER_SCREENS, watch.screens
+            _assert_policies(await watch.policies())
+        finally:
+            await browser.close()
 
 
 # --- What the policy blocks ------------------------------------------------------------------

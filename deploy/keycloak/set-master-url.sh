@@ -1,20 +1,24 @@
 #!/bin/sh
-# Give the master realm the address its console is reached at: the proxy's second
-# listener, on the server itself only. Runs in the Keycloak image after
-# keycloak-config-cli, on every install and update. Needs OPENIT_AUTH_DOMAIN and
-# KC_CLI_CLIENT_SECRET, the secret of the master realm's service account (kcadm reads it
-# there, so it is in no command line).
+# What the install sets on the master realm: the address its console is reached at (the
+# proxy's second listener, on the server itself only) and the openit realm's content
+# policy (ASVS 3.4.3, 3.4.6: one policy for every Keycloak screen). Runs in the Keycloak
+# image after keycloak-config-cli, on every install and update. Needs OPENIT_AUTH_DOMAIN
+# and KC_CLI_CLIENT_SECRET, the secret of the master realm's service account (kcadm reads
+# it there, so it is in no command line).
 #
 # Not part of config-cli's files: the new address changes the issuer of the token in use,
 # so config-cli's next request is refused with 401. kcadm sends the one change, merged
-# into the realm as it is, and nothing after it.
+# into the realm as it is (its other browser security headers stay), and nothing after it.
 set -eu
 : "${OPENIT_AUTH_DOMAIN:?}" "${KC_CLI_CLIENT_SECRET:?}"
 kcadm=/opt/keycloak/bin/kcadm.sh
+# As in openit-realm.json.
+policy="frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; script-src 'self' 'unsafe-inline';"
 session=/tmp/kcadm.config
 trap 'rm -f "$session"' EXIT
 
 $kcadm config credentials --config "$session" \
   --server http://keycloak:8080 --realm master --client openit-config
 $kcadm update realms/master --config "$session" \
-  -s "attributes.frontendUrl=https://${OPENIT_AUTH_DOMAIN}:8443"
+  -s "attributes.frontendUrl=https://${OPENIT_AUTH_DOMAIN}:8443" \
+  -s "browserSecurityHeaders.contentSecurityPolicy=${policy}"
