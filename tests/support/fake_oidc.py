@@ -4,17 +4,20 @@ A real uvicorn server on a free local port, so Authlib's own client exchanges th
 and fetches the keys over HTTP. The access and refresh tokens come from the fake
 identity provider, so the session a login creates can be introspected, refreshed and
 ended like any other. Codes are single-use, the PKCE verifier and the client secret are
-checked, and the ID token is signed with an RSA key generated here.
+checked, and the ID token is signed with an RSA key generated here. The published key
+names no algorithm, so only the client's own list says which signatures it takes.
 """
 
 import asyncio
 import base64
 import hashlib
+import hmac
+import json
 import secrets
 import socket
 import time
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import parse_qsl, urlencode
 
 import uvicorn
@@ -31,7 +34,7 @@ _KID = "fake-key"
 
 
 def _key() -> RSAKey:
-    return RSAKey.generate_key(2048, {"kid": _KID, "alg": "RS256", "use": "sig"})
+    return RSAKey.generate_key(2048, {"kid": _KID, "use": "sig"})
 
 
 class FakeOidcProvider:
@@ -52,6 +55,9 @@ class FakeOidcProvider:
         # Claims to change in the ID token; a value of None drops the claim.
         self.claim_overrides: dict[str, Any] = {}
         self.sign_with_unknown_key = False
+        # Sign the ID token in a way the client must refuse: unsigned, HMAC keyed with
+        # the public key, or the real key under another algorithm.
+        self.forged_alg: Literal["none", "HS256", "RS512"] | None = None
         self.omit_id_token = False
         self.authorize_requests: list[dict[str, str]] = []
         self.token_requests: list[dict[str, str]] = []
@@ -156,9 +162,22 @@ class FakeOidcProvider:
         claims.update(self.claim_overrides)
         claims = {name: value for name, value in claims.items() if value is not None}
         key = self._other_key if self.sign_with_unknown_key else self._signing_key
-        return jwt.encode({"alg": "RS256", "kid": _KID}, claims, key)
+        alg = self.forged_alg or "RS256"
+        header = {"alg": alg, "kid": _KID}
+        if alg in ("RS256", "RS512"):
+            return jwt.encode(header, claims, key, algorithms=[alg])
+        # joserfc refuses to make these two, so they are put together by hand.
+        signed = f"{_b64(json.dumps(header).encode())}.{_b64(json.dumps(claims).encode())}"
+        signature = b""
+        if alg == "HS256":
+            public = key.as_pem(private=False)
+            signature = hmac.new(public, signed.encode(), hashlib.sha256).digest()
+        return f"{signed}.{_b64(signature)}"
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
 def _challenge(verifier: str) -> str:
-    digest = hashlib.sha256(verifier.encode()).digest()
-    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    return _b64(hashlib.sha256(verifier.encode()).digest())

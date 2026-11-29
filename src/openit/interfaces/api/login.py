@@ -15,7 +15,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Final, NamedTuple, cast
 from urllib.parse import quote
 
@@ -26,6 +26,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import SecretStr
 
 from openit.application.auth import AuthService
+from openit.domain.token_expiry import access_expiry
 from openit.domain.types import StoredWebSession, Tokens
 from openit.interfaces.api.auth import (
     SESSION_COOKIE,
@@ -46,8 +47,8 @@ CALLBACK_PATH: Final = "/auth/callback"
 _LOGINS_IN_PROGRESS: Final = 10_000
 _PROVIDER: Final = "keycloak"
 _HTTP_TIMEOUT_SECONDS: Final = 5.0
-# As in the identity adapter: a token is refreshed before Keycloak would refuse it.
-_ACCESS_EXPIRY_MARGIN: Final = timedelta(seconds=10)
+# A `next` is kept in memory for as long as its login, so its size is bounded.
+_NEXT_MAX_LENGTH: Final = 2048
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,8 @@ class OidcSettings:
 
 
 class LoginCallbackFailed(Exception):
-    """The callback did not complete a login. The cause is chained, never shown."""
+    """The callback did not complete a login. A failure behind it is chained; only its
+    class name is logged, and nothing of it is shown (ruling R18)."""
 
 
 class LoginCache:
@@ -142,7 +144,8 @@ class LoginFlow:
         # exchanging, so `next` is read now.
         state = request.query_params.get("state")
         started = await self._client.framework.get_state_data(request.session, state)
-        if started is None:
+        # The provider's own `error` answer is no failure of ours to name either.
+        if started is None or request.query_params.get("error"):
             raise LoginCallbackFailed()
         now = datetime.now(UTC)
         try:
@@ -163,9 +166,7 @@ class LoginFlow:
                 access_token=token["access_token"],
                 refresh_token=token["refresh_token"],
                 id_token=token["id_token"],
-                access_expires_at=now
-                + timedelta(seconds=int(token["expires_in"]))
-                - _ACCESS_EXPIRY_MARGIN,
+                access_expires_at=access_expiry(now, int(token["expires_in"])),
             )
         except Exception as error:
             # Authlib, joserfc and its HTTP client raise many types. Whatever the
@@ -179,7 +180,9 @@ def _internal_path(target: str | None) -> str | None:
 
     Browsers read a backslash as a slash and drop some control characters, so neither
     may appear anywhere."""
-    if target is None or not target.startswith("/") or target.startswith("//"):
+    if target is None or len(target) > _NEXT_MAX_LENGTH:
+        return None
+    if not target.startswith("/") or target.startswith("//"):
         return None
     if "\\" in target or any(unicodedata.category(char) == "Cc" for char in target):
         return None

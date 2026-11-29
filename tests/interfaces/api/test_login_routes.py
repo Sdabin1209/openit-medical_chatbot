@@ -11,7 +11,7 @@ import dataclasses
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -308,13 +308,20 @@ async def test_token_exchange_failure_is_400(
         response = await browser.get(_with_query(callback, **change))
 
     assert _is_callback_problem(response)
-    assert _error_kinds(capsys.readouterr().err) == ["auth:callback"]
+    output = capsys.readouterr().err
+    # The class of the failure, and nothing of its message (ruling R18).
+    assert _error_kinds(output) == ["auth:callback:OAuthError"]
+    assert "invalid_grant" not in output
     assert started == []
 
 
 async def test_unreachable_token_endpoint_is_400(
-    api: ApiSetup, login: Login, monkeypatch: pytest.MonkeyPatch
+    api: ApiSetup,
+    login: Login,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    configure_logging()
     started = _sessions_started(login, monkeypatch)
     # Nothing listens on port 1.
     app = create_api(api.services(), oidc=_oidc_settings("http://127.0.0.1:1"))
@@ -323,6 +330,9 @@ async def test_unreachable_token_endpoint_is_400(
         response = await down.log_in(browser)
 
     assert _is_callback_problem(response)
+    output = capsys.readouterr().err
+    assert _error_kinds(output) == ["auth:callback:ConnectError"]
+    assert "127.0.0.1" not in output
     assert started == []
 
 
@@ -360,7 +370,8 @@ async def test_id_token_nonce_and_iss_checked(
         response = await login.log_in(browser)
 
     assert _is_callback_problem(response)
-    assert _error_kinds(capsys.readouterr().err) == ["auth:callback"]
+    [kind] = _error_kinds(capsys.readouterr().err)
+    assert kind.startswith("auth:callback:")
     assert started == []
 
 
@@ -374,6 +385,25 @@ async def test_id_token_signature_and_presence_checked(
         response = await login.log_in(browser)
 
     assert _is_callback_problem(response)
+    assert started == []
+
+
+@pytest.mark.parametrize("alg", ["none", "HS256", "RS512"])
+async def test_id_token_algorithm_is_restricted(
+    login: Login,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    alg: Literal["none", "HS256", "RS512"],
+) -> None:
+    configure_logging()
+    started = _sessions_started(login, monkeypatch)
+    login.oidc.forged_alg = alg
+    async with login.browser() as browser:
+        response = await login.log_in(browser)
+
+    assert _is_callback_problem(response)
+    # Refused for the algorithm, not for some other fault of the token.
+    assert _error_kinds(capsys.readouterr().err) == ["auth:callback:UnsupportedAlgorithmError"]
     assert started == []
 
 
@@ -402,6 +432,17 @@ async def test_next_rejects_external_targets(login: Login, target: str) -> None:
 
     assert response.status_code == 303
     assert response.headers["location"] == "/"
+
+
+async def test_next_is_bounded(login: Login) -> None:
+    longest = "/" + "a" * 2047
+    async with login.browser() as browser:
+        kept = await login.log_in(browser, longest)
+        dropped = await login.log_in(browser, longest + "a")
+
+    assert kept.headers["location"] == longest
+    assert dropped.status_code == 303
+    assert dropped.headers["location"] == "/"
 
 
 async def test_auth_routes_limited_per_address(api: ApiSetup, login: Login) -> None:

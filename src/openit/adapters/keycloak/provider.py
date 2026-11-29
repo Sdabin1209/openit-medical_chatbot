@@ -17,7 +17,7 @@ import asyncio
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import quote
 from uuid import uuid4
@@ -25,6 +25,7 @@ from uuid import uuid4
 import httpx
 
 from openit.domain.ports import IdentityProviderError
+from openit.domain.token_expiry import access_expiry
 from openit.domain.types import CreatedClient, Introspection, Tokens, UserStatus
 
 KEY_PREFIX: Final = "key-"
@@ -34,9 +35,6 @@ KEY_PREFIX: Final = "key-"
 AUDIENCE_SCOPE: Final = "openit-backend-audience"
 # The admin token is not reused when it has this little left.
 _ADMIN_TOKEN_MARGIN_S: Final = 30.0
-# Tokens.access_expires_at is this much before the real expiry, so a token is refreshed
-# before Keycloak would refuse it.
-_ACCESS_EXPIRY_MARGIN: Final = timedelta(seconds=10)
 
 
 class _Unusable(Exception):
@@ -252,7 +250,7 @@ class KeycloakIdentityProvider:
                 access_token=body["access_token"],
                 refresh_token=body.get("refresh_token", refresh_token),
                 id_token=body.get("id_token"),
-                access_expires_at=now + timedelta(seconds=expires_in) - _ACCESS_EXPIRY_MARGIN,
+                access_expires_at=access_expiry(now, expires_in),
             )
 
     async def end_session(self, refresh_token: str) -> None:

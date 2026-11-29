@@ -209,6 +209,7 @@
      - 인증 전: `/auth/*`와 Bearer 확인 전 단계는 주소 기준이다.
      - 인증 뒤: 환자 기준이다.
      - 값은 §8과 같고, Bearer 시도는 주소당 60회/분이다.
+     - /auth/logout에는 주소 제한을 두지 않는다(판정 R17): 로그인 시도로 찬 공용 통 때문에 로그아웃이 막히면 안 되기 때문이다.
    - Caddy 뒤의 실제 주소: `openit-serve`가 uvicorn의 `proxy_headers`와 `forwarded_allow_ips`(설정)를 쓴다. 7단계가 Caddy 주소를 넣는다.
 4. **이름 붙은 부품(4).**
    - domain `ports.py`:

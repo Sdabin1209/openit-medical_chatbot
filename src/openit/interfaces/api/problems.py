@@ -68,9 +68,12 @@ async def _csrf_mismatch(_request: Request, _exc: Exception) -> JSONResponse:
     )
 
 
-async def _login_failed(_request: Request, _exc: Exception) -> JSONResponse:
-    # Nothing of the callback's parameters is repeated, here or in the log.
-    _auth_failure("callback")
+async def _login_failed(_request: Request, exc: Exception) -> JSONResponse:
+    # Nothing of the callback's parameters is repeated, here or in the log. The class
+    # of the failure behind it tells a wrong secret from an unreachable Keycloak; its
+    # message is never logged (ruling R18).
+    cause = exc.__cause__
+    _auth_failure("callback" if cause is None else f"callback:{type(cause).__name__}")
     return problem(400, "로그인 실패", "로그인을 완료하지 못했습니다. 다시 로그인하세요.")
 
 
