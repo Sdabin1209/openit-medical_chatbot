@@ -9,6 +9,13 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Proxy" below).
 - The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
 
+Fix first, from the final re-review of phase 6 (parked there; nothing is deployed before phase 7):
+
+- **An old tab is not cleared when someone else logs in on the same browser** (shared PC). It keeps the previous patient's data, and its reads use the new cookie. Fix: a `{type: "login", login}` message in `web/src/sessionChannel.ts` (and `read()`), sent when the session loads; a tab holding another login moves to the replaced screen. Do not reuse `seen`. Update the ASVS 14.3.1 wording.
+- **The time-limit warning can cover the tab row on narrow screens** (WCAG 2.4.11, AA). `.session-warning` and `.tab-list` both stick at `top: 0`. For example `body:has(.session-warning) .tab-list { position: static; }`, and check focus under the banner.
+- `web/src/pages/ReplacedPage.tsx` passes the current path to `location.replace` without the internal-path check: use `/` when it starts with `//`.
+- Smaller: the warning is inert while a confirm `<dialog>` is open.
+
 ## Rate limits at the proxy (ruling R22, ASVS item 18, Q87; ASVS 2.4.1, 6.1.1, 6.3.1)
 
 - Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
