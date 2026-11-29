@@ -41,7 +41,7 @@ uv run python -m openit.interfaces.export_openapi web/openapi.json  # after an A
 
 Every commit must also pass the web tests, lint and typecheck. Add npm dependencies with `--before=<date 7 days ago>`: npm older than 11.10 ignores `min-release-age`. Serve the web screens by setting `OPENIT_WEB_DIR` to the built `web/dist`.
 
-The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL` and `OPENIT_SESSION_SECRET` (`src/openit/interfaces/settings.py`).
+The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL`, `OPENIT_SESSION_SECRET` and `OPENIT_ADDRESS_LIMITS` (`on` or `off`, no default: `on` on plain Linux, `off` on Docker Desktop, ADR 0014) (`src/openit/interfaces/settings.py`).
 
 ## Data and path rules
 
