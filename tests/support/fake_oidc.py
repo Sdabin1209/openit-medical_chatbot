@@ -156,6 +156,7 @@ class FakeOidcProvider:
             "azp": self.client_id,
             "sub": self.subject,
             "nonce": nonce,
+            "auth_time": now,
             "iat": now,
             "exp": now + 300,
         }

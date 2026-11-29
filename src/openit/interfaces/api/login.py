@@ -2,8 +2,10 @@
 §15.7, §15.17, §15.18; ADR 0002; ruling R13).
 
 Authlib runs the authorization-code flow with PKCE and checks the ID token. Its state,
-nonce, code verifier and the `next` path stay in a cache in this process; the
-`__Host-openit_login` cookie only marks the browser that started the login. The
+nonce, code verifier, the `next` path and the time the login started stay in a cache in
+this process; the `__Host-openit_login` cookie only marks the browser that started the
+login. The ID token must show that the user authenticated for this login, not before
+it. The
 endpoints are registered one by one, without discovery: the browser is sent to
 Keycloak's public address, and the server calls go to the internal one.
 
@@ -50,6 +52,8 @@ _PROVIDER: Final = "keycloak"
 _HTTP_TIMEOUT_SECONDS: Final = 5.0
 # A `next` is kept in memory for as long as its login, so its size is bounded.
 _NEXT_MAX_LENGTH: Final = 2048
+# How far the identity provider's clock may run behind ours.
+_CLOCK_SKEW_SECONDS: Final = 30
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,10 @@ class OidcSettings:
 class LoginCallbackFailed(Exception):
     """The callback did not complete a login. A failure behind it is chained; only its
     class name is logged, and nothing of it is shown (ruling R18)."""
+
+
+class StaleAuthentication(Exception):
+    """The ID token's `auth_time` is missing or from before this login started."""
 
 
 class LoginCache:
@@ -138,7 +146,11 @@ class LoginFlow:
             self._redirect_uri, nonce=secrets.token_urlsafe(32), prompt="login"
         )
         await self._client.save_authorize_data(
-            request, redirect_uri=self._redirect_uri, next=next_path, **authorization
+            request,
+            redirect_uri=self._redirect_uri,
+            next=next_path,
+            started_at=time.time(),
+            **authorization,
         )
         return RedirectResponse(authorization["url"], status_code=302)
 
@@ -165,7 +177,11 @@ class LoginFlow:
                 },
             )
             # `userinfo` holds the claims of a checked ID token, and only of one.
-            sub = token["userinfo"]["sub"]
+            claims = token["userinfo"]
+            # The browser carries `prompt=login` and can drop it, and a live SSO
+            # session would then answer at once (ASVS 7.6.2).
+            _check_authenticated_since(claims.get("auth_time"), started["started_at"])
+            sub = claims["sub"]
             if not isinstance(sub, str) or not sub:
                 raise ValueError("the ID token has no subject")
             tokens = Tokens(
@@ -179,6 +195,16 @@ class LoginFlow:
             # parameters or the provider's answer did, the result is the same: no login.
             raise LoginCallbackFailed() from error
         return CompletedLogin(tokens=tokens, sub=sub, next_path=started.get("next"))
+
+
+def _check_authenticated_since(auth_time: object, started_at: float) -> None:
+    """Raise unless `auth_time` is a time no earlier than the login's start."""
+    if (
+        not isinstance(auth_time, int | float)
+        or isinstance(auth_time, bool)
+        or auth_time < started_at - _CLOCK_SKEW_SECONDS
+    ):
+        raise StaleAuthentication()
 
 
 def _internal_path(target: str | None) -> str | None:

@@ -9,6 +9,7 @@ tests also show which calls use which.
 import base64
 import dataclasses
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
@@ -392,6 +393,43 @@ async def test_id_token_nonce_and_iss_checked(
     [kind] = _error_kinds(capsys.readouterr().err)
     assert kind.startswith("auth:callback:")
     assert started == []
+
+
+@pytest.mark.parametrize(
+    "age",
+    [
+        pytest.param(3600, id="an hour old"),
+        pytest.param(40, id="just past the clock skew"),
+        pytest.param(None, id="missing"),
+    ],
+)
+async def test_authentication_from_before_the_login_is_refused(
+    login: Login,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    age: int | None,
+) -> None:
+    """ASVS 7.6.2: `prompt=login` travels through the browser and can be taken out, so
+    the ID token must show an authentication made for this login."""
+    configure_logging()
+    started = _sessions_started(login, monkeypatch)
+    login.oidc.claim_overrides = {"auth_time": None if age is None else int(time.time()) - age}
+    async with login.browser() as browser:
+        response = await login.log_in(browser)
+
+    assert _is_callback_problem(response)
+    assert _error_kinds(capsys.readouterr().err) == ["auth:callback:StaleAuthentication"]
+    assert started == []
+
+
+@pytest.mark.parametrize("age", [0, 20])
+async def test_authentication_within_the_clock_skew_logs_in(login: Login, age: int) -> None:
+    login.oidc.claim_overrides = {"auth_time": int(time.time()) - age}
+    async with login.browser() as browser:
+        response = await login.log_in(browser)
+
+    assert response.status_code == 303
+    assert _set_cookie(response, SESSION_COOKIE) is not None
 
 
 @pytest.mark.parametrize("flaw", ["sign_with_unknown_key", "omit_id_token"])

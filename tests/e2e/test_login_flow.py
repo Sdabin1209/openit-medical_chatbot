@@ -13,11 +13,14 @@ carries Keycloak's `Secure` cookies by hand.
 
 import asyncio
 import hashlib
+import html
+import re
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
@@ -49,6 +52,7 @@ from tests.support.keycloak import (
     REDIRECT_URI,
     FormBrowser,
     KeycloakRealm,
+    jwt_claims,
     page_forms,
 )
 
@@ -250,14 +254,24 @@ def _enter_password(
     return str(sent.headers["location"])
 
 
+async def _authenticated_at(service: Service, cookie: str) -> int:
+    """`auth_time` of the ID token Keycloak gave the session with this cookie."""
+    async with service.database() as uow:
+        stored = await uow.web_sessions.get(hashlib.sha256(cookie.encode()).hexdigest())
+    assert stored is not None and stored.tokens.id_token is not None
+    authenticated: int = jwt_claims(stored.tokens.id_token)["auth_time"]
+    return authenticated
+
+
 async def test_login_asks_for_the_password_though_the_sso_session_lives(
     postgres_url: str, keycloak: KeycloakRealm
 ) -> None:
     """ASVS 7.6.2: opening `/auth/login` with a live SSO session makes no app session
-    until the user enters the password."""
+    until the user enters the password, and Keycloak's ID token says when that was."""
     async with _service(postgres_url, keycloak) as service, service.client() as browser:
         username, sub = service.user(approved=True)
         cookies: list[str] = []
+        authenticated: list[int] = []
         with FormBrowser(keycloak.url) as pages:
             for _ in range(2):
                 start = await browser.get("/auth/login")
@@ -269,9 +283,75 @@ async def test_login_asks_for_the_password_though_the_sso_session_lives(
                 done = await browser.get(callback)
                 assert done.status_code == 303, done.text
                 cookies.append(browser.cookies[SESSION_COOKIE])
+                authenticated.append(await _authenticated_at(service, cookies[-1]))
+                await asyncio.sleep(2)
 
         assert cookies[0] != cookies[1]
+        # Entering the password again gives a new authentication time.
+        assert authenticated[1] > authenticated[0]
         assert (await browser.get("/account/session")).status_code == 200
+
+
+async def test_login_with_prompt_taken_out_is_refused(
+    postgres_url: str, keycloak: KeycloakRealm, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whoever holds a browser with a live SSO session can drop `prompt=login` from the
+    address, and Keycloak then answers at once. The app refuses that answer."""
+    async with (
+        _service(postgres_url, keycloak) as service,
+        service.client() as owner,
+        service.client() as intruder,
+    ):
+        username, _ = service.user(approved=True)
+        with FormBrowser(keycloak.url) as pages:
+            start = await owner.get("/auth/login")
+            callback = await asyncio.to_thread(
+                _enter_password, keycloak, pages, start.headers["location"], username
+            )
+            assert (await owner.get(callback)).status_code == 303
+            # Past the 30 s the app allows between Keycloak's clock and its own.
+            await asyncio.sleep(32)
+
+            start = await intruder.get("/auth/login")
+            asked = urlsplit(start.headers["location"])
+            query = [(name, value) for name, value in parse_qsl(asked.query) if name != "prompt"]
+            silent = await asyncio.to_thread(
+                pages.get, asked._replace(query=urlencode(query)).geturl()
+            )
+            # No password page: Keycloak sends the code straight back.
+            assert silent.is_redirect, silent.text
+            assert silent.headers["location"].startswith(REDIRECT_URI + "?")
+            capsys.readouterr()
+
+            refused = await intruder.get(silent.headers["location"])
+
+        assert refused.status_code == 400, refused.text
+        assert SESSION_COOKIE not in intruder.cookies
+        assert '"error_kind": "auth:callback:StaleAuthentication"' in capsys.readouterr().err
+
+
+async def test_signup_from_the_login_page_logs_in(
+    postgres_url: str, keycloak: KeycloakRealm
+) -> None:
+    """A new user's registration counts as an authentication made for this login."""
+    async with _service(postgres_url, keycloak) as service, service.client() as browser:
+        username = f"signup-{uuid4().hex[:12]}"
+        start = await browser.get("/auth/login")
+
+        def register() -> str:
+            with FormBrowser(keycloak.url) as pages:
+                page = pages.get(start.headers["location"])
+                [link] = re.findall(r'href="([^"]*/login-actions/registration[^"]*)"', page.text)
+                form = pages.get(urljoin(keycloak.url, html.unescape(link)))
+                fields = {"username": username, "password": PASSWORD, "password-confirm": PASSWORD}
+                sent = pages.settle(pages.submit(form, "kc-register-form", fields))
+            assert sent.is_redirect, sent.text
+            return str(sent.headers["location"])
+
+        done = await browser.get(await asyncio.to_thread(register))
+
+        assert done.status_code == 303, done.text
+        assert browser.cookies[SESSION_COOKIE]
 
 
 async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) -> None:
