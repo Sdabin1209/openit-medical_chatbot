@@ -76,6 +76,7 @@
 }
 
 .confirm {
+  box-sizing: border-box;
   max-width: min(var(--page-width-narrow), calc(100% - 2 * var(--space-3)));
   padding: var(--space-4);
   border: 1px solid var(--color-border);
