@@ -15,14 +15,19 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
+import openai
 import pytest
 from fastapi import FastAPI
+from openai import AsyncOpenAI
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.adapters.keycloak.provider import KeycloakIdentityProvider
+from openit.adapters.llm.client_policy import apply_client_policy
+from openit.adapters.llm.counselor import VllmCounselor
+from openit.adapters.llm.interpreter import VllmInterpreter
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.application.api_keys import ApiKeyService
@@ -44,7 +49,7 @@ from openit.interfaces.api import app as app_module
 from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_health_url
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.settings import AppSettings
-from tests.support.fake_openai import FakeOpenAIServer
+from tests.support.fake_openai import FakeOpenAIServer, FakeReply
 from tests.support.memory_uow import memory_uow_factory
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -441,6 +446,40 @@ def test_create_app_takes_expose_api_docs_from_settings(expose: bool, url: str |
 
     assert app.openapi_url == url
     assert (app.docs_url, app.redoc_url) == (("/docs", "/redoc") if expose else (None, None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [302, 307])
+async def test_vllm_clients_follow_no_redirect(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """ASVS 15.3.2: neither model client the app builds goes where a redirect points."""
+    clients: list[AsyncOpenAI] = []
+
+    def recording(adapter: Callable[..., Any]) -> Callable[..., Any]:
+        def build(client: AsyncOpenAI, *args: Any, **kwargs: Any) -> Any:
+            clients.append(client)
+            return adapter(client, *args, **kwargs)
+
+        return build
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
+    monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
+    async with FakeOpenAIServer() as server:
+        app = create_app(_settings(offline_settings().database_url, server, server))
+        async with app.router.lifespan_context(app):
+            assert len(clients) == 2
+            for client in clients:
+                server.queue(FakeReply(chunks=[], status=status, location=server.redirect_url))
+                with pytest.raises(openai.APIStatusError) as refused:
+                    await apply_client_policy(client).chat.completions.create(
+                        model="m", messages=[{"role": "user", "content": "hi"}]
+                    )
+                assert refused.value.status_code == status
+
+    assert len(server.requests) == 2
+    assert server.redirected == []
 
 
 _MAINTENANCE = ("model errors", "sessions", "api keys", "rate limits")

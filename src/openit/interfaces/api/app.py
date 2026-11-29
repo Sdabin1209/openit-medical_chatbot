@@ -12,7 +12,7 @@ from typing import Final
 import httpx
 from fastapi import FastAPI
 from limits.storage import MemoryStorage
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.sessions import SessionMiddleware
@@ -169,6 +169,16 @@ def vllm_health_url(base_url: str) -> str:
     return base_url.rstrip("/").removesuffix("/v1") + "/health"
 
 
+def _vllm_client(base_url: str) -> AsyncOpenAI:
+    """The SDK follows redirects by default; a model server never needs one, and a
+    followed one would send the patient's words elsewhere (ASVS 15.3.2)."""
+    return AsyncOpenAI(
+        base_url=base_url,
+        api_key="EMPTY",
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+    )
+
+
 def _questionnaire_content(directory: Path) -> QuestionnaireContent:
     files = read_questionnaire_dir(directory)
     return QuestionnaireContent(
@@ -251,9 +261,9 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         await uow.commit()
 
     prompts = load_system_prompts(settings.prompts_dir)
-    client_a = AsyncOpenAI(base_url=settings.vllm_a_url, api_key="EMPTY")
+    client_a = _vllm_client(settings.vllm_a_url)
     stack.push_async_callback(client_a.close)
-    client_b = AsyncOpenAI(base_url=settings.vllm_b_url, api_key="EMPTY")
+    client_b = _vllm_client(settings.vllm_b_url)
     stack.push_async_callback(client_b.close)
     interpreter = VllmInterpreter(
         client_a,
