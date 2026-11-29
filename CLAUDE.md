@@ -72,7 +72,7 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 
 ## Working process
 
-Follow the superpowers flow: judge → design → review → execute (§13). Take the recommended option without asking the user (requirements §13; reconfirmed by the user on 2026-11-28) and report results and the calls you made. Ask only for decisions that are truly the user's: spending money, opening external accounts or servers, irreversible or outward-facing actions.
+Follow the superpowers flow: judge → design → review → execute (§13), and use the superpowers and mattpocock skills where they fit (the user's standing instruction). Take the recommended option without asking the user (requirements §13; reconfirmed by the user on 2026-11-28) and report results and the calls you made. Ask only for decisions that are truly the user's: spending money, opening external accounts or servers, irreversible or outward-facing actions.
 
 - Give each reviewer `NoneCommit/requirements.md` and the user's decisions, and have them check that every decision traces to a requirement or a user decision.
 - Never rewrite existing commits (no rebase, amend, or force-push). Fix mistakes with a new commit.
