@@ -72,7 +72,8 @@ compare_items:
 
 # The words the web page shows (design phase 6 §5.3). Field layout:
 # split gives the units of a field whose text has several blanks (60, 1: hours and
-# minutes of one minutes field); hidden_when_empty shows a field only when it has a value.
+# minutes of one minutes field); hidden_when_empty shows a field only when it has a value
+# or a blank reason.
 page:
   boolean: {"true": 예, "false": 아니요}
   blank_reasons: {UNCERTAIN: 모름, REFUSED: 거절, REQUEST_SKIP: 나중에, REASK_LIMIT: 되묻기 한도}

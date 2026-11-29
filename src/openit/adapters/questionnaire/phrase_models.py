@@ -54,7 +54,7 @@ class PageBoolean(_Model):
 
 
 class PageFieldWords(_Model):
-    """Page layout of one field: the units of its blanks, or shown only with a value."""
+    """Page layout of one field: the units of its blanks, or shown only when it has content."""
 
     split: tuple[int, ...] | None = None
     hidden_when_empty: bool = False

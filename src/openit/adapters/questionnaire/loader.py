@@ -19,7 +19,7 @@ from openit.adapters.questionnaire.phrase_models import (
     QuestionnaireRef,
     key_matches,
 )
-from openit.domain.types import Field, PageWords, Questionnaire, ValueKind
+from openit.domain.types import REASK_LIMIT, Field, PageWords, Questionnaire, ValueKind
 
 BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"
@@ -258,7 +258,7 @@ class _Checker:
         for location, text in texts:
             if not text:
                 self.problem(location, "비어 있다")
-        if "REASK_LIMIT" not in page.blank_reasons:
+        if REASK_LIMIT not in page.blank_reasons:
             self.problem("page.blank_reasons", "REASK_LIMIT의 낱말이 없다")
         by_key = {field.key: field for field in self.fields}
         for key, words in page.fields.items():

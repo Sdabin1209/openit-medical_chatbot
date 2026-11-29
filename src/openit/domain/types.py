@@ -49,7 +49,7 @@ class Field(_Frozen):
     kind: ValueKind
     text: str
     choices: tuple[Choice, ...] = ()
-    # The subgroup the field sits in (e.g. `Q7_1[soju]` and its text `소주`), if any.
+    # The subgroup the field sits in (e.g. `Q7_1[soju]`, with its label as `group_text`), if any.
     group_id: str | None = None
     group_text: str | None = None
 
@@ -104,7 +104,7 @@ class PageWords(_Frozen):
     parent_unanswered: str
     # Field key -> the units of its blanks, largest first (e.g. (60, 1): hours and minutes).
     split: dict[str, tuple[int, ...]] = {}
-    # Field keys the page shows only when they hold a value.
+    # Field keys the page shows only when they hold a value or a blank reason.
     hidden_when_empty: frozenset[str] = frozenset()
 
 

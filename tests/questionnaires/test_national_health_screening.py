@@ -189,7 +189,7 @@ def test_q6_1_offers_none(loaded: LoadedQuestionnaire) -> None:
 
 def test_description_records_form_differences() -> None:
     # Every difference from the form is written down: per-disease Q1/Q2 items, the
-    # beverage-unspecified fields, minute storage (display left to phase 6), and the
+    # beverage-unspecified fields, minute storage (shown by the page split), and the
     # two added branches.
     description = json.loads((DIRECTORY / "questionnaire.json").read_text(encoding="utf-8"))[
         "description"
@@ -204,7 +204,7 @@ def test_description_records_form_differences() -> None:
         "`Q7_2.unit`",
         "**8-2번, 9-2번:**",
         "`duration_minutes`",
-        "6단계",
+        "`split`",
         "`Q7.frequency` > 0",
         "`Q7.does_not_drink` != true",
         "8-1·9-1번이 0일이면",
