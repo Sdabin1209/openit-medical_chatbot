@@ -13,7 +13,7 @@ import secrets
 import socket
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
@@ -26,7 +26,7 @@ from openit.application.api_keys import ApiKeyService
 from openit.application.auth import AuthService
 from openit.application.errors import NotApproved
 from openit.domain.ports import IdentityProviderError
-from openit.domain.types import PatientId, Tokens
+from openit.domain.types import PatientId, StoredApiKey, Tokens
 from tests.support.keycloak import (
     BACKEND_CLIENT_ID,
     PATIENT_ROLE,
@@ -489,6 +489,83 @@ async def test_server_errors_are_identity_provider_errors(
     message = str(raised.value)
     for private in ("admin-token", "u1", _BACKEND_SECRET):
         assert private not in message
+
+
+def _no_roles_path(request: httpx.Request) -> httpx.Response:
+    """The user is there; its role mappings are not."""
+    if request.url.path.endswith("/composite"):
+        return httpx.Response(404)
+    if request.url.path.endswith("/clients"):
+        return httpx.Response(200, json=[])
+    return httpx.Response(200, json={"enabled": True})
+
+
+@pytest.mark.asyncio
+async def test_unknown_user_is_none() -> None:
+    idp, http = _mock_provider(_Keycloak(lambda request: httpx.Response(404)))
+    async with http:
+        assert await idp.user_status("u1") is None
+
+
+@pytest.mark.asyncio
+async def test_role_mappings_404_for_a_known_user_raises() -> None:
+    idp, http = _mock_provider(_Keycloak(_no_roles_path))
+    async with http:
+        with pytest.raises(IdentityProviderError):
+            await idp.user_status("u1")
+
+
+def _wrong_realm(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(404, json={"error": "Realm does not exist"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [1, 5])
+@pytest.mark.parametrize(
+    "keycloak_answers",
+    [
+        # The token endpoint works, everything under /admin is 404.
+        _Keycloak(lambda request: httpx.Response(404)),
+        _Keycloak(_no_roles_path),
+        _wrong_realm,
+    ],
+    ids=["admin surface 404", "role mappings 404", "wrong realm"],
+)
+async def test_cleanup_keeps_every_key_row_on_a_404(
+    keycloak_answers: Callable[[httpx.Request], Any], rows: int
+) -> None:
+    deleted: list[str] = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            deleted.append(request.url.path)
+        response = keycloak_answers(request)
+        if asyncio.iscoroutine(response):
+            response = await response
+        return cast(httpx.Response, response)
+
+    factory = memory_uow_factory()
+    async with factory() as uow:
+        for number in range(rows):
+            key = StoredApiKey(
+                client_id=f"key-{number}",
+                client_uuid=f"uuid-{number}",
+                owner_sub=f"sub-{number}",
+                label="kept",
+                created_at=datetime.now(UTC),
+            )
+            assert await uow.api_keys.add_if_under_limit(key, 5)
+        await uow.commit()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    idp = KeycloakIdentityProvider(
+        _BASE, "openit", WEB_CLIENT_ID, "w", BACKEND_CLIENT_ID, "b", http=http
+    )
+    async with http:
+        assert await ApiKeyService(factory, idp, SystemClock()).cleanup() == 0
+
+    async with factory() as uow:
+        assert len(await uow.api_keys.all()) == rows
+    assert deleted == []
 
 
 @pytest.mark.asyncio

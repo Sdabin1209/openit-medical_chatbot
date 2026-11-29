@@ -134,14 +134,15 @@ class KeycloakIdentityProvider:
             )
 
     async def user_status(self, sub: str) -> UserStatus | None:
+        """None only for a 404 on the user itself. A 404 on the role mappings of a user
+        that was just found is no answer about the user, and raises: None makes the
+        API-key cleanup delete the owner's keys for good."""
         endpoint = "admin users"
         user_path = f"/users/{_quoted(sub)}"
         user = await self._admin("GET", user_path, endpoint)
         if user.status_code == 404:
             return None
         roles = await self._admin("GET", f"{user_path}/role-mappings/realm/composite", endpoint)
-        if roles.status_code == 404:
-            return None
         with _reading(endpoint):
             _expect(user, 200)
             _expect(roles, 200)

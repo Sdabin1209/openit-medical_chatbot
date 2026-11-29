@@ -115,38 +115,73 @@ class ApiKeyService:
 
     async def cleanup(self) -> int:
         """Remove rows whose owner is gone and key clients that have no row. Returns how
-        many items were removed; an item the provider fails on is skipped."""
+        many items were removed; an item the provider fails on is skipped.
+
+        A deleted key cannot be brought back, so nothing happens unless the provider
+        first gives its client list: an admin API that answers 404 to everything would
+        make every owner look gone."""
         async with self._lock:
-            removed = 0
-            async with self._uow_factory() as uow:
-                rows = await uow.api_keys.all()
-            for row in rows:
-                try:
-                    if await self._idp.user_status(row.owner_sub) is not None:
-                        continue
-                    await self._idp.delete_client(row.client_uuid)
-                    async with self._uow_factory() as uow:
-                        await uow.api_keys.delete(row.client_id)
-                        await uow.commit()
-                    removed += 1
-                except IdentityProviderError as error:
-                    _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
+            if await self._key_clients() is None:
+                return 0
+            removed = await self._remove_ownerless_rows()
+            return removed + await self._remove_rowless_clients()
+
+    async def _key_clients(self) -> builtins.list[tuple[str, str]] | None:
+        """The provider's key clients, or None when it does not give them."""
+        try:
+            return await self._idp.list_key_clients()
+        except IdentityProviderError as error:
+            _log.warning("api key cleanup could not list clients: %s", type(error).__name__)
+            return None
+
+    async def _remove_ownerless_rows(self) -> int:
+        """Delete the rows, and their clients, whose owner the provider no longer has.
+        When that is every one of several rows, none goes: all patients being deleted at
+        once is less likely than the provider answering wrongly."""
+        async with self._uow_factory() as uow:
+            rows = await uow.api_keys.all()
+        ownerless: builtins.list[StoredApiKey] = []
+        for row in rows:
             try:
-                clients = await self._idp.list_key_clients()
+                if await self._idp.user_status(row.owner_sub) is None:
+                    ownerless.append(row)
             except IdentityProviderError as error:
-                _log.warning("api key cleanup could not list clients: %s", type(error).__name__)
-                return removed
-            async with self._uow_factory() as uow:
-                known = {key.client_id for key in await uow.api_keys.all()}
-            for client_id, client_uuid in clients:
-                if client_id in known:
-                    continue
-                try:
-                    await self._idp.delete_client(client_uuid)
-                    removed += 1
-                except IdentityProviderError as error:
-                    _log.warning("api key cleanup skipped a client: %s", type(error).__name__)
-            return removed
+                _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
+        if len(rows) > 1 and len(ownerless) == len(rows):
+            _log.warning(
+                "api key cleanup kept every row",
+                extra={"error_kind": "cleanup:all_owners_missing"},
+            )
+            return 0
+        removed = 0
+        for row in ownerless:
+            try:
+                await self._idp.delete_client(row.client_uuid)
+                async with self._uow_factory() as uow:
+                    await uow.api_keys.delete(row.client_id)
+                    await uow.commit()
+                removed += 1
+            except IdentityProviderError as error:
+                _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
+        return removed
+
+    async def _remove_rowless_clients(self) -> int:
+        """Delete the key clients that no row names, from a fresh list."""
+        clients = await self._key_clients()
+        if clients is None:
+            return 0
+        async with self._uow_factory() as uow:
+            known = {key.client_id for key in await uow.api_keys.all()}
+        removed = 0
+        for client_id, client_uuid in clients:
+            if client_id in known:
+                continue
+            try:
+                await self._idp.delete_client(client_uuid)
+                removed += 1
+            except IdentityProviderError as error:
+                _log.warning("api key cleanup skipped a client: %s", type(error).__name__)
+        return removed
 
     async def _compensate(self, client_uuid: str) -> None:
         """Delete the client, shielded so a repeated cancel does not stop it. A failure

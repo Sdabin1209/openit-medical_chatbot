@@ -2,6 +2,7 @@
 identity provider and our table disagree (phase 5 design §3.3, §7, §15.10)."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import cast
@@ -10,8 +11,13 @@ import pytest
 
 from openit.application.api_keys import ApiKeyService
 from openit.application.errors import ApiKeyLimitReached, ApiKeyNotFound, IdentityUnavailable
-from openit.domain.ports import ApiKeyRepository, UnitOfWork, UnitOfWorkFactory
-from openit.domain.types import PatientId, StoredApiKey
+from openit.domain.ports import (
+    ApiKeyRepository,
+    IdentityProviderError,
+    UnitOfWork,
+    UnitOfWorkFactory,
+)
+from openit.domain.types import PatientId, StoredApiKey, UserStatus
 from tests.support.fake_identity import FakeIdentityProvider
 from tests.support.memory_uow import memory_uow_factory
 
@@ -220,10 +226,98 @@ async def test_cleanup_removes_orphans_both_ways() -> None:
     assert await setup.service.cleanup() == 0
 
 
-async def test_cleanup_skips_an_item_the_provider_fails_on() -> None:
+async def test_cleanup_does_nothing_when_the_provider_is_unreachable() -> None:
     setup = Setup()
     await setup.service.issue(BOB, "ownerless")
     setup.idp.delete_user(BOB)
     setup.idp.unreachable = True
     assert await setup.service.cleanup() == 0
     assert len(await setup.rows()) == 1
+
+
+async def test_cleanup_skips_an_item_the_provider_fails_on() -> None:
+    class FailsOnAlice(FakeIdentityProvider):
+        async def user_status(self, sub: str) -> UserStatus | None:
+            if sub == ALICE:
+                raise IdentityProviderError("the identity provider failed")
+            return await super().user_status(sub)
+
+    setup = Setup()
+    setup.idp = FailsOnAlice()
+    setup.service = ApiKeyService(setup.factory, setup.idp, FixedClock())
+    setup.idp.add_user(ALICE)
+    setup.idp.add_user(BOB)
+    kept = await setup.service.issue(ALICE, "cannot be checked")
+    await setup.service.issue(BOB, "ownerless")
+    setup.idp.delete_user(BOB)
+
+    assert await setup.service.cleanup() == 1
+    assert [row.client_id for row in await setup.rows()] == [kept.client_id]
+
+
+async def test_cleanup_looks_at_no_owner_unless_the_client_list_answers() -> None:
+    # An admin API that answers 404 to everything shows every owner as gone, but cannot
+    # give the client list.
+    class NoClientList(FakeIdentityProvider):
+        async def list_key_clients(self) -> list[tuple[str, str]]:
+            raise IdentityProviderError("the identity provider gave an unusable answer")
+
+    setup = Setup()
+    setup.idp = NoClientList()
+    setup.service = ApiKeyService(setup.factory, setup.idp, FixedClock())
+    setup.idp.add_user(BOB)
+    await setup.service.issue(BOB, "ownerless")
+    setup.idp.delete_user(BOB)
+
+    assert await setup.service.cleanup() == 0
+    assert len(await setup.rows()) == 1
+
+
+async def test_cleanup_keeps_every_row_when_all_owners_are_missing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    setup = Setup()
+    await setup.service.issue(ALICE, "first")
+    await setup.service.issue(BOB, "second")
+    setup.idp.delete_user(ALICE)
+    setup.idp.delete_user(BOB)
+    stray = await setup.idp.create_key_client("someone", "no row")
+
+    with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
+        removed = await setup.service.cleanup()
+
+    # The stray client still goes; no row and no row's client does.
+    assert removed == 1
+    assert len(await setup.rows()) == 2
+    clients = [client_id for client_id, _ in await setup.clients()]
+    assert sorted(clients) == sorted(row.client_id for row in await setup.rows())
+    assert stray.client_id not in clients
+    [record] = caplog.records
+    assert getattr(record, "error_kind", None) == "cleanup:all_owners_missing"
+    for private in (ALICE, BOB, *clients):
+        assert private not in record.getMessage()
+
+
+async def test_cleanup_removes_a_missing_owner_among_several() -> None:
+    setup = Setup()
+    setup.idp.add_user("carol-sub", roles=("patient",))
+    first = await setup.service.issue(ALICE, "first")
+    await setup.service.issue(BOB, "ownerless")
+    third = await setup.service.issue(PatientId("carol-sub"), "third")
+    setup.idp.delete_user(BOB)
+
+    assert await setup.service.cleanup() == 1
+
+    kept = sorted([first.client_id, third.client_id])
+    assert sorted(row.client_id for row in await setup.rows()) == kept
+    assert sorted(client_id for client_id, _ in await setup.clients()) == kept
+
+
+async def test_cleanup_removes_a_lone_ownerless_row() -> None:
+    setup = Setup()
+    await setup.service.issue(BOB, "the only one")
+    setup.idp.delete_user(BOB)
+
+    assert await setup.service.cleanup() == 1
+    assert await setup.rows() == []
+    assert await setup.clients() == []
