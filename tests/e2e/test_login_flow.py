@@ -156,8 +156,8 @@ async def _log_in(service: Service, browser: httpx.AsyncClient, username: str) -
     assert browser.cookies[SESSION_COOKIE]
 
 
-async def _csrf(browser: httpx.AsyncClient) -> dict[str, str]:
-    response = await browser.get("/account/session")
+async def _csrf(browser: httpx.AsyncClient, path: str = "/account/session") -> dict[str, str]:
+    response = await browser.get(path)
     assert response.status_code == 200, response.text
     return {CSRF_HEADER: response.json()["csrf_token"]}
 
@@ -225,9 +225,11 @@ async def test_web_login_to_api_key_to_turn(postgres_url: str, keycloak: Keycloa
             assert refused.status_code == 403, refused.text
             assert refused.json()["detail"] == NOT_APPROVED
 
-        # 7: the revoked user can still log out, which ends our session and Keycloak's.
+        # 7: the revoked user can still log out, also from a reloaded page that has to
+        # ask for the CSRF token again; logout ends our session and Keycloak's.
         assert keycloak.admin.get_sessions(sub) != []
-        out = await browser.post("/auth/logout", headers=csrf)
+        assert (await browser.get("/account/session")).status_code == 403
+        out = await browser.post("/auth/logout", headers=await _csrf(browser, "/auth/session"))
         assert out.status_code == 204, out.text
         assert SESSION_COOKIE not in browser.cookies
         assert keycloak.admin.get_sessions(sub) == []
@@ -354,6 +356,22 @@ async def test_signup_from_the_login_page_logs_in(
         assert browser.cookies[SESSION_COOKIE]
 
 
+async def test_never_approved_user_can_log_out(postgres_url: str, keycloak: KeycloakRealm) -> None:
+    """A new sign-up waiting for approval, on a shared PC say, ends both sessions."""
+    async with _service(postgres_url, keycloak) as service, service.client() as browser:
+        username, sub = service.user(approved=False)
+        await _log_in(service, browser, username)
+        assert (await browser.get("/account/session")).status_code == 403
+        assert keycloak.admin.get_sessions(sub) != []
+
+        out = await browser.post("/auth/logout", headers=await _csrf(browser, "/auth/session"))
+
+        assert out.status_code == 204, out.text
+        assert SESSION_COOKIE not in browser.cookies
+        assert keycloak.admin.get_sessions(sub) == []
+        assert (await browser.get("/auth/session")).status_code == 401
+
+
 async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) -> None:
     async with (
         _service(postgres_url, keycloak) as service,
@@ -385,17 +403,12 @@ async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) 
         never_name, _ = service.user(approved=False)
         await _log_in(service, never_browser, never_name)
         never_token = await asyncio.to_thread(keycloak.user_token, never_name, PASSWORD)
-        # No route gives an unapproved user the CSRF token, so it is read from the
-        # stored session: their 403 must be about approval, not about CSRF.
-        cookie = never_browser.cookies[SESSION_COOKIE]
-        async with service.database() as uow:
-            stored = await uow.web_sessions.get(hashlib.sha256(cookie.encode()).hexdigest())
-        assert stored is not None
+        # With their own CSRF token, so their 403 is about approval, not about CSRF.
+        never_csrf = await _csrf(never_browser, "/auth/session")
 
         owner_client = owner_key["client_id"]
         owner = Actor(owner_browser, api, owner_bearer, owner_csrf, owner_session, owner_client)
         never_bearer = {"Authorization": f"Bearer {never_token['access_token']}"}
-        never_csrf = {CSRF_HEADER: stored.csrf_token}
         actors = {
             "none": Actor(anonymous, api, {}, {}, owner_session, owner_client),
             "another": Actor(

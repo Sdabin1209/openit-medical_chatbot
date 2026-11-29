@@ -672,3 +672,83 @@ async def test_successful_logout_logs_nothing(
 
     assert response.status_code == 204
     assert _error_kinds(capsys.readouterr().err) == []
+
+
+# --- The session's CSRF token, whatever the approval (ruling R26) -------------------
+
+
+@pytest.mark.parametrize("revoked", [False, True], ids=["never approved", "revoked"])
+async def test_unapproved_user_fetches_the_token_and_logs_out(api: ApiSetup, revoked: bool) -> None:
+    api.idp.add_user(ALICE, roles=(ROLE,) if revoked else ())
+    session = await api.auth.start_session(api.idp.login(ALICE), ALICE, None)
+    stored = await api.auth.session_for_logout(session.session_id)
+    assert stored is not None
+    if revoked:
+        api.idp.revoke(ALICE, ROLE)
+    async with client_for(api.authenticating_app()) as client:
+        refused = await client.get("/account/session", headers=_cookie(session))
+        fetched = await client.get("/auth/session", headers=_cookie(session))
+        done = await client.post(
+            "/auth/logout",
+            headers={**_cookie(session), CSRF_HEADER: fetched.json()["csrf_token"]},
+        )
+
+    assert refused.status_code == 403
+    assert fetched.status_code == 200
+    assert fetched.json() == {"csrf_token": session.csrf_token}
+    assert fetched.headers["cache-control"] == "no-store"
+    assert _set_cookie(fetched, SESSION_COOKIE) is None
+    assert done.status_code == 204
+    assert await api.auth.session_for_logout(session.session_id) is None
+    # The provider's session ended too.
+    assert await api.idp.refresh(stored.tokens.refresh_token) is None
+
+
+async def test_session_token_ignores_age_and_is_no_activity(api: ApiSetup) -> None:
+    session = await _session(api)
+    before = await api.auth.session_for_logout(session.session_id)
+    api.setup.clock.current += timedelta(days=2)
+    async with client_for(api.authenticating_app()) as client:
+        fetched = await client.get("/auth/session", headers=_cookie(session))
+
+    assert fetched.json() == {"csrf_token": session.csrf_token}
+    assert await api.auth.session_for_logout(session.session_id) == before
+
+
+async def test_session_token_401_deletes_only_a_cookie_that_did_not_match(
+    api: ApiSetup, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging()
+    async with client_for(api.authenticating_app()) as client:
+        # A request without the cookie, as a cross-site one arrives (ruling R13).
+        without = await client.get("/auth/session")
+        empty = await client.get("/auth/session", headers={"Cookie": f"{SESSION_COOKIE}="})
+        unknown = await client.get(
+            "/auth/session", headers={"Cookie": f"{SESSION_COOKIE}=no-such-session"}
+        )
+
+    for response in (without, empty, unknown):
+        assert response.status_code == 401
+        assert response.json()["title"] == "로그인이 필요함"
+    assert without.headers.get_list("set-cookie") == []
+    assert empty.headers.get_list("set-cookie") == []
+    assert _deletes_session_cookie(unknown)
+    assert _error_kinds(capsys.readouterr().err) == [
+        "auth:no_credentials",
+        "auth:no_credentials",
+        "auth:unknown_session",
+    ]
+
+
+async def test_session_token_is_not_limited_per_address(api: ApiSetup) -> None:
+    # Like logout, which needs it: a bucket filled by login tries must not stop a
+    # logout (ruling R17).
+    session = await _session(api)
+    services = dataclasses.replace(
+        api.services(),
+        rate_limits=RateLimits(MemoryStorage(), {"auth": RateLimitItemPerMinute(1)}),
+    )
+    async with client_for(create_api(services)) as client:
+        answers = [await client.get("/auth/session", headers=_cookie(session)) for _ in range(3)]
+
+    assert [response.status_code for response in answers] == [200] * 3

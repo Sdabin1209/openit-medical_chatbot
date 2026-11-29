@@ -8,9 +8,10 @@
   authenticated, so a forged request never counts as activity. Its 401 for a cookie
   that came with the request is a `WebNotAuthenticated`, the only one that deletes the
   cookie (ruling R13).
-- `web_session_optional` (`/auth/logout`): the stored session, if any, with no approval
-  or expiry check, so a revoked patient can still log out. The route checks CSRF with
-  `csrf_token_from` and `AuthService.verify_csrf`.
+- `web_session_optional` (`/auth/session`, `/auth/logout`): the stored session, if any,
+  with no approval or expiry check, so a patient who is not or no longer approved can
+  still log out. `/auth/session` gives its CSRF token (ruling R26); logout checks that
+  token with `csrf_token_from` and `AuthService.verify_csrf`.
 
 The session cookie is set and deleted only here, so its attributes are in one place.
 
@@ -21,6 +22,7 @@ from typing import Final
 
 from fastapi import Request, Response
 from fastapi.security.utils import get_authorization_scheme_param
+from pydantic import BaseModel
 
 from openit.application.auth import AuthService, WebIdentity
 from openit.application.errors import NotAuthenticated
@@ -41,6 +43,12 @@ _FORM_MAX_PART_BYTES: Final = 4096
 
 class WebNotAuthenticated(NotAuthenticated):
     """The session cookie the request carried did not authenticate."""
+
+
+class SessionInfo(BaseModel):
+    """What a session's own page may ask for: the token its changes must carry."""
+
+    csrf_token: str
 
 
 def set_session_cookie(response: Response, session_id: str) -> None:

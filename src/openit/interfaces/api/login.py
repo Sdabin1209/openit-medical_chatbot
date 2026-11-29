@@ -1,5 +1,5 @@
-"""`/auth/login`, `/auth/callback` and `/auth/logout` (phase 5 design §3.2, §5, §15.6,
-§15.7, §15.17, §15.18; ADR 0002; ruling R13).
+"""`/auth/login`, `/auth/callback`, `/auth/session` and `/auth/logout` (phase 5 design
+§3.2, §5, §15.2, §15.6, §15.7, §15.17, §15.18; ADR 0002; rulings R13, R26).
 
 Authlib runs the authorization-code flow with PKCE and checks the ID token. Its state,
 nonce, code verifier, the `next` path and the time the login started stay in a cache in
@@ -29,10 +29,13 @@ from fastapi.responses import RedirectResponse
 from pydantic import SecretStr
 
 from openit.application.auth import AuthService
+from openit.application.errors import NotAuthenticated
 from openit.domain.token_expiry import access_expiry
 from openit.domain.types import StoredWebSession, Tokens
 from openit.interfaces.api.auth import (
     SESSION_COOKIE,
+    SessionInfo,
+    WebNotAuthenticated,
     csrf_token_from,
     delete_session_cookie,
     set_session_cookie,
@@ -227,7 +230,8 @@ def _login_flow(request: Request) -> LoginFlow:
 
 LoginFlowDep = Annotated[LoginFlow, Depends(_login_flow)]
 
-# Mounted only when the login is configured; logout needs no provider settings.
+# Mounted only when the login is configured; logout and its token need no provider
+# settings.
 login_router = APIRouter(prefix="/auth")
 logout_router = APIRouter(prefix="/auth")
 
@@ -254,6 +258,23 @@ async def callback(request: Request, services: ServicesDep, flow: LoginFlowDep) 
     response = RedirectResponse(done.next_path or "/", status_code=303)
     set_session_cookie(response, session.session_id)
     return response
+
+
+@logout_router.get("/session")
+async def session_token(
+    request: Request,
+    stored: Annotated[StoredWebSession | None, Depends(web_session_optional)],
+) -> SessionInfo:
+    """The CSRF token of the request's session, whatever the patient's approval, so that
+    one who is not or no longer approved can log out (ruling R26).
+
+    Like logout it has no limit by address (ruling R17), and it is no activity."""
+    if stored is None:
+        # Only a cookie that came and matched nothing is deleted (ruling R13).
+        if request.cookies.get(SESSION_COOKIE):
+            raise WebNotAuthenticated("unknown_session")
+        raise NotAuthenticated("no_credentials")
+    return SessionInfo(csrf_token=stored.csrf_token)
 
 
 @logout_router.post("/logout", status_code=204)

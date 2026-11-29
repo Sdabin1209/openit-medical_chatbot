@@ -197,12 +197,13 @@
 1. **자격 증명을 경로별로 나눈다(1).**
    - `/api/v1/*`: Bearer(API 키)만 받는다. 쿠키는 보지 않는다. 그래서 CSRF 대상이 아니다(4단계 carryover).
    - `/account/*`와 6단계 웹 경로: 웹 세션 쿠키만 받는다. 상태를 바꾸는 요청에는 CSRF 확인을 한다.
-   - `/auth/logout`: 승인 여부를 보지 않는 "세션이 있으면 끝내기" 의존성을 쓰고, CSRF 확인을 한다. 회수된 사람도 로그아웃할 수 있어야 하기 때문이다.
+   - `/auth/logout`: 승인 여부를 보지 않는 "세션이 있으면 끝내기" 의존성을 쓰고, CSRF 확인을 한다. 회수된 사람도 로그아웃할 수 있어야 하기 때문이다. 그 CSRF 토큰은 같은 의존성을 쓰는 `GET /auth/session`이 준다(2, 판정 R26).
    - 웹 화면의 턴은 6단계가 웹 전용 경로로 더한다. 같은 `TurnService`를 부른다(4단계 설계 §3.2).
    - FastAPI 의존성은 셋이다: `api_patient`, `web_patient`, `web_session_optional`. 4단계의 `current_patient`는 `api_patient`가 된다.
 2. **CSRF 토큰을 건네는 길(2).**
    - `GET /account/session`(웹 세션)이 `{"csrf_token": …}`를 준다. 6단계 서버 렌더링 폼은 같은 값을 숨은 칸으로 넣는다.
    - 확인은 `X-CSRF-Token` 머리글이나 폼 칸 `csrf_token` 가운데 하나로 한다. 비교는 `hmac.compare_digest`다 [ASVS 3.5.1, 동기화 토큰].
+   - **만든 뒤(판정 R26):** `/account/session`은 승인된 환자만 받는다. 그래서 승인 대기 중이거나 회수된 사람이 로그아웃할 토큰을 얻을 길이 없었다. `GET /auth/session`(`web_session_optional`: 저장된 세션이면 승인·수명을 보지 않음)이 같은 `{"csrf_token": …}`를 준다. 세션이 없으면 401이고, 쿠키는 실려 온 것이 맞지 않을 때만 지운다(R13). 활동으로 치지 않으며, 로그아웃처럼 주소별 한도가 없다(3).
 3. **속도 제한은 `limits` 라이브러리를 의존성 안에서 직접 쓴다(3, 16) [D].**
    - slowapi를 버린 이유: 턴 의존성(`turn_events`)보다 늦게 돌고, 생성기 경로와 맞지 않고, 미들웨어가 스트리밍과 부딪칠 수 있다.
    - `limits`(slowapi의 바탕 엔진, `MemoryStorage` + 이동 창)를 턴 의존성 첫 줄과 각 의존성 안에서 부른다. 그래서 잠금보다 먼저 거른다.
@@ -210,7 +211,7 @@
      - 인증 전: `/auth/*`와 Bearer 확인 전 단계는 주소 기준이다.
      - 인증 뒤: 환자 기준이다.
      - 값은 §8과 같고, Bearer 시도는 주소당 60회/분이다.
-     - /auth/logout에는 주소 제한을 두지 않는다(판정 R17): 로그인 시도로 찬 공용 통 때문에 로그아웃이 막히면 안 되기 때문이다.
+     - /auth/logout에는 주소 제한을 두지 않는다(판정 R17): 로그인 시도로 찬 공용 통 때문에 로그아웃이 막히면 안 되기 때문이다. 로그아웃에 필요한 `/auth/session`도 같다(R26).
    - Caddy 뒤의 실제 주소: `openit-serve`가 uvicorn의 `proxy_headers`와 `forwarded_allow_ips`(설정)를 쓴다. 7단계가 Caddy 주소를 넣는다.
 4. **이름 붙은 부품(4).**
    - domain `ports.py`:

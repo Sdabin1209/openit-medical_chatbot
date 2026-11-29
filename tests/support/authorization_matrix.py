@@ -1,5 +1,5 @@
-"""The authorization matrix (phase 5 design §13): every `/api/v1` and `/account` route
-against every kind of caller who should not reach the owner's things.
+"""The authorization matrix (phase 5 design §13): every `/api/v1` and `/account` route,
+and `/auth/session`, against every kind of caller who should not reach the owner's things.
 
 The default suite runs it over the fake identity provider and the in-memory store
 (tests/interfaces/api), the container suite over Keycloak and PostgreSQL (tests/e2e).
@@ -13,6 +13,8 @@ import httpx
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 
+from openit.interfaces.api.auth import CSRF_HEADER
+
 # The 403 for "not approved"; a CSRF refusal is also 403 but says something else.
 NOT_APPROVED = "이 기능을 쓸 권한이 없습니다."
 
@@ -23,6 +25,8 @@ NOT_APPROVED = "이 기능을 쓸 권한이 없습니다."
 #   own, made while still approved.
 # - A never-approved user cannot have an API key, so what they can present to `/api/v1`
 #   is their own token, which is no API credential: 401.
+# - `/auth/session` skips approval (ruling R26): each session gets its own CSRF token,
+#   so that it can log out.
 ACTORS = ("none", "another", "revoked", "never")
 EXPECTED: dict[tuple[str, str], tuple[int, int, int, int]] = {
     ("POST", "/api/v1/sessions"): (401, 201, 403, 401),
@@ -36,6 +40,7 @@ EXPECTED: dict[tuple[str, str], tuple[int, int, int, int]] = {
     ("POST", "/account/api-keys"): (401, 201, 403, 403),
     ("GET", "/account/api-keys"): (401, 200, 403, 403),
     ("DELETE", "/account/api-keys/{client_id}"): (401, 404, 403, 403),
+    ("GET", "/auth/session"): (401, 200, 200, 200),
 }
 _BODIES: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v1/sessions/{session_id}/turns"): {},
@@ -44,11 +49,13 @@ _BODIES: dict[tuple[str, str], dict[str, str]] = {
 
 
 def protected_routes(app: FastAPI) -> set[tuple[str, str]]:
-    """Every `(method, path)` under `/api/v1` and `/account`, as the app routes them."""
+    """Every `(method, path)` under `/api/v1` and `/account`, and `/auth/session`, as
+    the app routes them."""
     return {
         (method, route.path)
         for route in iter_route_contexts(app.routes)
-        if route.path and route.path.startswith(("/api/v1", "/account"))
+        if route.path
+        and (route.path.startswith(("/api/v1", "/account")) or route.path == "/auth/session")
         for method in route.methods or {"(any)"}
     }
 
@@ -92,6 +99,7 @@ async def run_matrix(
                 assert response.json()["detail"] == NOT_APPROVED, where
             assert owner.session_id not in response.text, where
             assert owner.client_id not in response.text, where
+            assert owner.web[CSRF_HEADER] not in response.text, where
         got[method, template] = tuple(statuses)
 
     kept = await owner.call("GET", "/api/v1/sessions/{session_id}")

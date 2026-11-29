@@ -13,7 +13,7 @@ from pydantic import BaseModel, StringConstraints
 
 from openit.application.api_keys import LABEL_MAX_LENGTH, ApiKeyView, IssuedKey
 from openit.application.auth import WebIdentity
-from openit.interfaces.api.auth import web_patient
+from openit.interfaces.api.auth import SessionInfo, web_patient
 from openit.interfaces.api.services import ServicesDep
 
 # No control characters: PostgreSQL cannot store a NUL, and the label is shown as a line.
@@ -24,10 +24,6 @@ _CLIENT_ID_PATTERN: Final = r"^[A-Za-z0-9-]{1,64}$"
 router = APIRouter(prefix="/account")
 
 Identity = Annotated[WebIdentity, Depends(web_patient)]
-
-
-class SessionInfo(BaseModel):
-    csrf_token: str
 
 
 class NewApiKey(BaseModel):

@@ -154,7 +154,7 @@
 | 3.3.1 | L1 | 쿠키에 Secure, 이름에 __Host- 또는 __Secure- 접두사 | A5 | 앱 5단계 | 예외 | 앱의 두 쿠키는 `__Host-`와 `Secure`다(`interfaces/api/test_login_routes::test_login_callback_sets_session_cookie_and_redirects`, `interfaces/api/test_login_routes::test_login_redirects_to_the_public_authorize_endpoint`). Keycloak의 쿠키 다섯(`AUTH_SESSION_ID`, `KC_AUTH_SESSION_HASH`, `KC_RESTART`, `KEYCLOAK_IDENTITY`, `KEYCLOAK_SESSION`)은 모두 `Secure`지만 `__Host-`·`__Secure-` 접두사가 없다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). 이름은 Keycloak 26.8.2가 정하고 realm 설정과 서버 옵션에 바꾸는 항목이 없다. 제품을 고치지 않는다(판정 R22). |
 | 3.3.2 | L2 | 쿠키 SameSite를 용도에 맞게 | A5 | 앱 5단계 | 예외 | 앱의 두 쿠키는 `SameSite=Lax`다(3.3.1의 앱 시험). Keycloak의 쿠키는 모두 `SameSite=None`이다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). 다른 site의 client도 SSO를 쓰게 하는 값이어서, 앱과 `auth.<도메인>`이 같은 site인 이 서비스에는 필요한 것보다 넓다. 바꾸는 설정이 없고 제품을 고치지 않는다(판정 R22). |
 | 3.3.3 | L2 | 쿠키 이름에 __Host- 접두사 | A5 | 앱 5단계 | 예외 | 앱은 `__Host-openit_session`(`interfaces/api/auth.py`), `__Host-openit_login`(`login.py`)이고 `Path=/`, `Domain` 없음이다(3.3.1의 앱 시험). Keycloak의 쿠키에는 `__Host-`가 없고 경로가 `/realms/openit/`다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). Keycloak은 다른 호스트라(Q84) 앱의 `__Host-` 쿠키를 덮지 못한다. 제품을 고치지 않는다(판정 R22). |
-| 3.3.4 | L2 | 세션 토큰 쿠키에 HttpOnly, 값은 쿠키로만 전달 | A5 | 앱 5단계 | 충족 | 앱: `HttpOnly`(3.3.1의 앱 시험). 세션 ID는 `Set-Cookie`로만 가고 DB에는 해시만 둔다(`application/test_auth::test_session_id_stored_as_hash_only`). `/account/session`의 본문은 CSRF 토큰이고 세션 ID가 아니다(`interfaces/api/test_account_routes::test_account_session_returns_csrf`). Keycloak: 세션 토큰이 든 `AUTH_SESSION_ID`, `KEYCLOAK_IDENTITY`, `KC_RESTART`는 `HttpOnly`다. 스크립트가 읽는 `KEYCLOAK_SESSION`, `KC_AUTH_SESSION_HASH`는 세션 ID의 SHA-384 해시만 담으며, Keycloak의 로그인 화면 스크립트와 세션 확인 iframe이 읽도록 만든 값이다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). |
+| 3.3.4 | L2 | 세션 토큰 쿠키에 HttpOnly, 값은 쿠키로만 전달 | A5 | 앱 5단계 | 충족 | 앱: `HttpOnly`(3.3.1의 앱 시험). 세션 ID는 `Set-Cookie`로만 가고 DB에는 해시만 둔다(`application/test_auth::test_session_id_stored_as_hash_only`). `/account/session`과 `/auth/session`의 본문은 CSRF 토큰이고 세션 ID가 아니다(`interfaces/api/test_account_routes::test_account_session_returns_csrf`, `interfaces/api/test_login_routes::test_unapproved_user_fetches_the_token_and_logs_out`). Keycloak: 세션 토큰이 든 `AUTH_SESSION_ID`, `KEYCLOAK_IDENTITY`, `KC_RESTART`는 `HttpOnly`다. 스크립트가 읽는 `KEYCLOAK_SESSION`, `KC_AUTH_SESSION_HASH`는 세션 ID의 SHA-384 해시만 담으며, Keycloak의 로그인 화면 스크립트와 세션 확인 iframe이 읽도록 만든 값이다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). |
 | 3.4.1 | L1 | 모든 응답에 HSTS(1년 이상, L2는 하위 도메인 포함) | C | Caddy·배포 | 7단계 몫 | Caddy의 HSTS(7단계). Keycloak 응답은 기본 HSTS를 이미 보낸다(실측 K16). |
 | 3.4.2 | L1 | CORS Access-Control-Allow-Origin은 고정값이거나 허용 목록 검증 | A4 | 앱 4단계 | 충족 | `src/`에 `CORSMiddleware`가 없고 `Access-Control-*` 머리글을 만들지 않는다(grep). |
 | 3.4.3 | L2 | Content-Security-Policy 헤더 | A6 | 앱 6단계 | 6단계 몫 | 템플릿과 함께 CSP를 정하고 미들웨어나 Caddy가 보낸다. |
@@ -251,7 +251,7 @@
 | 7.2.4 | L1 | 로그인과 재인증 때 새 세션 토큰 발급, 이전 것 종료 | A5 | 앱 5단계 | 충족 | `application/test_auth::test_new_login_replaces_old_session`, `interfaces/api/test_login_routes::test_callback_replaces_the_session_the_browser_had`. |
 | 7.3.1 | L2 | 비활동 타임아웃으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 비활동 30분: `application/test_auth::test_session_idle_and_max_age`, `application/test_auth::test_not_approved_traffic_does_not_extend_idle`, `deploy/test_keycloak_realm::test_session_lifetimes_and_event_storage`(통합). |
 | 7.3.2 | L2 | 절대 최대 수명으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 최대 12시간: 위와 같은 시험. |
-| 7.4.1 | L1 | 로그아웃 또는 만료 뒤 세션 사용 불가 | A5 | 앱 5단계 | 충족 | `e2e/test_login_flow::test_web_login_to_api_key_to_turn`(통합: Keycloak 세션 종료와 옛 쿠키 401), `application/test_auth::test_end_session_deletes_even_if_idp_fails`, `application/test_auth::test_session_idle_and_max_age`. |
+| 7.4.1 | L1 | 로그아웃 또는 만료 뒤 세션 사용 불가 | A5 | 앱 5단계 | 충족 | `e2e/test_login_flow::test_web_login_to_api_key_to_turn`(통합: Keycloak 세션 종료와 옛 쿠키 401), `e2e/test_login_flow::test_never_approved_user_can_log_out`(통합: 승인 전에도 로그아웃), `application/test_auth::test_end_session_deletes_even_if_idp_fails`, `application/test_auth::test_session_idle_and_max_age`. |
 | 7.4.2 | L1 | 계정 비활성, 삭제 시 모든 세션 종료 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비활성·삭제한 계정은 바로 거절된다(`adapters/keycloak/test_provider::test_disable_user_makes_tokens_inactive` (통합), `application/test_auth::test_bearer_paths`; 앱 세션 행은 비활성 상태의 다음 요청 때 지운다, `application/test_auth::test_session_paths`). 삭제는 Keycloak 세션을 끝내지만, 비활성화는 SSO 세션을 남겨 다시 켜면 되살아난다(`deploy/test_keycloak_realm::test_disabling_keeps_the_sso_session_and_deleting_ends_it` (통합)). 계정을 끈 다음 그 사용자의 세션을 끝내는 운영 절차를 7단계가 둔다. 삭제한 환자의 키는 정리 작업이 지운다(`application/test_api_keys::test_cleanup_removes_orphans_both_ways`). (판정 R24) |
 | 7.4.3 | L2 | 인증 요소 변경 뒤 다른 세션 종료 선택지 제공 | B | Keycloak 설정 | 예외 | 비밀번호 변경과 OTP 설정 화면에는 '다른 세션 로그아웃'이 있다(실측 K5). OTP를 지우는 확인 화면에는 없다(실측 K5). 그때 환자는 계정 화면에서 세션을 끝낼 수 있다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). Keycloak 26.8.2의 화면은 고치지 않는다(설계 판단, 판정 R22; 요구사항이 정한 것은 아니다). |
 | 7.4.4 | L2 | 인증이 필요한 모든 화면에 로그아웃이 눈에 잘 띔 | A6 | 앱 6단계 | 6단계 몫 | 공통 화면 틀에 로그아웃(`POST /auth/logout`). |
@@ -487,7 +487,7 @@
 
 알아 둘 것:
 - IPv6 주소는 /64 하나로 센다(판정 R15).
-- `/auth/logout`에는 한도가 없다(판정 R17). 로그인 시도로 찬 공용 통 때문에 로그아웃이 막히면 안 된다. 세션이 없으면 204뿐이다.
+- `/auth/logout`과 `/auth/session`에는 한도가 없다(판정 R17, R26). 로그인 시도로 찬 공용 통 때문에 로그아웃이 막히면 안 된다. 세션이 없으면 로그아웃은 204, `/auth/session`은 401뿐이다.
 - `bearer`는 성공한 요청도 센다. NAT 뒤의 여러 환자나 통합 서버 하나는 60/분을 나눠 쓴다. 턴을 보내고 문진표를 읽는 client는 턴마다 2를 쓴다. 동시 한 명 기준에서 받아들인 한계다.
 - 키 수는 주소의 수로만 묶인다. 하루 한 번 창이 빈 키를 지우고(`RateLimits.purge`, `limits`의 내부 `MemoryStorage.locks`를 쓰므로 판을 올릴 때 확인), 재시작하면 모두 사라진다.
 - `/account`의 GET·DELETE와 `/api/v1`의 읽기는 따로 한도를 두지 않는다(`/api/v1`은 `bearer`가 덮는다).
@@ -537,6 +537,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 |---|---|---|
 | `/api/v1/*` | 승인된(`patient` 역할) 환자의 API 키. 승인된 적 없는 사용자는 키를 만들 수 없어 401 | 주인의 문진만. 남의 것은 404 |
 | `/account/*` | 승인된 환자의 웹 세션. 상태 변경은 CSRF 토큰 | 자기 API 키만. 남의 것은 404 |
+| `/auth/session` | 저장된 웹 세션(승인·수명 무관) | 그 세션의 CSRF 토큰 |
 | `/auth/logout` | 저장된 웹 세션(승인 여부 무관) + CSRF | 그 세션 |
 | `/auth/login`, `/auth/callback` | 누구나 | 없음 |
 | `/healthz`, `/readyz` | 누구나. `/readyz`는 7단계에서 밖에서 막는다 | 상태만 |
@@ -545,7 +546,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 
 칸 단위 규칙(쓰기는 요청 모델의 칸, 읽기는 응답 모델의 칸뿐이다):
 - 쓰기: 턴의 `utterance`, API 키의 `label`. 문진 상태, 소유자, 저장 값은 환자가 직접 쓰지 못한다.
-- 읽기: 문진 요약(id, 상태, 문진표 제목·판, 마지막 상담원 말, 시각), 문진표 페이지(문항 id·문장·적용 여부, 칸의 key·값·표시·빈칸 사유, 상담원 말 없음), 대화(seq, 환자 말, 상담원 말, 시각), API 키(client id, 이름, 시각; 비밀값은 발급 응답 한 번), `/account/session`(CSRF 토큰).
+- 읽기: 문진 요약(id, 상태, 문진표 제목·판, 마지막 상담원 말, 시각), 문진표 페이지(문항 id·문장·적용 여부, 칸의 key·값·표시·빈칸 사유, 상담원 말 없음), 대화(seq, 환자 말, 상담원 말, 시각), API 키(client id, 이름, 시각; 비밀값은 발급 응답 한 번), `/account/session`과 `/auth/session`(CSRF 토큰).
 - 내보내지 않음: 모델 입력·출력, 모델 오류 기록, 소유자 `sub`, 토큰, 내부 상태.
 
 ## 부록 G. 암호 키 정책과 목록 (11.1.1, 11.1.2)
