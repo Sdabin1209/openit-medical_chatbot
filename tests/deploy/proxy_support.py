@@ -68,18 +68,21 @@ class Answer:
 
 
 class _ToLoopback(httpx.HTTPTransport):
-    """Send each request to the published loopback port of the port it names, keeping the
-    name for TLS and `Host`. The client still sees the request it made."""
+    """Send each request to the published port of the port it names on `host` (loopback),
+    keeping the name for TLS and `Host`. The client still sees the request it made."""
 
-    def __init__(self, ports: Mapping[int, int], context: ssl.SSLContext) -> None:
+    def __init__(
+        self, ports: Mapping[int, int], context: ssl.SSLContext, host: str = "127.0.0.1"
+    ) -> None:
         super().__init__(verify=context, http2=False)
         self._ports = ports
+        self._host = host
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         port = request.url.port or (443 if request.url.scheme == "https" else 80)
         sent = httpx.Request(
             request.method,
-            request.url.copy_with(host="127.0.0.1", port=self._ports[port]),
+            request.url.copy_with(host=self._host, port=self._ports[port]),
             headers=request.headers,
             stream=request.stream,
             extensions={**request.extensions, "sni_hostname": request.url.host},
@@ -176,15 +179,16 @@ class Operator:
         roles: Sequence[str] = (),
         admin: bool = False,
         otp_secret: str | None = None,
+        password: str = PASSWORD,
     ) -> str:
-        """An enabled user with `PASSWORD`; its id. `admin` puts it in openit-admins."""
+        """An enabled user with `password`; its id. `admin` puts it in openit-admins."""
         created = self.request(
             "POST",
             f"{realm}/users",
             json={
                 "username": username,
                 "enabled": True,
-                "credentials": user_credentials(PASSWORD, otp_secret),
+                "credentials": user_credentials(password, otp_secret),
             },
         )
         user_id = created.headers["location"].rsplit("/", 1)[1]
@@ -196,8 +200,12 @@ class Operator:
             self.request("PUT", f"{realm}/users/{user_id}/groups/{group['id']}")
         return user_id
 
-    def patient(self, username: str, *, otp_secret: str | None = None) -> str:
-        return self.make_user(username, roles=(PATIENT_ROLE,), otp_secret=otp_secret)
+    def patient(
+        self, username: str, *, otp_secret: str | None = None, password: str = PASSWORD
+    ) -> str:
+        return self.make_user(
+            username, roles=(PATIENT_ROLE,), otp_secret=otp_secret, password=password
+        )
 
     def credential_types(self, user_id: str) -> list[str]:
         return sorted(c["type"] for c in self.get(f"{REALM}/users/{user_id}/credentials"))
@@ -219,13 +227,13 @@ def follow(client: httpx.Client, response: httpx.Response, stop_at: str) -> http
     return response
 
 
-def web_login(client: httpx.Client, username: str) -> None:
+def web_login(client: httpx.Client, username: str, password: str = PASSWORD) -> None:
     """The app's web login, through Keycloak's form, leaving the session cookie."""
     start = client.get(f"{APP}/auth/login")
     assert start.status_code == 302, start.text
     page = client.get(start.headers["location"])
     assert page.status_code == 200, page.text
-    sent = submit(client, page, "kc-form-login", {"username": username, "password": PASSWORD})
+    sent = submit(client, page, "kc-form-login", {"username": username, "password": password})
     landed = follow(client, sent, f"{APP}/auth/callback")
     assert landed.is_redirect, landed.text
     done = client.get(landed.headers["location"])
