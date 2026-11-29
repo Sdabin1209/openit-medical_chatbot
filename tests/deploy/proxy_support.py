@@ -9,7 +9,7 @@ real ports. `Proxy.raw` sends a path exactly as written, which httpx would tidy.
 service account. The logins drive Keycloak's own forms.
 
 `browsers_on` starts browsers that reach the proxy by its real names and ports; the
-`page_*` helpers drive the login form and the admin console in them.
+`page_*` helpers drive the login and registration forms and the admin console in them.
 """
 
 import http.client
@@ -284,6 +284,23 @@ async def page_sign_in(page: Page, username: str, password: str = PASSWORD) -> N
     await page.click("#kc-login")
 
 
+async def page_register(page: Page, username: str, password: str = PASSWORD) -> None:
+    """Fill and send the registration form, which the login page links to."""
+    await expect(page.locator("#password-confirm")).to_be_visible()
+    for selector, text in (
+        ("#username", username),
+        ("#password", password),
+        ("#password-confirm", password),
+        ("#email", f"{username}@example.test"),
+        ("#firstName", "길동"),
+        ("#lastName", "홍"),
+    ):
+        box = page.locator(selector)
+        if await box.count():  # Which the realm's user profile shows.
+            await box.fill(text)
+    await page.locator('#kc-register-form [type="submit"]').click()
+
+
 async def page_open(page: Page, test_id: str, path: str) -> None:
     """Click in the admin console, and wait for it to read `path`."""
     async with page.expect_response(lambda r: path in r.url):
@@ -295,3 +312,15 @@ async def page_open_user(page: Page, username: str) -> None:
     await page.locator("tbody a", has_text=username).click()
     await expect(page.get_by_test_id("view-header")).to_contain_text(username)
     await page.wait_for_load_state("networkidle")
+
+
+async def page_approve(page: Page, user_id: str) -> None:
+    """On the page of the user `user_id` in the admin console: give the patient role."""
+    await page_open(page, "role-mapping-tab", f"/users/{user_id}/role-mappings")
+    await page.get_by_test_id("add-role-mapping-button").click()
+    await page_open(page, "roles-role", "/role-mappings/realm/available")
+    row = page.get_by_role("dialog").locator("tbody tr", has_text=PATIENT_ROLE)
+    await row.get_by_role("checkbox").check()
+    async with page.expect_response(lambda r: r.request.method == "POST") as assigned:
+        await page.get_by_test_id("assign").click()
+    assert (await assigned.value).status == 204

@@ -19,6 +19,8 @@ import pytest
 from tests.deploy.compose_support import (
     AUTH_DOMAIN,
     DOMAIN,
+    LONG_RUNNING,
+    ONE_SHOT,
     REQUIRED,
     ROOT,
     SECRET_NAMES,
@@ -35,8 +37,6 @@ from tests.support.keycloak import (
 
 pytestmark = pytest.mark.integration
 
-ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master", "models-fetch")
-LONG_RUNNING = ("postgres", "keycloak", "app", "proxy", "vllm-a", "vllm-b")
 # Which install secrets each service is given (ASVS 13.2.2): its own and no other.
 SECRETS_OF = {
     "postgres": {

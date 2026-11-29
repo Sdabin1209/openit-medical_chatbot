@@ -40,12 +40,12 @@ from tests.deploy.proxy_support import (
     APP,
     AUTH,
     MASTER,
-    PASSWORD,
     REALM_URL,
     Operator,
     Proxy,
     browsers_on,
     page_open,
+    page_register,
     page_sign_in,
 )
 from tests.support.browser import BROWSERS
@@ -194,18 +194,7 @@ async def _patient(watch: Watch) -> None:
     await page.locator("#kc-registration a").click()
     await expect(page.locator("#password-confirm")).to_be_visible()
     await watch.screen("registration")
-    for selector, text in (
-        ("#username", username),
-        ("#password", PASSWORD),
-        ("#password-confirm", PASSWORD),
-        ("#email", f"{username}@example.test"),
-        ("#firstName", "길동"),
-        ("#lastName", "홍"),
-    ):
-        box = page.locator(selector)
-        if await box.count():  # Which the realm's user profile shows.
-            await box.fill(text)
-    await page.locator('#kc-register-form [type="submit"]').click()
+    await page_register(page, username)
 
     await expect(page.get_by_role("heading", name="개인 정보", exact=True)).to_be_visible()
     await watch.screen("account")

@@ -36,6 +36,7 @@ from tests.deploy.proxy_support import (
     Proxy,
     account_token,
     browsers_on,
+    page_approve,
     page_open,
     page_open_user,
     page_sign_in,
@@ -529,6 +530,40 @@ def test_a_control_character_in_an_auth_path_is_refused(proxy: Proxy, port: int,
     assert answer.status == 400 and answer.from_proxy, answer.body[:300]
 
 
+# "한글" as a browser sends it: its UTF-8 bytes, three of them in 0x80-0x9F, which a wider
+# idea of a control character would take for one.
+_KOREAN: Final = "%ED%95%9C%EA%B8%80"
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "path", "status"),
+    [
+        # The app's screen for any session id, and its API, which asks for a token.
+        (DOMAIN, 443, f"/sessions/{_KOREAN}", 200),
+        (DOMAIN, 443, f"/api/v1/sessions?q={_KOREAN}", 401),
+        (DOMAIN, 443, f"/sessions/{_KOREAN}?q={_KOREAN}", 200),
+        # Keycloak has no such page and no such client.
+        (AUTH_DOMAIN, 443, f"/realms/openit/{_KOREAN}", 404),
+        (AUTH_DOMAIN, 443, f"/realms/openit/protocol/openid-connect/auth?client_id={_KOREAN}", 400),
+        (AUTH_DOMAIN, 8443, f"/realms/openit/{_KOREAN}", 404),
+        (
+            AUTH_DOMAIN,
+            8443,
+            f"/realms/master/protocol/openid-connect/auth?client_id={_KOREAN}",
+            400,
+        ),
+    ],
+)
+def test_korean_text_is_not_taken_for_a_control_character(
+    proxy: Proxy, host: str, port: int, path: str, status: int
+) -> None:
+    """The control-character rule looks at the decoded path, where Korean is bytes above
+    0x7F. The service behind answers, not the proxy."""
+    answer = proxy.raw("GET", host, path, port=port)
+
+    assert answer.status == status and not answer.from_proxy, (answer.status, answer.body[:300])
+
+
 def test_liveness_is_open(proxy: Proxy) -> None:
     answer = proxy.raw("GET", DOMAIN, "/healthz")
     assert (answer.status, json.loads(answer.body)) == (200, {"status": "ok"})
@@ -912,14 +947,7 @@ async def test_an_openit_admin_works_in_the_console_from_outside(
 
         # Approve.
         await page_open_user(page, pending)
-        await page_open(page, "role-mapping-tab", f"/users/{pending_id}/role-mappings")
-        await page.get_by_test_id("add-role-mapping-button").click()
-        await page_open(page, "roles-role", "/role-mappings/realm/available")
-        row = page.get_by_role("dialog").locator("tbody tr", has_text="patient")
-        await row.get_by_role("checkbox").check()
-        async with page.expect_response(lambda r: r.request.method == "POST") as assigned:
-            await page.get_by_test_id("assign").click()
-        assert (await assigned.value).status == 204
+        await page_approve(page, pending_id)
         roles = operator.get(f"openit/users/{pending_id}/role-mappings/realm")
         assert "patient" in {role["name"] for role in roles}
 

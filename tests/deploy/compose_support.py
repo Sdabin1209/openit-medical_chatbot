@@ -4,7 +4,8 @@
 secrets, a self-signed certificate for the two test domains, a password list and a
 weights directory without weights) under a project name of its own. `up()` starts it;
 leaving the `with` block (or `down()`) removes its containers, networks, volumes and app
-image. proxy_support.py reaches its proxy.
+image. proxy_support.py reaches its proxy. `root` names a copy of the repository to run
+the install from, for a test that changes its files.
 
 The test override replaces the model servers with fake_vllm.py. Nothing the operator or
 the developer has set reaches compose: `OPENIT_*` and `COMPOSE_*` are taken out of the
@@ -61,6 +62,10 @@ REQUIRED = (
     "OPENIT_TLS_CERT_FILE",
     "OPENIT_TLS_KEY_FILE",
 )
+
+# compose.yaml's services, by kind.
+ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master", "models-fetch")
+LONG_RUNNING = ("postgres", "keycloak", "app", "proxy", "vllm-a", "vllm-b")
 
 _UP_TIMEOUT_S = 1200
 _WAIT_TIMEOUT_S = 600
@@ -160,6 +165,8 @@ class Bundle:
     values: dict[str, str]
     # Further override files a test adds, after the test override.
     extra_files: tuple[Path, ...] = ()
+    # The repository the compose files are read from: this one, or a test's copy of it.
+    root: Path = ROOT
 
     @property
     def env_file(self) -> Path:
@@ -183,9 +190,9 @@ class Bundle:
     ) -> subprocess.CompletedProcess[str]:
         """`docker compose` on this install. `override=False` is what the operator runs:
         compose.yaml alone."""
-        files = [COMPOSE_FILE]
+        files = [self.root / COMPOSE_FILE.relative_to(ROOT)]
         if override:
-            files += [TEST_OVERRIDE, *self.extra_files]
+            files += [self.root / TEST_OVERRIDE.relative_to(ROOT), *self.extra_files]
         command = ["docker", "compose", "--project-name", self.project]
         command += ["--env-file", str(self.env_file)]
         for file in files:
@@ -284,13 +291,14 @@ class Bundle:
         self.down()
 
 
-def bundle(tmp_path: Path, *, env: Mapping[str, str] | None = None) -> Bundle:
+def bundle(tmp_path: Path, *, env: Mapping[str, str] | None = None, root: Path = ROOT) -> Bundle:
     """A throwaway install in `tmp_path`, not started yet; `env` adds to or replaces the
     `.env` values. Use it as a context manager, which removes it again."""
     install = Bundle(
         project=f"openit-bundle-test-{uuid4().hex[:8]}",
         directory=tmp_path,
         values={**_default_values(tmp_path), **(env or {})},
+        root=root,
     )
     install.write_env(install.values)
     return install
