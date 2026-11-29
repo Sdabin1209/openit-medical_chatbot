@@ -11,7 +11,9 @@ class DatabaseSettings(BaseSettings):
     """What the operator commands need: the database and the model-error retention, which
     the app and `openit-admin errors purge` must agree on (ruling R20)."""
 
-    model_config = SettingsConfigDict(env_prefix="OPENIT_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="OPENIT_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     database_url: SecretStr = Field(min_length=1)
     model_error_retention_days: int = Field(default=180, ge=1)
@@ -42,10 +44,10 @@ class AppSettings(KeycloakSettings):
     vllm_api_key: SecretStr | None = None
     a_max_model_len: int = 5120
     b_max_model_len: int = 4096
-    after_first_token_seconds: float = Field(default=30.0, gt=0)
-    first_token_budget_seconds: float = Field(default=20.0, gt=0)
+    after_first_token_seconds: float = Field(default=30.0, gt=0, allow_inf_nan=False)
+    first_token_budget_seconds: float = Field(default=20.0, gt=0, allow_inf_nan=False)
     turn_concurrency: int = Field(default=1, ge=1)
-    stale_lock_seconds: float = 300.0  # must outlast both model budgets, see the validator
+    stale_lock_seconds: float = Field(default=300.0, allow_inf_nan=False)  # see the validator below
     # Accounts and security (phase 5 design §15.5). Secrets are SecretStr, so a repr or a
     # validation error never shows them.
     # The browser's Keycloak address, which `iss` is based on.
@@ -70,6 +72,18 @@ class AppSettings(KeycloakSettings):
     patient_role: str = "patient"
     # The built web app (`web/dist`); unset, the app serves the API only.
     web_dir: Path | None = None
+
+    @field_validator("vllm_api_key", mode="before")
+    @classmethod
+    def _model_key_clean(cls, value: object) -> object:
+        """An empty key (a blank `.env` or compose line) is no key. A key with whitespace
+        fails every call, and the client's error text would hold it, so it is refused here
+        without echoing it."""
+        if value == "":
+            return None
+        if isinstance(value, str) and any(char.isspace() for char in value):
+            raise ValueError("the model key must not contain whitespace")
+        return value
 
     @field_validator("stale_lock_seconds")
     @classmethod

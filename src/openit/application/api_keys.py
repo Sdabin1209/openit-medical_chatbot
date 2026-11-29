@@ -164,15 +164,8 @@ class ApiKeyService:
             listed = await self._key_clients()
             if listed is None:
                 return 0
-            if not listed:
-                # No key client exists, so there is nothing to remove. Silent only on a
-                # database without keys too; rows the provider does not know are a mismatch.
-                if await self._has_rows():
-                    _log.warning(
-                        "api key cleanup removed nothing",
-                        extra={"error_kind": "cleanup:no_known_client"},
-                    )
-                return 0
+            if not listed and not await self._has_rows():
+                return 0  # a fresh install: nothing to protect or remove, and no warning
             listed_ids = {client_id for client_id, _ in listed}
             if not await self._knows_a_client(listed_ids):
                 _log.warning(

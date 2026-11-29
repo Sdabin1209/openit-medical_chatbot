@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from openit.interfaces.settings import AppSettings, DatabaseSettings, problem_lines
+from openit.interfaces.settings import (
+    AppSettings,
+    DatabaseSettings,
+    KeycloakSettings,
+    problem_lines,
+)
 
 REQUIRED = {
     "OPENIT_DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
@@ -232,3 +237,62 @@ def test_database_settings_hide_the_password_and_bound_the_retention(
     with pytest.raises(ValidationError) as info:
         DatabaseSettings(_env_file=None)  # type: ignore[call-arg]
     assert problem_lines(info.value) == ["OPENIT_MODEL_ERROR_RETENTION_DAYS: invalid"]
+
+
+SECRET_VALUES = {
+    "OPENIT_DATABASE_URL": "postgresql+asyncpg://u:DB-PASSWORD-VALUE@h/db",
+    "OPENIT_WEB_CLIENT_SECRET": "web-secret-value",
+    "OPENIT_BACKEND_CLIENT_SECRET": "backend-secret-value",
+    "OPENIT_SESSION_SECRET": "session-secret-value",
+    "OPENIT_VLLM_API_KEY": "model-key-value",
+}
+
+
+def test_a_missing_setting_does_not_print_the_secrets_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key, value in {**REQUIRED, **SECRET_VALUES}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("OPENIT_VLLM_B_URL")
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    for text in (str(info.value), repr(info.value)):
+        for value in SECRET_VALUES.values():
+            assert value not in text
+    monkeypatch.setenv("OPENIT_VLLM_B_URL", "http://b/v1")
+    monkeypatch.delenv("OPENIT_KEYCLOAK_INTERNAL_URL")
+    with pytest.raises(ValidationError) as info:
+        KeycloakSettings(_env_file=None)  # type: ignore[call-arg]
+    for value in SECRET_VALUES.values():
+        assert value not in str(info.value)
+
+
+def test_an_empty_model_key_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _load(monkeypatch, OPENIT_VLLM_API_KEY="").vllm_api_key is None
+
+
+@pytest.mark.parametrize("key", [" zq9", "zq9 ", "zq9\n", "zq 9", "\tzq9"])
+def test_a_model_key_with_whitespace_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    with pytest.raises(ValidationError) as info:
+        _load(monkeypatch, OPENIT_VLLM_API_KEY=key)
+    assert problem_lines(info.value) == ["OPENIT_VLLM_API_KEY: invalid"]
+    assert "zq" not in str(info.value)
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "OPENIT_STALE_LOCK_SECONDS",
+        "OPENIT_FIRST_TOKEN_BUDGET_SECONDS",
+        "OPENIT_AFTER_FIRST_TOKEN_SECONDS",
+    ],
+)
+def test_nan_and_infinity_are_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    with pytest.raises(ValidationError) as info:
+        _load(monkeypatch, **{name: value})
+    assert problem_lines(info.value) == [f"{name}: invalid"]
