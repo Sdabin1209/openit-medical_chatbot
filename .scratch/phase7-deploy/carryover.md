@@ -185,7 +185,7 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 
 - Fill `.env` from `deploy/openit.env.example` (mode 0600), every secret a new random value of letters and digits.
 - Plain Linux needs **Docker Engine 28 or later** (before it, hosts on the same network reach ports published on 127.0.0.1, so 8443 would be open beyond the server). Docker Desktop with WSL integration was checked to open 127.0.0.1 only.
-- **Compose version:** the bundle has only run on Docker Desktop's Compose 2.40.3 with Engine 28.5.1. No lower bound was found or tested. Either require 2.40.3 or later, or test an older one before naming it.
+- **Compose version:** before the GPU run the bundle had only run on Docker Desktop's Compose 2.40.3 with Engine 28.5.1. No lower bound was found or tested. Either require 2.40.3 or later, or test an older one before naming it. The GPU run (2026-11-30) ran the bundle on Compose v5.7.1 with Engine 29.9.3. The test-only GPU override needs Compose 2.24.4 or later for `!override` (its header says where that comes from); the bundle itself still has no tested lower bound.
 - `OPENIT_ADDRESS_LIMITS`: `on` on plain Linux, `off` on Docker Desktop (ADR 0014), and what `off` leaves open.
 - The TLS certificate: publicly trusted, both names; after renewing it, run the update command (ASVS 12.2.2).
 - **Certificate renewal:** port 80 serves only the screens' redirects, so an HTTP-01 challenge cannot pass through the proxy. Use DNS-01, or the ACME client's standalone mode with hooks that stop the proxy before and start it after. `docker compose up -d --no-deps --force-recreate proxy` takes up a new certificate without reloading the models (untested, like the update command's, below).
@@ -210,19 +210,31 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 
 ### GPU-server checklist (requirements §12; the user opens the server)
 
-Run on 2026-11-30 on a rented RTX A6000 48 GB with the shares at 0.225 (= 0.45 of 24 GB); results in `docs/research/gpu-real-model-e2e.md`.
+Run on 2026-11-30 (about 06:40-07:20 KST) on a rented RTX A6000 reporting 49,140 MiB, with the shares at 0.225 (the 0.45 of a card reporting about 24,564 MiB); results in `docs/research/gpu-real-model-e2e.md`. The instance was terminated after the run through the provider API (2026-11-30 07:22 KST). The patient in the visit was played by an AI agent; every utterance quoted is synthetic.
 
 - ~~vLLM 0.34.0 with these flags~~ DONE: both servers started with the bundle's arguments.
-- ~~Both servers at 0.45 of 24 GB~~ DONE as 0.225 of 48 GB: about 10.0-10.7 GB each, KV cache 20,992-25,600 tokens per server. A real 24 GB card was not used; about 3 GB stays free there, so nothing else may hold GPU memory.
+- ~~Both servers' arguments with a memory share each~~ DONE as 0.225 of a 49,140 MiB card: 9,982 MiB each at the first start, 10,632-10,702 MiB after the recreation; KV cache 20,992 tokens per server at the first start and 25,600 after the recreation (it varies between starts).
+- A real 24 GB start and its KV cache: open. The 24 GB figures are an estimate that holds for a card reporting about 24,564 MiB (about 3 GB left free, so nothing else may hold GPU memory); a card sold as 24 GB that reports less gets less per server at 0.45. Before relying on 0.45, check `nvidia-smi --query-gpu=memory.total --format=csv` on the server, and read `GPU KV cache size` in the first start's log.
 - ~~The private-repository download and the offline start after it~~ DONE: 210 s for both folders, then offline start.
 - ~~B's real wait-then-serve~~ DONE.
 - ~~`shm_size: 2gb` on a GPU~~ DONE (both servers, the visit and the real-model test). The GPU-missing start is still untested.
-- ~~vLLM refuses `/v1` without the key; no request content in its log~~ DONE: 401 without or with a wrong key; no patient text in any service's log after the visit.
+- ~~vLLM refuses `/v1` without the key; no request content in its log~~ DONE: 401 without or with a wrong key, on both servers. After the visit, the app, proxy and Keycloak containers that served it had no line with the visit's patient words. The vLLM containers had been recreated before that search, so their check covers only the real-model test and one later `start` (no request content; one access line per request). A whole visit against vLLM's log is not checked.
 - ~~The GPU smoke test~~ DONE: `test_models.py::test_model_a_serves_the_local_weights_on_this_gpu` passed on the server (144 s).
 - ~~The e2e overall time limit~~ DONE (`tests/e2e/test_real_vllm.py`, `OPENIT_E2E_TIMEOUT_SECONDS`, default 180).
 - R12 interference (answers kept on an item that became disabled, Q79): not exercised; in the visit the disabled item had no stored answer yet.
-- Model behaviour seen in the visit (corrections of earlier answers not applied, a CORRECT on the wrong field): a training-data matter, recorded in the research note.
+- Model behaviour seen in the visit (corrections of earlier answers not applied, a CORRECT on the wrong field): a training-data matter, recorded in the research note from A's raw output (seq 23-25: A never sent the Q4_1 corrections; its one CORRECT went to Q5.answer).
 - Two or more patients at once on the real models: not run.
+
+### gpu-e2e deferred (minor findings of the run's reviews)
+
+- `tools/real_visit.py` imports test helpers (`tests.deploy.proxy_support`, its private `_ToLoopback`): the tool needs the dev dependencies, and the helpers' `assert`s vanish under `python -O`.
+- `setup` is not rerunnable: once it has made the user, a second run fails; use a new username.
+- An event's time is that of its terminator (blank) line, not of its first line.
+- `_asked` returns an empty question text silently when the current item is not in the page's items.
+- The key test (`tests/e2e/test_real_vllm_key.py`) checks the module constant, not the key the clients send.
+- `setup` has no offline test.
+- R12 not exercised (above).
+- Two or more patients at once not run (above).
 
 ### Not tested in part 2
 
