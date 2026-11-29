@@ -40,7 +40,7 @@ async def test_each_screen_path_answers_the_index(api: ApiSetup, dist: Path, pat
 
     assert response.status_code == 200
     assert response.text == INDEX
-    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
     assert response.headers["cache-control"] == "no-store"
 
@@ -51,6 +51,7 @@ async def test_an_asset_is_cached_for_good(api: ApiSetup, dist: Path) -> None:
 
     assert response.status_code == 200
     assert response.text == "console.log(1)"
+    assert response.headers["content-type"] == "text/javascript; charset=utf-8"
     assert response.headers["cache-control"] == IMMUTABLE
 
 

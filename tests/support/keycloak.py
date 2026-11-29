@@ -1,4 +1,5 @@
-"""A throwaway Keycloak with the deploy realm imported: one container per session.
+"""A throwaway Keycloak with the deploy realm imported: one container per session
+(`keycloak`), or one of the caller's own (`running_keycloak`).
 
 The realm is deploy/keycloak/openit-realm.json with its install-time values set to test
 values, and the common-password list is mounted where `passwordBlacklist` reads it.
@@ -18,6 +19,7 @@ import secrets
 import struct
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -172,15 +174,20 @@ class KeycloakRealm:
         return body
 
 
-def _container(web_secret: str, backend_secret: str) -> KeycloakContainer:
-    return (
+def _container(
+    web_secret: str, backend_secret: str, public_base_url: str, env: Mapping[str, str]
+) -> KeycloakContainer:
+    container = (
         KeycloakContainer(os.environ.get(IMAGE_ENV, DEFAULT_IMAGE))
         .with_realm_import_file(str(REALM_FILE))
         .with_volume_mapping(PASSWORD_LIST, PASSWORD_LIST_IN_CONTAINER, "ro")
-        .with_env("OPENIT_PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+        .with_env("OPENIT_PUBLIC_BASE_URL", public_base_url)
         .with_env("OPENIT_WEB_CLIENT_SECRET", web_secret)
         .with_env("OPENIT_BACKEND_CLIENT_SECRET", backend_secret)
     )
+    for name, value in env.items():
+        container.with_env(name, value)
+    return container
 
 
 def _start(container: KeycloakContainer) -> None:
@@ -216,14 +223,16 @@ def _add_test_client(admin: KeycloakAdmin) -> None:
     admin.add_client_default_client_scope(client_uuid, scope["id"], {})
 
 
-@pytest.fixture(scope="session")
-def keycloak() -> Iterator[KeycloakRealm]:
-    unreachable = docker_unreachable()
-    if unreachable is not None:
-        pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
+@contextmanager
+def running_keycloak(
+    public_base_url: str = PUBLIC_BASE_URL, env: Mapping[str, str] | None = None
+) -> Iterator[KeycloakRealm]:
+    """A Keycloak with the deploy realm, removed on exit. `public_base_url` is the app's
+    address, where the realm sends the browser after a login; `env` adds container
+    settings (`KC_*`)."""
     web_secret = secrets.token_urlsafe(32)
     backend_secret = secrets.token_urlsafe(32)
-    container = _container(web_secret, backend_secret)
+    container = _container(web_secret, backend_secret, public_base_url, env or {})
     try:
         _start(container)
         admin = container.get_client(realm_name=REALM, user_realm_name="master")
@@ -236,6 +245,15 @@ def keycloak() -> Iterator[KeycloakRealm]:
         )
     finally:
         container.stop()
+
+
+@pytest.fixture(scope="session")
+def keycloak() -> Iterator[KeycloakRealm]:
+    unreachable = docker_unreachable()
+    if unreachable is not None:
+        pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
+    with running_keycloak() as realm:
+        yield realm
 
 
 @pytest.fixture(scope="session")

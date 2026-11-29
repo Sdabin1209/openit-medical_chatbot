@@ -25,9 +25,20 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
 - No response buffering for `text/event-stream`, and forward client disconnects to the app.
 - A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
-- HSTS (one year, subdomains) and the security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy`, CSP `frame-ancestors 'none'`, and `sandbox` or a `Sec-Fetch-*` rule for API responses (3.2.1, 3.4.x).
+- HSTS (one year, subdomains). Since phase 6 the app sends `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response of its own (`interfaces/api/security_headers.py`), so **nginx adds no second CSP** (two policies both apply, and a stricter or looser copy drifts) and does not repeat the other two on the app host. Still open for the proxy: `sandbox` or a `Sec-Fetch-*` rule for API responses (3.2.1), and what Keycloak's host needs beyond Keycloak's own headers (3.4.x).
+- **Keep the app's caching:** `/assets/*` (content-hashed names) answers `public, max-age=31536000, immutable`; everything else `no-store`. The proxy passes both through, overrides neither, and keeps no response cache of its own.
 - Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.
 - TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x). nginx: name `ssl_protocols` and `ssl_ciphers`.
+
+## Web screens (phase 6)
+
+- **`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.
+- **Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.
+- **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1).
+- **`OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`** (`api_key_issue_max_session_minutes`, default 10): how recent a web login must be to issue an API key (ASVS 7.5.1). Put it in the settings sample and the install document; bound it to a positive number.
+- **Korean screens stop at the `openit` realm** (Q39). The `master` realm and its admin console stay English: the realm file does not configure them. Say so in the install document, or turn internationalization on for `master` at install. The account console of `openit` is Korean except these strings of Keycloak 26.8.2 (checked 2026-11-29): the page title "Account Management", the client name "Account Console" (device activity and applications pages; a realm setting could rename the client), and the accessible names "navigation", "Global", "credential list", "device-sessions-content" and "Details". The realm's `displayName` "openit" heads the login pages.
+- **Keycloak accessibility findings** (axe, 26.8.2, not fixed by us): the account console's language picker (`label-content-name-mismatch`) and its row menu button on a phone (`button-name`). `tests/browser/test_web_flow.py` lists them as known; recheck on a Keycloak upgrade.
+- **Browser tests** need `web/node_modules` (they build `web/dist`) and the Playwright image; the server inside it downloads `playwright` with `npx` at each session, so they need network.
 
 ## The model servers (ASVS item 12, Q87)
 

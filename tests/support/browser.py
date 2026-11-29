@@ -101,14 +101,22 @@ def _self_signed(directory: Path) -> tuple[Path, Path]:
     return key_file, cert_file
 
 
-@contextmanager
-def served(app: FastAPI) -> Iterator[str]:
-    """Serve `app` over https (self-signed) with its lifespan on a free loopback port and
-    yield its base URL. WebKit keeps no Secure cookie over plain http://localhost, so
-    every engine gets https; contexts must ignore certificate errors (`new_context`)."""
+def free_port() -> int:
+    """A loopback port nothing listens on right now."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+        port: int = probe.getsockname()[1]
+    return port
+
+
+@contextmanager
+def served(app: FastAPI, port: int | None = None) -> Iterator[str]:
+    """Serve `app` over https (self-signed) with its lifespan on `port` (by default a free
+    one) of the loopback and yield its base URL. WebKit keeps no Secure cookie over plain
+    http://localhost, so every engine gets https; contexts must ignore certificate errors
+    (`new_context`)."""
+    if port is None:
+        port = free_port()
     with TemporaryDirectory() as directory:
         key_file, cert_file = _self_signed(Path(directory))
         server = uvicorn.Server(
