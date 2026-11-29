@@ -1,0 +1,404 @@
+# The install. Fill one settings file (copy deploy/openit.env.example to .env here, mode
+# 0600), then start or update with
+#
+#   docker compose up -d --build --force-recreate
+#
+# Design: docs/superpowers/specs/2026-11-29-phase7b-compose-bundle-design.md.
+#
+# - Each service is given only the variables it needs, by name: no `env_file` of the
+#   whole settings file. `${NAME:?...}` stops compose before it creates anything; a name
+#   with no value under `environment:` is passed through only when it is set.
+# - Only the proxy publishes ports: 80 and 443, and 8443 on 127.0.0.1 for the server
+#   itself. It and models-fetch alone are on networks that lead outside; models-fetch
+#   goes out to Hugging Face only (ASVS 13.2.4, 13.2.5).
+# - Files mounted from deploy/ must be world-readable: the containers have users of
+#   their own.
+
+name: openit-intake
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-service: &service
+  restart: unless-stopped
+  logging: *logging
+
+x-one-shot: &one-shot
+  # Runs to its end on every `up`; what depends on it waits for success.
+  restart: "no"
+  logging: *logging
+
+x-keycloak-image: &keycloak-image quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+
+# The app image, built from the Dockerfile here by `app`, also runs the migrations.
+x-app-image: &app-image ${COMPOSE_PROJECT_NAME}-app
+
+# vLLM 0.34.0 (docs/research/compose-bundle.md section 2).
+x-vllm-image: &vllm-image vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+
+# The two weight folders under /models: in the volume `models`, or in OPENIT_MODELS_DIR.
+x-weights: &weights ${OPENIT_MODELS_DIR:-models}:/models:ro
+
+# What the two model servers share. They serve local folders and reach nothing outside.
+x-vllm: &vllm
+  restart: unless-stopped
+  logging: *logging
+  image: *vllm-image
+  # vLLM's processes talk through shared memory; Docker's default is 64 MB.
+  shm_size: 2gb
+  environment:
+    # vLLM's --api-key, read from here: not on a command line, and not in its log.
+    VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
+    HF_HUB_OFFLINE: "1"
+    VLLM_NO_USAGE_STATS: "1"
+  # One GPU for both: each takes its share of the memory (--gpu-memory-utilization).
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+  healthcheck:
+    # Ready when /v1/models answers to the key; /health answers without it.
+    test:
+      - CMD
+      - python3
+      - -I
+      - -c
+      - "import os,urllib.request as u;u.urlopen(u.Request('http://127.0.0.1:8000/v1/models',headers={'Authorization':'Bearer '+os.environ['VLLM_API_KEY']}),timeout=5)"
+    interval: 15s
+    timeout: 10s
+    retries: 3
+    # Loading takes minutes; model B also waits for model A.
+    start_period: ${OPENIT_VLLM_START_PERIOD:-30m}
+  stop_grace_period: 30s
+  depends_on:
+    models-fetch:
+      condition: service_completed_successfully
+  networks: [internal]
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_PASSWORD: ${OPENIT_POSTGRES_PASSWORD:?the PostgreSQL administrator password}
+      OPENIT_APP_DB_PASSWORD: ${OPENIT_APP_DB_PASSWORD:?the app's database password}
+      OPENIT_KEYCLOAK_DB_PASSWORD: ${OPENIT_KEYCLOAK_DB_PASSWORD:?Keycloak's database password}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/openit.sh:ro
+    healthcheck:
+      # Two checks. Over TCP, because the server that runs the init script listens on its
+      # socket only. And what the script's last statement leaves: after a failed first
+      # start the restarted server skips the script and serves with nothing, or part, of
+      # it, and must never count as healthy (deploy/openit.env.example says how to recover).
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U postgres &&
+          psql -U postgres -d postgres -tAc "SELECT NOT has_database_privilege('public', datname, 'CONNECT')
+          FROM pg_database WHERE datname = 'keycloak'" | grep -qx t
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    stop_grace_period: 30s
+    networks: [internal]
+
+  db-upgrade:
+    <<: *one-shot
+    image: *app-image
+    # Built by `app`; never looked for in a registry.
+    pull_policy: never
+    command: ["openit-admin", "db", "upgrade"]
+    environment:
+      OPENIT_DATABASE_URL: postgresql+asyncpg://openit:${OPENIT_APP_DB_PASSWORD:?the app's database password}@postgres:5432/openit
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+
+  keycloak:
+    <<: *service
+    image: *keycloak-image
+    # Refuses to start without a password list, then runs kc.sh with the command.
+    entrypoint: ["/bin/bash", "/opt/openit/start-keycloak.sh"]
+    command: ["start"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${OPENIT_KEYCLOAK_DB_PASSWORD:?Keycloak's database password}
+      # The public address on 443; the master realm gets its own (keycloak-master).
+      KC_HOSTNAME: https://${OPENIT_AUTH_DOMAIN:?the login server's domain name}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      # The proxy's address on `edge`: forwarded headers from anyone else are ignored.
+      KC_PROXY_TRUSTED_ADDRESSES: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
+      KC_HEALTH_ENABLED: "true"
+      # With metrics on, /health/ready also checks the database. Both are on port 9000,
+      # which nothing publishes or proxies.
+      KC_METRICS_ENABLED: "true"
+      # The master realm's service account, made at the first start only. Changing the
+      # secret here later does not change it in Keycloak.
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: openit-config
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
+    volumes:
+      - ./deploy/keycloak/start-keycloak.sh:/opt/openit/start-keycloak.sh:ro
+      # The realm's password policy reads it, so it must be there before the realm.
+      - type: bind
+        source: ${OPENIT_PASSWORD_LIST:?the file of refused passwords}
+        target: /opt/keycloak/data/password-blacklists/openit-common-passwords.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # The image has no curl or wget. Port 9000 is the management interface.
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 30s
+    networks: [internal, edge]
+
+  # The realm, applied from deploy/keycloak/openit-realm.json on every install and update.
+  keycloak-config:
+    <<: *one-shot
+    image: adorsys/keycloak-config-cli:6.6.0-26.8.1@sha256:1fafe0823820981c5d33d0e7682a27a817f4a178ab6933387a5c2fca366f92f2
+    env_file: deploy/keycloak/config-cli.settings
+    environment:
+      KEYCLOAK_CLIENTSECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
+      OPENIT_PUBLIC_BASE_URL: https://${OPENIT_DOMAIN:?the service's domain name}
+      OPENIT_WEB_CLIENT_SECRET: ${OPENIT_WEB_CLIENT_SECRET:?the web client's secret}
+      OPENIT_BACKEND_CLIENT_SECRET: ${OPENIT_BACKEND_CLIENT_SECRET:?the backend client's secret}
+    volumes:
+      # Only this file: config-cli applies everything in /config.
+      - ./deploy/keycloak/openit-realm.json:/config/openit-realm.json:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    networks: [internal]
+
+  # The master realm's public address, which config-cli cannot set, its content policy
+  # and its events (see the script).
+  keycloak-master:
+    <<: *one-shot
+    image: *keycloak-image
+    entrypoint: ["/bin/sh", "/opt/openit/set-master-url.sh"]
+    environment:
+      OPENIT_AUTH_DOMAIN: ${OPENIT_AUTH_DOMAIN:?the login server's domain name}
+      KC_CLI_CLIENT_SECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
+    volumes:
+      - ./deploy/keycloak/set-master-url.sh:/opt/openit/set-master-url.sh:ro
+    depends_on:
+      keycloak-config:
+        condition: service_completed_successfully
+    networks: [internal]
+
+  # One process, no replicas (ADR 0004). It does not wait for the model servers: without
+  # them only turns fail.
+  app:
+    <<: *service
+    image: *app-image
+    build: .
+    environment:
+      OPENIT_DATABASE_URL: postgresql+asyncpg://openit:${OPENIT_APP_DB_PASSWORD:?the app's database password}@postgres:5432/openit
+      OPENIT_PUBLIC_BASE_URL: https://${OPENIT_DOMAIN:?the service's domain name}
+      OPENIT_KEYCLOAK_PUBLIC_URL: https://${OPENIT_AUTH_DOMAIN:?the login server's domain name}
+      OPENIT_KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      OPENIT_WEB_CLIENT_SECRET: ${OPENIT_WEB_CLIENT_SECRET:?the web client's secret}
+      OPENIT_BACKEND_CLIENT_SECRET: ${OPENIT_BACKEND_CLIENT_SECRET:?the backend client's secret}
+      OPENIT_SESSION_SECRET: ${OPENIT_SESSION_SECRET:?the secret that signs the login cookie}
+      OPENIT_ADDRESS_LIMITS: ${OPENIT_ADDRESS_LIMITS:?on or off}
+      # The proxy's address on `edge`, the only one whose forwarded headers are believed.
+      OPENIT_FORWARDED_ALLOW_IPS: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
+      OPENIT_VLLM_A_URL: http://vllm-a:8000/v1
+      OPENIT_VLLM_B_URL: http://vllm-b:8000/v1
+      OPENIT_VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
+      OPENIT_A_MAX_MODEL_LEN: ${OPENIT_A_MAX_MODEL_LEN:-5120}
+      OPENIT_B_MAX_MODEL_LEN: ${OPENIT_B_MAX_MODEL_LEN:-4096}
+      # Keep stop_grace_period (below) larger than this.
+      OPENIT_SHUTDOWN_GRACE_SECONDS: ${OPENIT_SHUTDOWN_GRACE_SECONDS:-70}
+      OPENIT_TURN_CONCURRENCY:
+      OPENIT_FIRST_TOKEN_BUDGET_SECONDS:
+      OPENIT_AFTER_FIRST_TOKEN_SECONDS:
+      OPENIT_STALE_LOCK_SECONDS:
+      OPENIT_SESSION_IDLE_MINUTES:
+      OPENIT_SESSION_MAX_HOURS:
+      OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES:
+      OPENIT_MODEL_ERROR_RETENTION_DAYS:
+    stop_grace_period: ${OPENIT_STOP_GRACE_PERIOD:-90s}
+    depends_on:
+      db-upgrade:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      keycloak-master:
+        condition: service_completed_successfully
+    networks: [internal, edge]
+
+  # The weights: downloaded from Hugging Face into the volume `models`, unless they are on
+  # this computer already (deploy/models/fetch.py). Only this service has the token.
+  # It and the model servers start after the rest: when a service fails, Compose starts
+  # none of those still waiting, and a failed download or GPU must not keep the login and
+  # the app from starting.
+  models-fetch:
+    <<: *one-shot
+    image: *vllm-image
+    # So a stop ends a long download: Python as the first process would ignore it.
+    init: true
+    entrypoint: ["python3", "-I", "/opt/openit/fetch.py"]
+    environment:
+      OPENIT_HF_REPO:
+      OPENIT_HF_REVISION:
+      OPENIT_HF_TOKEN:
+      OPENIT_MODELS_DIR:
+      OPENIT_A_MODEL_FOLDER: ${OPENIT_A_MODEL_FOLDER:-merged_A_1118_w4a16}
+      OPENIT_B_MODEL_FOLDER: ${OPENIT_B_MODEL_FOLDER:-merged_B_1118_w4a16}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ./deploy/models/fetch.py:/opt/openit/fetch.py:ro
+      - models:/download
+      - *weights
+    depends_on:
+      proxy:
+        condition: service_started
+    networks: [download]
+
+  # Model A (interpreter) and model B (counselor). The app does not wait for them.
+  vllm-a:
+    <<: *vllm
+    command:
+      - /models/${OPENIT_A_MODEL_FOLDER:-merged_A_1118_w4a16}
+      - --served-model-name
+      - openit-a
+      - --max-model-len
+      - ${OPENIT_A_MAX_MODEL_LEN:-5120}
+      - --gpu-memory-utilization
+      - ${OPENIT_VLLM_GPU_MEMORY_UTILIZATION:-0.45}
+      - --structured-outputs-config.backend
+      - xgrammar
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    volumes:
+      - *weights
+      - vllm-cache:/root/.cache/vllm
+
+  vllm-b:
+    <<: *vllm
+    # Starts `vllm serve` once model A answers (deploy/vllm/wait_for.py).
+    entrypoint:
+      - python3
+      - -I
+      - /opt/openit/wait_for.py
+      - http://vllm-a:8000/v1/models
+      - vllm
+      - serve
+    command:
+      - /models/${OPENIT_B_MODEL_FOLDER:-merged_B_1118_w4a16}
+      - --served-model-name
+      - openit-b
+      - --max-model-len
+      - ${OPENIT_B_MAX_MODEL_LEN:-4096}
+      - --gpu-memory-utilization
+      - ${OPENIT_VLLM_GPU_MEMORY_UTILIZATION:-0.45}
+      - --structured-outputs-config.backend
+      - xgrammar
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+    volumes:
+      - *weights
+      - vllm-cache:/root/.cache/vllm
+      - ./deploy/vllm/wait_for.py:/opt/openit/wait_for.py:ro
+
+  # The only way in (ADR 0012): deploy/nginx.
+  proxy:
+    <<: *service
+    image: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
+    environment:
+      OPENIT_DOMAIN: ${OPENIT_DOMAIN:?the service's domain name}
+      OPENIT_AUTH_DOMAIN: ${OPENIT_AUTH_DOMAIN:?the login server's domain name}
+      OPENIT_ADDRESS_LIMITS: ${OPENIT_ADDRESS_LIMITS:?on or off}
+      OPENIT_PROXY_LIMIT_PER_MINUTE: ${OPENIT_PROXY_LIMIT_PER_MINUTE:-30}
+      OPENIT_PROXY_LIMIT_BURST: ${OPENIT_PROXY_LIMIT_BURST:-10}
+      # The template's own nginx variables are not the environment's to replace.
+      NGINX_ENVSUBST_FILTER: ^OPENIT_
+    volumes:
+      - ./deploy/nginx:/etc/nginx/openit:ro
+      - ./deploy/nginx/templates:/etc/nginx/templates:ro
+      # Read by nginx's root process, so the key may be readable by its owner only.
+      - type: bind
+        source: ${OPENIT_TLS_CERT_FILE:?the TLS certificate chain, PEM}
+        target: /etc/nginx/certs/tls.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENIT_TLS_KEY_FILE:?the TLS certificate's key, PEM}
+        target: /etc/nginx/certs/tls.key
+        read_only: true
+        bind:
+          create_host_path: false
+    # IPv4 only: nginx's limits cannot count an IPv6 /64 as one.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      # The login server with every path, the master admin console among them (Q94).
+      # Needs Docker Engine 28 or later: before it, hosts on the same network reach a
+      # port published on 127.0.0.1.
+      - "127.0.0.1:8443:8443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    depends_on:
+      app:
+        condition: service_healthy
+    # It stops before the app does (SIGQUIT: open connections end first), but after the
+    # model servers, which wait on models-fetch, which waits on it: a turn still running
+    # at `docker compose stop` or `down` fails at the model servers.
+    stop_grace_period: ${OPENIT_STOP_GRACE_PERIOD:-90s}
+    networks:
+      edge:
+        ipv4_address: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
+      public:
+
+networks:
+  # The services among themselves.
+  internal:
+    internal: true
+  # Between the proxy and what it serves: app and keycloak. The proxy has a fixed address
+  # here; the others are given theirs from the upper half.
+  edge:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.0/24
+          ip_range: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.128/25
+  # The proxy's way to its clients.
+  public:
+  # models-fetch's way to Hugging Face.
+  download:
+
+volumes:
+  postgres-data:
+  # The downloaded weights.
+  models:
+  # What vLLM compiles, so a recreated server does not compile it again.
+  vllm-cache:

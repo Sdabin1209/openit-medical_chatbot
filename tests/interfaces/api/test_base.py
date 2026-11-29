@@ -245,7 +245,8 @@ async def test_security_headers_on_success_and_500() -> None:
         docs = await client.get("/docs")
 
     for response in (ok, missing, failed):
-        assert response.headers["Content-Security-Policy"] == CSP
+        # JSON and problem+json answers are never documents, so they are sandboxed too.
+        assert response.headers["Content-Security-Policy"] == CSP + "; sandbox"
         assert response.headers["X-Content-Type-Options"] == "nosniff"
         assert response.headers["Referrer-Policy"] == "no-referrer"
     assert failed.status_code == 500
@@ -264,7 +265,7 @@ async def test_docs_paths_keep_the_policy_while_the_docs_are_off() -> None:
 
     for response in (docs, redoc):
         assert response.status_code == 404
-        assert response.headers["Content-Security-Policy"] == CSP
+        assert response.headers["Content-Security-Policy"] == CSP + "; sandbox"
 
 
 @pytest.mark.asyncio
@@ -320,3 +321,30 @@ async def test_problem_types() -> None:
         assert validation.json()["type"] == "/problems/invalid-request"
         other = await client.get("/nowhere")
         assert other.json()["type"] == "about:blank"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("media_type", "sandboxed"),
+    [
+        ("application/json", True),
+        ("application/problem+json", True),
+        ("text/event-stream", True),
+        ("text/html", False),
+        ("text/javascript", False),
+    ],
+)
+async def test_sandbox_only_on_data_responses(media_type: str, sandboxed: bool) -> None:
+    from starlette.responses import Response
+
+    app = create_api(_services())
+
+    @app.get("/typed")
+    async def typed() -> Response:
+        return Response("x", media_type=media_type)
+
+    async for client in _client(app):
+        response = await client.get("/typed")
+
+    expected = CSP + "; sandbox" if sandboxed else CSP
+    assert response.headers["Content-Security-Policy"] == expected

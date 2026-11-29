@@ -1,1 +1,4 @@
 model-prompts/** text eol=lf
+# Read by programs inside Linux containers.
+compose.yaml text eol=lf
+deploy/** text eol=lf

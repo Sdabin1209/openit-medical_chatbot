@@ -649,3 +649,61 @@ async def test_sweep_delete_reports_a_provider_failure_part_way() -> None:
     assert result.failed
     assert result.deleted == ()
     assert stray in result.rowless
+
+
+async def test_sweep_lists_the_provider_before_it_reads_the_rows() -> None:
+    # A key issued while the sweep runs (client first, row after) has a row by the time
+    # the rows are read, if the list came first; the other order shows it as a stray.
+    setup = Setup()
+    await setup.service.issue(ALICE, "kept")
+    real_list = setup.idp.list_key_clients
+
+    async def list_then_issue() -> list[tuple[str, str]]:
+        await setup.service.issue(ALICE, "new")
+        return await real_list()
+
+    setup.idp.list_key_clients = list_then_issue  # type: ignore[method-assign]
+    result = await setup.service.sweep(delete=True)
+    assert result.rowless == ()
+    assert result.deleted == ()
+    assert len(await real_list()) == 2
+
+
+async def test_sweep_reads_the_rows_again_before_each_delete() -> None:
+    setup, _, first = await _rowless_setup()
+    second = (await setup.idp.create_key_client(ALICE, "also no row")).client_id
+    uuids = dict(await setup.clients())
+    real_delete = setup.idp.delete_client
+    victim = second
+
+    async def delete_and_add_row(client_uuid: str) -> None:
+        await real_delete(client_uuid)
+        async with setup.factory() as uow:
+            await uow.api_keys.add_if_under_limit(
+                StoredApiKey(
+                    client_id=victim,
+                    client_uuid=uuids[victim],
+                    owner_sub=ALICE,
+                    label="late",
+                    created_at=NOW,
+                ),
+                5,
+            )
+            await uow.commit()
+
+    setup.idp.delete_client = delete_and_add_row  # type: ignore[method-assign]
+    result = await setup.service.sweep(delete=True)
+    assert result.deleted == (first,)
+    assert second in [client_id for client_id, _ in await setup.clients()]
+
+
+async def test_sweep_reports_each_deletion_as_it_happens() -> None:
+    setup, _, stray = await _rowless_setup()
+    deleted_ids: list[str] = []
+
+    def on_deleted(client_id: str) -> None:
+        deleted_ids.append(client_id)
+
+    result = await setup.service.sweep(delete=True, on_deleted=on_deleted)
+    assert deleted_ids == [stray]
+    assert result.deleted == (stray,)

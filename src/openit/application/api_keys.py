@@ -11,6 +11,7 @@ goes into an exception message or a log line.
 import asyncio
 import builtins
 import logging
+from collections.abc import Callable
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
@@ -186,18 +187,27 @@ class ApiKeyService:
                 )
             return removed
 
-    async def sweep(self, *, delete: bool, settle_seconds: float = 0) -> SweepResult:
+    async def sweep(
+        self,
+        *,
+        delete: bool,
+        settle_seconds: float = 0,
+        on_deleted: Callable[[str], None] | None = None,
+    ) -> SweepResult:
         """List the key clients that no row names, or with `delete` remove them.
 
         `IdentityProviderError` and database errors propagate: a failure is not "nothing
-        to do". Deleting is refused when the database knows none of the provider's key
-        clients. It then waits `settle_seconds` and reads the rows again, so a key being
-        issued in the app (client first, row after) is not lost; only clients still
-        without a row are deleted. The command is a separate process, so it does not
-        hold the app's lock."""
+        to do". The provider's clients are listed before the rows are read, but a key being
+        issued in the app creates its client first and commits its row after: a client
+        created before the listing, whose row is not yet committed, is listed without a
+        row. That is why deleting settles and re-checks. Deleting is refused when the database
+        knows none of the provider's key clients. It then waits `settle_seconds`, and reads
+        the rows again right before each delete, so a client whose row arrives meanwhile is
+        kept. `on_deleted` is called with each client ID as soon as it is deleted. The
+        command is a separate process, so it does not hold the app's lock."""
+        listed = await self._idp.list_key_clients()
         async with self._uow_factory() as uow:
             rows = await uow.api_keys.all()
-        listed = await self._idp.list_key_clients()
         known = {row.client_id for row in rows}
         rowless = [client for client in listed if client[0] not in known]
         result = SweepResult(
@@ -210,17 +220,18 @@ class ApiKeyService:
         if result.known == 0:
             return result.model_copy(update={"refused": True})
         await asyncio.sleep(settle_seconds)
-        async with self._uow_factory() as uow:
-            known = {row.client_id for row in await uow.api_keys.all()}
         deleted: builtins.list[str] = []
         for client_id, client_uuid in rowless:
-            if client_id in known:
-                continue
+            async with self._uow_factory() as uow:
+                if await uow.api_keys.get(client_id) is not None:
+                    continue
             try:
                 await self._idp.delete_client(client_uuid)
             except IdentityProviderError:
                 return result.model_copy(update={"deleted": tuple(deleted), "failed": True})
             deleted.append(client_id)
+            if on_deleted is not None:
+                on_deleted(client_id)
         return result.model_copy(update={"deleted": tuple(deleted)})
 
     async def _rowless_clients(

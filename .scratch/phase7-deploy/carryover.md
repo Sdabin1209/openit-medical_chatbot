@@ -2,12 +2,14 @@
 
 Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" notes of the phase 4 final review (`.scratch/phase5-accounts-security/carryover.md`). Read this before designing phase 7. The ASVS rows phase 7 owns are listed at the end; turn each into 충족 or 예외 in `docs/security/asvs-5-l2.md`.
 
+**Status 2026-11-30:** part 2 (the install bundle: `compose.yaml`, `Dockerfile`, `deploy/`, `tests/deploy/`, ADR 0015) is done. What it did is struck through or marked "Part 2:" below; what it leaves to part 3 is collected in "For part 3" at the end. It settled 32 of the 49 ASVS rows.
+
 ## Release gates
 
 Until these two tests exist and pass, the deployment is open; do not release without them.
 
-- The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Proxy" below).
-- The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
+- ~~The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Proxy" below).~~ MET: `tests/deploy/test_proxy.py::test_no_spelling_of_the_account_credential_delete_gets_through`.
+- ~~The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).~~ MET: `tests/deploy/test_compose_core.py::test_compose_refuses_a_missing_install_value` (every required value, empty and unset) and `test_realm_apply.py::test_an_unset_install_value_stops_the_apply`.
 
 Fixed first, from the final re-review of phase 6 (done in part 1 of phase 7, 2026-11-29; kept as the record):
 
@@ -20,103 +22,103 @@ Fixed first, from the final re-review of phase 6 (done in part 1 of phase 7, 202
 
 Small behaviour changes, each needs its own test:
 
-- `keys sweep --delete`'s 10 s settle is not a guarantee: an issue slower than that loses its client. Re-check the row right before each delete, or word the docstring and ADR 0010 accordingly.
-- `keys sweep` reads rows before listing clients, so a key issued in between looks row-less in the list; list the clients first.
-- `keys sweep --delete` should print the "database knows X of Y" line and each deleted ID as it deletes.
-- A wrong `OPENIT_VLLM_API_KEY` looks healthy (`/health` is unguarded): readiness or a smoke turn must use `/v1`.
-- Put the setting bounds (idle >= 6, stale lock above both turn budgets) in the settings sample and the upgrade notes.
+- ~~`keys sweep --delete`'s 10 s settle is not a guarantee: an issue slower than that loses its client. Re-check the row right before each delete, or word the docstring and ADR 0010 accordingly.~~ DONE (part 2, task 1: the row is re-read before each delete).
+- ~~`keys sweep` reads rows before listing clients, so a key issued in between looks row-less in the list; list the clients first.~~ DONE (part 2, task 1).
+- ~~`keys sweep --delete` should print the "database knows X of Y" line and each deleted ID as it deletes.~~ DONE (part 2, task 1).
+- ~~A wrong `OPENIT_VLLM_API_KEY` looks healthy (`/health` is unguarded): readiness or a smoke turn must use `/v1`.~~ DONE (part 2, task 1: `/readyz` and the model servers' healthcheck use `/v1/models` with the key).
+- Put the setting bounds (idle >= 6, stale lock above both turn budgets) in the settings sample and the upgrade notes. **Part 2:** in `deploy/openit.env.example`. The upgrade notes are part 3's.
 
 ## Rate limits at the proxy (ruling R22, ASVS item 18, Q87; ASVS 2.4.1, 6.1.1, 6.3.1)
 
-- Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
-- **The proxy is nginx** (Q87, ADR 0012). Read `docs/research/reverse-proxy-choice.md` before designing: it has the tested config sketch and the pin `nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900` (stable). Re-check nginx.org/en/security_advisories.html when phase 7 starts and move the pin to a fixed release if a newer advisory applies.
-- **Settle client addresses on WSL2 first** (report §6, measured): with Docker Desktop on WSL2 every client appears as the Docker gateway, so per-IP limits (proxy and app) become one shared bucket that an attacker can fill to block everyone's login. Decide which Docker setup WSL2 installs support, test from a second device, and set limit values for setups that hide addresses; ask the user if it changes requirements §9.
-- `limit_req` by address on `auth.<domain>`: the login and OTP form posts (`/realms/openit/login-actions/*`), registration, and the token endpoint (API-key client secrets are not covered by brute-force protection either).
-- Write the configured values into appendix B of the checklist.
-- Check that the proxy sees the real client address (WSL2 and Docker may hide it, which would put everyone in one bucket).
+- Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s. **Part 2:** closed with `OPENIT_ADDRESS_LIMITS=on`; with `off` it stays open (ADR 0014).
+- **The proxy is nginx** (Q87, ADR 0012). Read `docs/research/reverse-proxy-choice.md` before designing: it has the tested config sketch and the pin `nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900` (stable). Re-check nginx.org/en/security_advisories.html when phase 7 starts and move the pin to a fixed release if a newer advisory applies. **Part 2:** pin kept; nginx advisories rechecked in task 5 (1.30.8 not affected).
+- **Settle client addresses on WSL2 first** (report §6, measured): with Docker Desktop on WSL2 every client appears as the Docker gateway, so per-IP limits (proxy and app) become one shared bucket that an attacker can fill to block everyone's login. Decide which Docker setup WSL2 installs support, test from a second device, and set limit values for setups that hide addresses; ask the user if it changes requirements §9. **Part 2:** settled by Q91, Q92 and ADR 0014.
+- ~~`limit_req` by address on `auth.<domain>`: the login and OTP form posts (`/realms/openit/login-actions/*`), registration, and the token endpoint (API-key client secrets are not covered by brute-force protection either).~~ DONE (`test_proxy.py::test_on_limits_login_registration_and_token_by_address`; also `revoke`, `ext/ciba/auth`, `ext/par/request`, `auth/device`).
+- ~~Write the configured values into appendix B of the checklist.~~ DONE.
+- Check that the proxy sees the real client address (WSL2 and Docker may hide it, which would put everyone in one bucket). **Part 2:** checked from a container on the public network (`test_proxy.py::test_the_app_limits_each_client_by_its_own_address`). Not checked on a real Linux host with outside clients (part 3 list).
 
 ## Proxy (nginx instead of Caddy, Q87)
 
-- Two hosts (Q84, ASVS 3.5.4): `auth.<domain>` goes to Keycloak, `<domain>` to the app.
-- **Block `DELETE` on both `/realms/openit/account/credentials/*` and `/realms/openit/account/v1alpha1/credentials/*`, each with and without a trailing slash,** on `auth.<domain>` (7.5.1, ruling R23). Keycloak serves the same account REST API under both, and removes an OTP credential there without re-authentication. A deploy test sends each of the four paths through the proxy; `tests/deploy/test_keycloak_realm.py::test_account_rest_removes_otp_without_reauthentication` lists them (the versioned one with a trailing slash answers 404 today; block it anyway). Matching only the unversioned path leaves the gap open. The re-review found `;` parameters and percent-encoded variants answered 400 by Keycloak; check how the proxy normalizes paths before matching. The account console UI does not call these (26.8.2 removes credentials through `kc_action=delete_credential`, which re-authenticates); on a Keycloak upgrade, look for new version segments.
-- **Block `/metrics` from outside** (part 1 added it to the app; it is not behind a login). Restrict the methods the proxy passes to the ones the app uses (no TRACE, no unlisted methods); the metrics label bounds the method, but the proxy is the first line.
-- **nginx reads `OPENIT_ADDRESS_LIMITS` (`on`/`off`, ADR 0014):** `on` applies `limit_req` by address; `off` (Docker Desktop) applies none by address. Same value as the app's setting, from one install variable. The ASVS rows 2.4.1, 6.1.1, 6.3.1 are written as "on: proxy and app limits / off (Docker Desktop): exception"; the proxy part is still yours.
-- Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
-- No response buffering for `text/event-stream`, and forward client disconnects to the app.
-- A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
-- **Which layer sends which security header** (phase 6):
+- ~~Two hosts (Q84, ASVS 3.5.4): `auth.<domain>` goes to Keycloak, `<domain>` to the app.~~ DONE (`tests/deploy/test_proxy.py`).
+- ~~**Block `DELETE` on both `/realms/openit/account/credentials/*` and `/realms/openit/account/v1alpha1/credentials/*`, each with and without a trailing slash,** on `auth.<domain>` (7.5.1, ruling R23). Keycloak serves the same account REST API under both, and removes an OTP credential there without re-authentication. A deploy test sends each of the four paths through the proxy; `tests/deploy/test_keycloak_realm.py::test_account_rest_removes_otp_without_reauthentication` lists them (the versioned one with a trailing slash answers 404 today; block it anyway). Matching only the unversioned path leaves the gap open. The re-review found `;` parameters and percent-encoded variants answered 400 by Keycloak; check how the proxy normalizes paths before matching. The account console UI does not call these (26.8.2 removes credentials through `kc_action=delete_credential`, which re-authenticates); on a Keycloak upgrade, look for new version segments.~~ DONE (`tests/deploy/test_proxy.py`).
+- ~~**Block `/metrics` from outside** (part 1 added it to the app; it is not behind a login). Restrict the methods the proxy passes to the ones the app uses (no TRACE, no unlisted methods); the metrics label bounds the method, but the proxy is the first line.~~ DONE (`tests/deploy/test_proxy.py`).
+- ~~**nginx reads `OPENIT_ADDRESS_LIMITS` (`on`/`off`, ADR 0014):** `on` applies `limit_req` by address; `off` (Docker Desktop) applies none by address. Same value as the app's setting, from one install variable. The ASVS rows 2.4.1, 6.1.1, 6.3.1 are written as "on: proxy and app limits / off (Docker Desktop): exception"; the proxy part is still yours.~~ DONE (`tests/deploy/test_proxy.py`).
+- ~~Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.~~ DONE (`tests/deploy/test_proxy.py`).
+- No response buffering for `text/event-stream`, and forward client disconnects to the app. **Part 2:** buffering off (`test_proxy.py::test_a_reply_arrives_as_it_is_spoken`); the client disconnect is nginx's default and is not tested (part 3 list).
+- ~~A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).~~ DONE (`tests/deploy/test_proxy.py`).
+- **Which layer sends which security header** (phase 6): **Part 2:** done as written: nginx adds nosniff and a policy only where an answer has none (its own answers, 502, 504), plus a second policy `frame-ancestors 'self'` on Keycloak's three framed pages (`login-status-iframe.html`, `3p-cookies/step1.html`, `step2.html`, with the trailing slash Keycloak also serves; exact paths of the openit and master realms in a non-regex `map`), which Keycloak sends without one (ASVS 3.4.6). A realm added later would need its paths there; the app adds `sandbox` for JSON and SSE; HSTS once (`test_proxy.py::test_every_answer_carries_one_of_each_security_header`).
   - The app sends `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response of its own (`interfaces/api/security_headers.py`). nginx adds none of the three on the app host: a second CSP applies beside the first and drifts from it.
   - nginx sends HSTS (one year, subdomains) on both hosts. Keycloak already sends one; check that a response carries it once.
   - CSP `sandbox` for API responses (3.2.1) is not there yet. If phase 7 uses it, add the directive to the **app's** policy for the JSON and SSE routes, not in nginx. A `Sec-Fetch-*` rule instead would be a request check and may live in nginx.
   - Keycloak's host: Keycloak sends its own headers, from the realm's `browserSecurityHeaders`. nginx adds no CSP there either (see "Keycloak" below, 3.4.3).
-- **Keep the app's caching:** `/assets/*` (content-hashed names) answers `public, max-age=31536000, immutable`; everything else `no-store`. The proxy passes both through, overrides neither, and keeps no response cache of its own.
-- Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.
-- TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x). nginx: name `ssl_protocols` and `ssl_ciphers`.
+- **Keep the app's caching:** `/assets/*` (content-hashed names) answers `public, max-age=31536000, immutable`; everything else `no-store`. The proxy passes both through, overrides neither, and keeps no response cache of its own. **Part 2:** DONE (`test_proxy.py::test_the_apps_headers_pass_unchanged`).
+- ~~Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.~~ DONE (`tests/deploy/test_proxy.py`).
+- ~~TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x). nginx: name `ssl_protocols` and `ssl_ciphers`.~~ DONE (`tests/deploy/test_proxy.py`).
 
 ## Web screens (phase 6)
 
-- **Open a questionnaire in a real Firefox** before release (start one, answer a few items, look at the form). Playwright's Firefox segfaults under axe on that screen; it never did without axe, but no real Firefox release has been tried.
+- **Open a questionnaire in a real Firefox** before release (start one, answer a few items, look at the form). Playwright's Firefox segfaults under axe on that screen; it never did without axe, but no real Firefox release has been tried. Still open (part 3 list).
 - **Session limits reach the page:** `/account/session` gives the idle limit and the time left from `OPENIT_SESSION_IDLE_MINUTES` and `OPENIT_SESSION_MAX_HOURS`, and the page clears itself by them (ASVS 14.3.1). Changing them needs no web change. The page warns five minutes before either end (WCAG 2.2.1), so an idle limit of five minutes or less would show the warning all the time.
-- **`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.
-- **Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.
-- **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1).
-- **Settings sample must list** `OPENIT_ADDRESS_LIMITS` (required, no default), `OPENIT_VLLM_API_KEY` and `OPENIT_SHUTDOWN_GRACE_SECONDS`, with their bounds (part 1).
-- **`OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`** (`api_key_issue_max_session_minutes`, default 10): how recent a web login must be to issue an API key (ASVS 7.5.1). Put it in the settings sample and the install document; bound it to a positive number.
-- **Korean screens stop at the `openit` realm** (Q39). The `master` realm and its admin console stay English: the realm file does not configure them. Say so in the install document, or turn internationalization on for `master` at install. The account console of `openit` is Korean except these strings of Keycloak 26.8.2 (checked 2026-11-29): the page title "Account Management", the client name "Account Console" (device activity and applications pages; a realm setting could rename the client), and the accessible names "navigation", "Global", "credential list", "device-sessions-content" and "Details". The realm's `displayName` "openit" heads the login pages.
+- ~~**`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.~~ DONE (the image sets it; `test_app_image.py::test_environment_defaults_point_inside_the_image`).
+- ~~**Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.~~ DONE (`Dockerfile`; npm 11.19.1 in the build stage).
+- **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1). Part 3 (ASVS 15.2.1).
+- ~~**Settings sample must list** `OPENIT_ADDRESS_LIMITS` (required, no default), `OPENIT_VLLM_API_KEY` and `OPENIT_SHUTDOWN_GRACE_SECONDS`, with their bounds (part 1).~~ DONE (`deploy/openit.env.example`, `test_compose_static.py`).
+- **`OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`** (`api_key_issue_max_session_minutes`, default 10): how recent a web login must be to issue an API key (ASVS 7.5.1). Put it in the settings sample and the install document; bound it to a positive number. **Part 2:** in the sample with its bound; the install document is part 3's.
+- **Korean screens stop at the `openit` realm** (Q39). The `master` realm and its admin console stay English: the realm file does not configure them. Say so in the install document, or turn internationalization on for `master` at install. The account console of `openit` is Korean except these strings of Keycloak 26.8.2 (checked 2026-11-29): the page title "Account Management", the client name "Account Console" (device activity and applications pages; a realm setting could rename the client), and the accessible names "navigation", "Global", "credential list", "device-sessions-content" and "Details". The realm's `displayName` "openit" heads the login pages. Part 3: say so in the install document (the master realm is not translated; `test_content_policy.py` meets its English login).
 - **Keycloak accessibility findings** (axe, 26.8.2, not fixed by us): the account console's language picker (`label-content-name-mismatch`) and its row menu button on a phone (`button-name`). `tests/browser/test_web_flow.py` lists them as known; recheck on a Keycloak upgrade.
 - **Browser tests** need `web/node_modules` (they build `web/dist`) and the Playwright image; the server inside it downloads `playwright` with `npx` at each session, so they need network.
 
 ## The model servers (ASVS item 12, Q87)
 
-- vLLM A and B are on the compose internal network only, with no published host port.
-- Start both with `--api-key` (or `VLLM_API_KEY`), and have the app read the key from `OPENIT_VLLM_API_KEY` (a `SecretStr`, done in part 1; **name it in the settings sample**, and give vLLM and the app the same random value). It guards only some path prefixes (`/v1` and others; vLLM 0.34.0), so the closed ports stay the main control.
+- ~~vLLM A and B are on the compose internal network only, with no published host port.~~ DONE (`test_models.py::test_each_model_server_serves_its_folder_with_the_flags`).
+- Start both with `--api-key` (or `VLLM_API_KEY`), and have the app read the key from `OPENIT_VLLM_API_KEY` (a `SecretStr`, done in part 1; **name it in the settings sample**, and give vLLM and the app the same random value). It guards only some path prefixes (`/v1` and others; vLLM 0.34.0), so the closed ports stay the main control. **Part 2:** DONE with `VLLM_API_KEY` (not on a command line). Real vLLM 0.34.0 refusing a request without the key is unchecked (GPU checklist).
 - The exception to 13.2.1 stays (Q23 read to include authentication).
 
 ## The app container
 
-- **Exactly one app process** (ADR 0004). The turn queue, `clear_all_locks` at startup, the rate limits, the login cache, the API-key lock (ruling R6) and the per-session refresh lock (refresh tokens rotate, Q87) all live in it. No replicas, no overlapping rolling update. If that ever changes, the orphan sweep needs a grace period instead of the lock.
-- Run `openit-serve --host 0.0.0.0` (there is no workers flag; keep it that way).
-- **`OPENIT_FORWARDED_ALLOW_IPS` is the proxy's address**, with a deploy test. Otherwise every client shares the proxy's address and one `bearer` and `auth` bucket, so a second patient is refused (requirements §6).
-- **Migrations:** the app refuses a DB behind head, so compose needs a one-shot `openit-admin db upgrade` before the app starts. That is the 갱신 command (§9).
-- **`OPENIT_PATIENT_ROLE` equals the role in `openit-web`'s `scopeMappings`** (realm file; default `patient`), or every web session is refused (ADR 0011). Leave it unset in the install unless the realm file changes with it.
-- **No HTTP proxy variables.** The app's httpx clients and Authlib honour `HTTP_PROXY`. The app container sets none, or sets `NO_PROXY` for Keycloak and vLLM, so client secrets and patient words stay inside.
+- ~~**Exactly one app process** (ADR 0004). The turn queue, `clear_all_locks` at startup, the rate limits, the login cache, the API-key lock (ruling R6) and the per-session refresh lock (refresh tokens rotate, Q87) all live in it. No replicas, no overlapping rolling update. If that ever changes, the orphan sweep needs a grace period instead of the lock.~~ DONE (one `app` service, no replicas; the update command recreates it, it does not overlap).
+- ~~Run `openit-serve --host 0.0.0.0` (there is no workers flag; keep it that way).~~ DONE (`test_app_image.py::test_declares_command_and_healthcheck`).
+- ~~**`OPENIT_FORWARDED_ALLOW_IPS` is the proxy's address**, with a deploy test. Otherwise every client shares the proxy's address and one `bearer` and `auth` bucket, so a second patient is refused (requirements §6).~~ DONE (`test_proxy.py::test_the_app_believes_forwarded_headers_from_the_proxy_alone`, `::test_the_app_limits_each_client_by_its_own_address`).
+- ~~**Migrations:** the app refuses a DB behind head, so compose needs a one-shot `openit-admin db upgrade` before the app starts. That is the 갱신 command (§9).~~ DONE (one-shot `db-upgrade`; `test_compose_core.py::test_the_update_command_runs_the_one_shots_again`).
+- ~~**`OPENIT_PATIENT_ROLE` equals the role in `openit-web`'s `scopeMappings`** (realm file; default `patient`), or every web session is refused (ADR 0011). Leave it unset in the install unless the realm file changes with it.~~ DONE (the bundle leaves it unset).
+- ~~**No HTTP proxy variables.** The app's httpx clients and Authlib honour `HTTP_PROXY`. The app container sets none, or sets `NO_PROXY` for Keycloak and vLLM, so client secrets and patient words stay inside.~~ DONE (`test_compose_core.py::test_the_app_is_not_root_and_has_no_proxy_settings`).
 - ~~**Never start the app against an empty, new or foreign database while Keycloak holds keys:** the startup cleanup deletes them.~~ No longer needed (Q93): the automatic cleanup never deletes a key client without a row; it warns `cleanup:rowless_clients`. Keep the warning in the runbook.
 - ~~**Add a guard in code first (phase 5 final re-review, ruling R30):** run the row-less client sweep only when at least one key row's `client_id` is among the listed clients. A key client with no row cannot authenticate to the app, so keeping it is harmless, while a recreated, half-restored or foreign database would otherwise delete every patient's key. `db upgrade` as a one-shot compose service makes that route realistic.~~ Superseded in part 1 (Q93): the cleanup no longer deletes row-less clients at all; `openit-admin keys sweep [--delete]` does, with the guard.
-- **Health checks:** the container healthcheck calls `/healthz`. `/readyz` (DB, Keycloak, vLLM) is for readiness and monitoring only: vLLM being down must not restart the app.
-- **Shutdown (app side DONE in part 1: `timeout_graceful_shutdown` 70 s, `OPENIT_SHUTDOWN_GRACE_SECONDS`; the compose part stays):** ~~set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.~~ Still to do: **compose `stop_grace_period` above the app's 70 s shutdown grace** (for example 90 s), and name `OPENIT_SHUTDOWN_GRACE_SECONDS` in the settings sample.
+- ~~**Health checks:** the container healthcheck calls `/healthz`. `/readyz` (DB, Keycloak, vLLM) is for readiness and monitoring only: vLLM being down must not restart the app.~~ DONE (the app does not wait for the models, `test_models.py::test_model_b_waits_for_model_a_and_the_app_waits_for_neither`).
+- **Shutdown (app side DONE in part 1: `timeout_graceful_shutdown` 70 s, `OPENIT_SHUTDOWN_GRACE_SECONDS`; the compose part stays):** ~~set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.~~ Still to do: **compose `stop_grace_period` above the app's 70 s shutdown grace** (for example 90 s), and name `OPENIT_SHUTDOWN_GRACE_SECONDS` in the settings sample. **Part 2:** DONE: `stop_grace_period` 90 s on app and proxy, `OPENIT_SHUTDOWN_GRACE_SECONDS` in the sample (`test_compose_core.py::test_every_service_rotates_its_log_and_restarts_as_its_kind`).
 - ~~**Settings:** `database_url` as `SecretStr`; bounds on settings: `turn_concurrency >= 1`, positive budgets and session lifetimes, `stale_lock_seconds` above the longest turn, `model_error_retention_days >= 1`.~~ DONE in part 1.
-- **Metrics:** `/metrics` with the standard HTTP metrics (bounded labels) is DONE in part 1; **nginx must block `/metrics` from outside and restrict the methods it passes** (see the proxy list). Keep FastAPI's OpenTelemetry module off (`FASTAPI_OTEL_AUTO_CONFIGURE` unset) unless it is chosen as the "API 서버 표준 라이브러리의 기본 HTTP 지표" of §9; check that it records no exception messages. Architecture design §5 names `prometheus-fastapi-instrumentator`. Metrics are not exposed outside.
-- Image: no `.git`, no tests or development dependencies, no debug or reload (13.4.1, 13.4.2, 15.2.3).
+- **Metrics:** `/metrics` with the standard HTTP metrics (bounded labels) is DONE in part 1; **nginx must block `/metrics` from outside and restrict the methods it passes** (see the proxy list). Keep FastAPI's OpenTelemetry module off (`FASTAPI_OTEL_AUTO_CONFIGURE` unset) unless it is chosen as the "API 서버 표준 라이브러리의 기본 HTTP 지표" of §9; check that it records no exception messages. Architecture design §5 names `prometheus-fastapi-instrumentator`. Metrics are not exposed outside. **Part 2:** blocked outside and methods restricted (`test_proxy.py::test_metrics_and_readiness_stay_inside`, `::test_the_app_gets_only_the_methods_it_uses`); `FASTAPI_OTEL_AUTO_CONFIGURE` is not set. How to attach Prometheus is part 3's document (requirements §9).
+- ~~Image: no `.git`, no tests or development dependencies, no debug or reload (13.4.1, 13.4.2, 15.2.3).~~ DONE (`test_app_image.py::test_has_no_source_control_tests_dev_tools_or_secrets`).
 
 ## Keycloak
 
-- **Compose must refuse to start Keycloak** unless `OPENIT_PUBLIC_BASE_URL`, `OPENIT_WEB_CLIENT_SECRET` and `OPENIT_BACKEND_CLIENT_SECRET` are set and non-empty, with a deploy test that no literal `${` reaches a client secret (ruling R7). An unset value stays as the public string `${OPENIT_WEB_CLIENT_SECRET}` and the import still succeeds.
-- `start`, not `start-dev`. `KC_HOSTNAME` is the public `https://auth.<domain>`.
-- **Behind the proxy, Keycloak needs its proxy settings** (`KC_PROXY_HEADERS`, `KC_HTTP_ENABLED`). Without them its events record the proxy's address, not the client's.
-- **App and Keycloak clocks** must agree within 5 s (Q87): a Keycloak clock more than 5 s behind the app refuses every login (`auth:callback:StaleAuthentication`), and one ahead widens the window by as much. On one host they share the clock. If Keycloak moves to another host, both hosts need NTP synchronisation.
-- **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
-- **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
+- ~~**Compose must refuse to start Keycloak** unless `OPENIT_PUBLIC_BASE_URL`, `OPENIT_WEB_CLIENT_SECRET` and `OPENIT_BACKEND_CLIENT_SECRET` are set and non-empty, with a deploy test that no literal `${` reaches a client secret (ruling R7). An unset value stays as the public string `${OPENIT_WEB_CLIENT_SECRET}` and the import still succeeds.~~ DONE (release gate above).
+- ~~`start`, not `start-dev`. `KC_HOSTNAME` is the public `https://auth.<domain>`.~~ DONE (`compose.yaml`; `test_compose_core.py::test_the_realm_holds_the_install_values_and_public_addresses`).
+- ~~**Behind the proxy, Keycloak needs its proxy settings** (`KC_PROXY_HEADERS`, `KC_HTTP_ENABLED`). Without them its events record the proxy's address, not the client's.~~ DONE, with `KC_PROXY_TRUSTED_ADDRESSES` = the proxy (`test_proxy.py::test_the_client_cannot_name_its_own_address`, `::test_keycloak_believes_forwarded_headers_from_the_proxy_alone`).
+- **App and Keycloak clocks** must agree within 5 s (Q87): a Keycloak clock more than 5 s behind the app refuses every login (`auth:callback:StaleAuthentication`), and one ahead widens the window by as much. On one host they share the clock. If Keycloak moves to another host, both hosts need NTP synchronisation. Part 3: host NTP in the install document (ASVS 16.2.2).
+- ~~**Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.~~ DONE (`test_compose_core.py::test_the_realm_holds_the_install_values_and_public_addresses`, `test_bundle_flow.py`).
+- ~~**Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.~~ DONE, and the first install too: there is no import at start (ADR 0015).
 - **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):
-  - **A stricter CSP on Keycloak's screens (3.4.3, moved from phase 6).** Measured 2026-11-29 on 26.8.2 with the realm file: the login, registration, wrong-password, account console and error pages all send `Content-Security-Policy: frame-src 'self'; frame-ancestors 'self'; object-src 'none';` (with `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS one year with subdomains). There is no `base-uri`, `default-src` or `script-src`, and the pages carry 3 to 7 inline scripts, an import map among them; none has a `<base>` element. Set `browserSecurityHeaders.contentSecurityPolicy` in the realm file: at least `base-uri 'none'` and `object-src 'none'`, and a script restriction if the 26.8.2 themes work under one. Inline scripts rule out a bare `script-src 'self'`; find out whether Keycloak can send nonces or whether hashes hold, and if neither works, ask the user about an exception. Check every screen in a browser (login, registration, OTP setup, account console) for CSP refusals, and test the headers.
-  - An event retention (`eventsExpiration`); events, with usernames and IP addresses, grow without limit today.
-  - Consider `sslRequired: all` behind the proxy.
+  - **A stricter CSP on Keycloak's screens (3.4.3, moved from phase 6).** Measured 2026-11-29 on 26.8.2 with the realm file: the login, registration, wrong-password, account console and error pages all send `Content-Security-Policy: frame-src 'self'; frame-ancestors 'self'; object-src 'none';` (with `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS one year with subdomains). There is no `base-uri`, `default-src` or `script-src`, and the pages carry 3 to 7 inline scripts, an import map among them; none has a `<base>` element. Set `browserSecurityHeaders.contentSecurityPolicy` in the realm file: at least `base-uri 'none'` and `object-src 'none'`, and a script restriction if the 26.8.2 themes work under one. Inline scripts rule out a bare `script-src 'self'`; find out whether Keycloak can send nonces or whether hashes hold, and if neither works, ask the user about an exception. Check every screen in a browser (login, registration, OTP setup, account console) for CSP refusals, and test the headers. **Part 2:** DONE: `base-uri 'none'`, `object-src 'none'`, `script-src 'self' 'unsafe-inline'` on both realms; `'unsafe-inline'` is the user's exception (Q95, 2026-11-30, no custom theme). ASVS 3.4.3 = 예외.
+  - An event retention (`eventsExpiration`); events, with usernames and IP addresses, grow without limit today. **Part 2:** DONE: 180 days for user events (`test_realm_apply.py::test_applying_the_same_files_puts_the_files_values_back`). Admin events have no expiry, kept as the temporary-password control (Q85).
+  - Consider `sslRequired: all` behind the proxy. **Part 2:** considered and kept `external`: the app calls Keycloak over http inside (design §7).
   - Phase 5 already set `max_auth_age=0`, turned recovery codes and the `account` client's flow off, made the RSA keys 3072 and narrowed `openit-web`. The file now names `requiredActions` and the key providers, and naming any replaces all of Keycloak's defaults: after a Keycloak upgrade, add new default required actions to the file.
 - `openit-backend`'s `manage-clients` stays (ASVS item 17, Q87, accepted; ADR 0010, residual risk 3). Fine-grained admin permissions v2 cannot scope it to `key-` clients. A later hardening candidate is `create-client` only (`docs/research/asvs-exception-options.md`, item 17).
-- **Password blocklist for production:** mount it at `data/password-blacklists/openit-common-passwords.txt`. At least the top 3,000 passwords that fit the policy (15 or more), an offline breached list, and the context words of the checklist's appendix C (6.2.4, 6.2.11, 6.2.12). The committed file is five test entries.
-- **Check the blocklist's false-positive rate** once the production list is mounted. Keycloak's blocklist is a Bloom filter: with the 5-line test file, the final review saw an ordinary passphrase ("a brand new long passphrase") refused as blacklisted, as were 2 of 300 random strings.
+- **Password blocklist for production:** mount it at `data/password-blacklists/openit-common-passwords.txt`. At least the top 3,000 passwords that fit the policy (15 or more), an offline breached list, and the context words of the checklist's appendix C (6.2.4, 6.2.11, 6.2.12). The committed file is five test entries. **Part 2:** the file is the required setting `OPENIT_PASSWORD_LIST`, and Keycloak does not start without a readable non-empty file (`test_compose_core.py::test_keycloak_does_not_start_without_a_password_list`). The production list and how to make it are part 3's.
+- **Check the blocklist's false-positive rate** once the production list is mounted. Keycloak's blocklist is a Bloom filter: with the 5-line test file, the final review saw an ordinary passphrase ("a brand new long passphrase") refused as blacklisted, as were 2 of 300 random strings. Part 3.
 
 ## Install and the first admin
 
 - **Generate `session_secret` and the client secrets as random values at install;** the settings accept any non-empty string.
 - The first admin is made at install, with the password shown once (Q59). Admins need OTP (Q83): put the user in `openit-admins` and check that the first login demands the OTP setup.
 - **Admins are new dedicated accounts** (ASVS item 16, Q87; the runbook rule below applies to the first admin too).
-- Delete the bootstrap admin of the master realm afterwards (6.3.2). The master realm is outside Q83; decide how the operator protects it.
+- ~~Delete the bootstrap admin of the master realm afterwards (6.3.2). The master realm is outside Q83; decide how the operator protects it.~~ Superseded in part 2 (ADR 0015): no human bootstrap admin is made; the install logs in as the master service client `openit-config`, and master is reached only on the server's `127.0.0.1:8443` (Q94). A human master admin, when needed, comes from `kc.sh bootstrap-admin user` (part 3).
 
 ## Install document and settings (Q87)
 
-- **Parent domain warning** (item 1): do not share the parent domain of `auth.<domain>` with services that are not trusted. Keycloak's cookies have no `__Host-` prefix, so another subdomain could plant a cookie of the same name.
-- **Log driver and destination** (item 13): the install settings let the operator change the container log driver and where it sends (for example `journald` or a syslog server). No external SaaS. A copy off the server is the operator's job.
-- **Backend secret management** (item 17): generate `openit-backend`'s secret (and the other secrets) randomly, restrict the settings file's permissions, rotate yearly and on suspected leak, and check the admin events for client changes.
+- **Parent domain warning** (item 1): do not share the parent domain of `auth.<domain>` with services that are not trusted. Keycloak's cookies have no `__Host-` prefix, so another subdomain could plant a cookie of the same name. **Part 2:** in the sample's `OPENIT_AUTH_DOMAIN` comment; the install document is part 3's.
+- **Log driver and destination** (item 13): the install settings let the operator change the container log driver and where it sends (for example `journald` or a syslog server). No external SaaS. A copy off the server is the operator's job. **Part 2:** one `x-logging` block (`local`, 10m x 5); the operator replaces it with an override file. Part 3 documents how.
+- **Backend secret management** (item 17): generate `openit-backend`'s secret (and the other secrets) randomly, restrict the settings file's permissions, rotate yearly and on suspected leak, and check the admin events for client changes. **Part 2:** the sample says random values and `chmod 600`; rotation and the admin-event check are part 3's.
 
 ## Operator runbook
 
@@ -134,7 +136,7 @@ Small behaviour changes, each needs its own test:
   - Use a browser profile of its own for the admin console: while another account is logged in in the same browser, the console refuses the admin's login ("You are already authenticated as different user", K24).
   - Why: the admin console has its own login flow (`openit admin console`, no cookie step), so a live SSO session opens nothing there and the console asks for the password and OTP each time it is opened or reloaded. That covers new logins only. Someone who logged in at the admin console with a password alone *before* being granted admin holds that console's tokens, and they act as admin right after the grant (measured on 26.8.2: the same access token and a refreshed one).
   - If admin was ever granted to an existing account, end its sessions at once (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`).
-- **Check the admin console binding after every realm update.** The realm file binds `security-admin-console` to the flow by a fixed flow id. Confirm that `keycloak-config-cli` keeps the binding when it re-applies the file (it may recreate a changed flow with a new id); add a deploy test that, after an update, reads the client's `authenticationFlowBindingOverrides` and opens the console with a live SSO session.
+- **Check the admin console binding after every realm update.** The realm file binds `security-admin-console` to the flow by a fixed flow id. Confirm that `keycloak-config-cli` keeps the binding when it re-applies the file (it may recreate a changed flow with a new id); add a deploy test that, after an update, reads the client's `authenticationFlowBindingOverrides` and opens the console with a live SSO session. **Part 2:** the deploy test exists: `test_realm_apply.py::test_applying_again_keeps_what_was_made_since` changes the console's, the browser's and the direct grant's flows, then checks the bindings by id and that an admin without OTP gets no token by password. Opening the console with a live SSO session after an update is not in it.
 - Temporary password (Q42, Q85): a random value, handed over directly, with "Temporary" on. Identity check before removing someone's OTP (6.4.4).
 - Watch the cleanup logs: `cleanup:rowless_clients` (key clients kept without a row; run `keys sweep`), `cleanup:idp_unavailable` and `cleanup:all_owners_missing` mean that run removed nothing, neither a row nor a client (rulings R20, R28). An owner check that always fails stalls the whole cleanup, as do rows that all belong to deleted patients when there are two or more of them. A row of a deleted patient whose client is already gone is never removed by the cleanup.
 - Secret rotation (checklist appendix G): client secrets, `session_secret`, DB password, HF token; yearly and on suspected leak.
@@ -143,12 +145,12 @@ Small behaviour changes, each needs its own test:
 
 ## Backups, logs, supply chain
 
-- **One DB account per service** (app, Keycloak): today one DB password has three holders (11.1.1, 13.2.2).
+- ~~**One DB account per service** (app, Keycloak): today one DB password has three holders (11.1.1, 13.2.2).~~ DONE (`test_compose_core.py::test_each_database_account_opens_its_own_database_only`).
 - Choose the log processor and the Keycloak log format (16.2.4), and list every layer in the inventory before calling 16.2.3 met.
 - Access control on backups; they hold health data and plaintext session tokens. Revisit encrypting the tokens in the DB (design §5).
-- Fill the log inventory (appendix K) for the proxy, PostgreSQL and vLLM, with retention and access (16.1.1, 16.4.2). Host clock sync (16.2.2). A copy off the server is the operator's job (16.4.3).
-- DB accounts with least privilege, no default credentials, secrets mounted per service, file permissions on the settings file, internal network only, outbound allowlist (13.2.x, 13.3.x, 12.3.3).
-- SBOM from `uv.lock` and the images, a dependency vulnerability check before deploy, and remediation times (15.1.1, 15.1.2, 15.2.1).
+- Fill the log inventory (appendix K) for the proxy, PostgreSQL and vLLM, with retention and access (16.1.1, 16.4.2). Host clock sync (16.2.2). A copy off the server is the operator's job (16.4.3). **Part 2:** filled, except whether vLLM 0.34.0 logs request content (GPU checklist). Host clock sync and the copy off the server stay part 3's.
+- ~~DB accounts with least privilege, no default credentials, secrets mounted per service, file permissions on the settings file, internal network only, outbound allowlist (13.2.x, 13.3.x, 12.3.3).~~ DONE (ASVS 13.2.2-13.2.5, 13.3.2; `test_compose_core.py::test_each_service_gets_only_its_own_secrets`). The settings file's permissions are the operator's (sample).
+- SBOM from `uv.lock` and the images, a dependency vulnerability check before deploy, and remediation times (15.1.1, 15.1.2, 15.2.1). Part 3.
 
 ## Carried from earlier phases
 
@@ -160,3 +162,83 @@ Small behaviour changes, each needs its own test:
 2.4.1, 3.2.1, 3.4.1, 3.4.3, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
 
 Exceptions with a deployment part: 12.3.1 (TLS for the weights download), 12.3.3, 13.3.1.
+
+**Part 2 settled** 32 of them (31 충족, 3.4.3 예외; 2.4.1, 6.1.1, 6.3.1 are 예외 when installed with `off`). **Still 7단계 몫** (each row says what part 3 does): 4.2.1, 6.2.4, 6.2.11, 6.2.12, 6.3.4, 6.4.4, 7.4.2, 11.1.1, 12.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 16.1.1, 16.2.2, 16.2.4, 16.4.2.
+
+## For part 3 (from part 2, 2026-11-30)
+
+Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/progress.md`), the task reports in that directory, and the ASVS rows still marked 7단계 몫.
+
+### Backups and restore (Q27; ASVS 14.2.4)
+
+- Daily backup of both databases (app and Keycloak) with the standard dump command, kept 14 days; restore is one command, and a test restores it. The two are backed up and restored together (see "Back up Keycloak and the app DB together" above, with the `keys sweep` step after a restore).
+- Access control on the backup files: they hold health data and plaintext session tokens.
+- The volume names carry the project name `openit-intake` (`openit-intake_postgres-data`).
+
+### First admin and admins (Q59, Q83; ASVS 6.3.4)
+
+- The first openit admin is made at install with the password shown once, as a new dedicated account in `openit-admins`, and its first login demands the OTP setup.
+- A human admin of the master realm: none by default. When one is needed, make it with `kc.sh bootstrap-admin user` (in the Keycloak container, password from the environment, not the command line), use it on `127.0.0.1:8443`, and say what to do with it afterwards. It has no OTP.
+- The rule that every admin is a new dedicated account (above) goes into the procedure.
+
+### Install document (Q59, Q91, Q94)
+
+- Fill `.env` from `deploy/openit.env.example` (mode 0600), every secret a new random value of letters and digits.
+- Plain Linux needs **Docker Engine 28 or later** (before it, hosts on the same network reach ports published on 127.0.0.1, so 8443 would be open beyond the server). Docker Desktop with WSL integration was checked to open 127.0.0.1 only.
+- **Compose version:** the bundle has only run on Docker Desktop's Compose 2.40.3 with Engine 28.5.1. No lower bound was found or tested. Either require 2.40.3 or later, or test an older one before naming it.
+- `OPENIT_ADDRESS_LIMITS`: `on` on plain Linux, `off` on Docker Desktop (ADR 0014), and what `off` leaves open.
+- The TLS certificate: publicly trusted, both names; after renewing it, run the update command (ASVS 12.2.2).
+- **Certificate renewal:** port 80 serves only the screens' redirects, so an HTTP-01 challenge cannot pass through the proxy. Use DNS-01, or the ACME client's standalone mode with hooks that stop the proxy before and start it after. `docker compose up -d --no-deps --force-recreate proxy` takes up a new certificate without reloading the models (untested, like the update command's, below).
+- **Master realm logins:** the master realm has no brute-force protection and 8443 has no rate limit. Turn on brute-force protection on master, or give a human master admin an OTP.
+- **The checkout's file modes:** the files mounted from `deploy/` must be readable by every user. A checkout made under umask 027 or 077 breaks Keycloak (the password list), config-cli (the realm file) and the PostgreSQL init script.
+- The master console: on the server, or through an SSH tunnel of port 8443, with the auth domain pointing at 127.0.0.1 in the hosts file of the computer that opens it. The master realm and its console are English (Q39 covers the openit realm).
+- Parent domain warning, log driver override, host clock sync (NTP), how to attach Prometheus (requirements §9), the production password list and its false-positive check, `OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES` and the setting bounds.
+- Weights: the three `OPENIT_HF_` settings for the private repository, or `OPENIT_MODELS_DIR`.
+
+### Runbook additions
+
+- **`docker compose up -d --no-deps proxy`** when the app or a one-shot failed: the proxy waits for a healthy app, so 8443 (the master console needed to fix it) can be down together with the app until this command.
+- **Secret rotation:** the three database passwords and `OPENIT_KEYCLOAK_CONFIG_SECRET` apply at the first start only. Change each in PostgreSQL (`ALTER ROLE`) or in Keycloak (master realm, client `openit-config`) as well as in `.env`, or the next update fails. With a wrong config secret, config-cli retries for about 2 minutes and then fails, and the app does not start. The session secret follows `.env` on the next update. The two client secrets are placeholders in the realm file, so the next apply should set the new values in Keycloak too; a changed client secret on a second apply is untested.
+- **A failed model update with a new revision:** both model servers stay down ("Created") until an `up` succeeds; the rest keeps running, only turns fail. The old weights stay in the volume: set the old hash back and run the update command again (no download needed). A revision change needs disk for both versions at once. Old weight folders are never removed after a folder-name change.
+- **Scope-mapping removals** (and other list entries config-cli's `no-delete` keeps) need their own step: taking them out of the realm file does not take them out of an installed realm (`deploy/keycloak/config-cli.settings` lists what is kept).
+- **The password list is checked only at Keycloak's start:** a list emptied while Keycloak runs is not caught until the next restart.
+- While the app is stopped or recreated, a request through the proxy waits nginx's 60 s connect timeout before its 504.
+- **Stopping the bundle fails running turns:** `docker compose stop` and `down` stop vllm-a and vllm-b first (they wait on models-fetch, which waits on the proxy), so a turn still running fails at the model servers. To let them end, stop the proxy first (`docker compose stop proxy`: nginx's SIGQUIT lets open connections end within its `stop_grace_period`), then the rest. Untested.
+- The update command recreates every container, so the container logs from before the update are gone (copy them off first if needed).
+- Every update with `--build` leaves the previous app image dangling: run `docker image prune` after it.
+- Keycloak's server log has no line for a failed login: both realms have no event listener (`eventsListeners` `[]`, `test_realm_apply.py::test_a_failed_login_is_stored_as_an_event_and_never_logged`), and the events, with username and address, are stored in Keycloak's database for 180 days. Adding a listener (`jboss-logging`) in the console brings the WARN lines back until the next update. The proxy's error lines (502, 504, 413) have the client address, referrer and the query string, OIDC `code` included (ASVS appendix K).
+
+### GPU-server checklist (requirements §12; the user opens the server)
+
+- vLLM **0.34.0** (the pinned image) has never been started with these flags; only 0.33.0 ran here, one server at share 0.75 on a 12 GB card.
+- Both servers at `--gpu-memory-utilization 0.45` on one 24 GB GPU: unmeasured (KV cache size at lengths 5120 and 4096).
+- The download from the private repository (`models-fetch` with token and commit hash) has never run, nor the offline start after it.
+- B's real wait-then-serve (`deploy/vllm/wait_for.py` handing over to a second real server).
+- `shm_size: 2gb` has not run on a GPU; the GPU-missing start was not tested.
+- vLLM 0.34.0 refuses `/v1` without the key; it does not log request content (ASVS 16.1.1, appendix K).
+- The GPU smoke test's final version (`test_models.py::test_model_a_serves_the_local_weights_on_this_gpu`, log following) has had no successful run.
+- Carried: the e2e overall time limit, R12 interference.
+
+### Not tested in part 2
+
+- A client disconnect reaching the app through nginx.
+- The real host ports 80, 443 and 8443 (the tests publish on free loopback ports), and limits `on` on a real Linux host with outside clients.
+- A renewed TLS certificate taken up by the update command.
+- ~~The master refusal on 443 after the update (checked before it only);~~ DONE (`test_bundle_flow.py` checks it after the update too). No failure test for the `keycloak-master` one-shot.
+- HTTP request smuggling: ASVS 4.2.1 stays 7단계 몫 until a test sends conflicting `Content-Length` and `Transfer-Encoding`, a bad chunked body, and an HTTP/2 length mismatch through the proxy.
+- Keycloak `/resources/` asked for a folder (ASVS 13.4.3 note).
+- Keycloak screens not driven in a browser under the content policy: security keys (webauthn), credential removal confirmation, profile verification, page expired, password or OTP change started from the account console, the OTP page with two or more OTPs.
+- The control-character rule sees the decoded path only: of the Korean cases in `test_proxy.py::test_korean_text_is_not_taken_for_a_control_character`, only the 4 path cases exercise it; the 3 query-only cases do not.
+- A real Firefox on a questionnaire (above).
+- Test containers (postgres, playwright, ryuk) publish on all interfaces (pre-existing, tests only).
+- `test_compose_static.py` is not marked integration and runs in the plain suite only.
+
+### Supply chain (ASVS 15.1.1, 15.1.2, 15.2.1)
+
+- SBOM from `uv.lock`, `web/package-lock.json` and the images; a dependency check (Python and `npm audit`) and the images' advisories before a release; remediation times.
+- Accepted in part 2 (a ruling, not a user decision): the app image build fetches `uv` (pip), `npm` (npm install -g) and the build backend `uv_build` (a range in `pyproject.toml`) by version only, without hashes. The locked dependencies are hash-checked.
+
+### Found while recording
+
+- `deploy/openit.env.example` names the private weights repository as its example value (Hugging Face section). Replace it with a neutral example; the repository's name should not be in a committed file.
+- ~~`docs/security/asvs-5-l2.md` K25 measured the Keycloak event log line on the master realm only; check it on the openit realm when convenient.~~ DONE: the line was there on the openit realm too; both realms now have no event listener (`test_realm_apply.py::test_a_failed_login_is_stored_as_an_event_and_never_logged`).

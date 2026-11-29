@@ -1,0 +1,55 @@
+# Over compose.yaml in the bundle tests (tests/deploy/compose_support.py): the model
+# servers are tests/deploy/fake_vllm.py, run in the app image, so no GPU, no weights and
+# no vLLM image are needed; the proxy publishes on free loopback ports only. Paths are
+# relative to the repository root, the first file's directory.
+
+x-fake-vllm: &fake-vllm
+  image: ${COMPOSE_PROJECT_NAME}-app
+  pull_policy: never
+  healthcheck: !override
+    # As the real ones: ready when /v1/models answers to the key.
+    test:
+      - CMD
+      - python3
+      - -I
+      - -c
+      - "import os,urllib.request as u;u.urlopen(u.Request('http://127.0.0.1:8000/v1/models',headers={'Authorization':'Bearer '+os.environ['VLLM_API_KEY']}),timeout=3)"
+    interval: 2s
+    timeout: 5s
+    retries: 15
+
+services:
+  # Free ports on the loopback in place of 80, 443 and 8443.
+  proxy:
+    ports: !override
+      - "127.0.0.1::80"
+      - "127.0.0.1::443"
+      - "127.0.0.1::8443"
+
+  # The real script, in the app image: with OPENIT_MODELS_DIR it needs Python only, so
+  # the large vLLM image is not needed.
+  models-fetch:
+    image: ${COMPOSE_PROJECT_NAME}-app
+    pull_policy: never
+
+  vllm-a:
+    <<: *fake-vllm
+    deploy: !reset null
+    volumes: !override
+      - ./tests/deploy/fake_vllm.py:/opt/openit-test/fake_vllm.py:ro
+    command: !override
+      - python3
+      - /opt/openit-test/fake_vllm.py
+      - --served-model-name
+      - openit-a
+  vllm-b:
+    <<: *fake-vllm
+    deploy: !reset null
+    entrypoint: !reset null
+    volumes: !override
+      - ./tests/deploy/fake_vllm.py:/opt/openit-test/fake_vllm.py:ro
+    command: !override
+      - python3
+      - /opt/openit-test/fake_vllm.py
+      - --served-model-name
+      - openit-b

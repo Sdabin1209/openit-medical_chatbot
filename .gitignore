@@ -10,3 +10,7 @@ __pycache__/
 
 web/node_modules/
 web/dist/
+
+# The install settings (deploy/openit.env.example) hold every secret.
+.env
+.env.*

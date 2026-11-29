@@ -1,4 +1,5 @@
-"""The realm in deploy/keycloak/openit-realm.json, pinned on a real Keycloak.
+"""The realm in deploy/keycloak/openit-realm.json, pinned on a real Keycloak, applied
+the way the install applies it (keycloak-config-cli; tests/support/keycloak.py).
 
 Each test names the requirement or design item it pins: requirements §2, §3 (Q16, Q42,
 Q83, Q85, Q87), design §4, §15.14, §15.15, §16, ruling R21, and the ASVS rows of
@@ -1158,9 +1159,14 @@ def test_keycloak_cookie_attributes(keycloak: KeycloakRealm) -> None:
 def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> None:
     """ASVS 10.4.11. The app reads `sub` and the realm roles of a web token, nothing
     else. (API-key clients: adapters/keycloak/test_provider.py.)"""
+    # openit-backend also holds Keycloak's built-in `service_account` scope, which the
+    # realm file does not name: config-cli creates the client through the Admin API, where
+    # Keycloak 26.8.2 gives it to a client with a service account (`--import-realm` did
+    # not). Accepted: what it maps (pinned below) is the client's own ID and the caller's
+    # host and address, into this client's own tokens, and no role.
     for client_id, default in (
         (WEB_CLIENT_ID, {"basic", "roles", AUDIENCE_SCOPE}),
-        (BACKEND_CLIENT_ID, {"basic", "roles", "kc-admin-api"}),
+        (BACKEND_CLIENT_ID, {"basic", "roles", "kc-admin-api", "service_account"}),
     ):
         client_uuid = keycloak.admin.get_client_id(client_id)
         assert client_uuid is not None
@@ -1177,6 +1183,13 @@ def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> 
     ).json()
     assert [r["name"] for r in mapped["realmMappings"]] == [PATIENT_ROLE]
     assert mapped.get("clientMappings", {}) == {}
+
+    [added] = [s for s in keycloak.admin.get_client_scopes() if s["name"] == "service_account"]
+    assert {m["config"]["claim.name"] for m in added["protocolMappers"]} == {
+        "client_id",
+        "clientHost",
+        "clientAddress",
+    }
 
     # openit-backend keeps full scope, of a service account that holds only what the
     # backend uses (`query-groups` comes with `view-users`).

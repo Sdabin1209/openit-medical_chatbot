@@ -1,6 +1,6 @@
 # ASVS 5.0.0 L2 점검표
 
-작성일 2026-11-29, 5단계(계정과 보안) 끝 기준이고 같은 날 사용자 결정(Q87)을 반영했다. 같은 날 6단계(웹 화면) 끝에 6단계 몫 13행을 고쳤다. 요구사항 §10(Q23, Q71)이 정한 기준이고, 형식은 [5단계 설계](../superpowers/specs/2026-11-29-phase5-accounts-security-design.md) §10을 따른다.
+작성일 2026-11-29, 5단계(계정과 보안) 끝 기준이고 같은 날 사용자 결정(Q87)을 반영했다. 같은 날 6단계(웹 화면) 끝에 6단계 몫 13행을 고쳤다. 2026-11-30, 7단계 2부(설치 묶음) 끝에 2부가 정하는 32행을 고쳤다([2부 설계](../superpowers/specs/2026-11-29-phase7b-compose-bundle-design.md) §13). 남은 7단계 몫 17행은 3부(백업·복원, 첫 관리자, 설치·운영 문서)와 시험이 더 필요한 것이다. 요구사항 §10(Q23, Q71)이 정한 기준이고, 형식은 [5단계 설계](../superpowers/specs/2026-11-29-phase5-accounts-security-design.md) §10을 따른다.
 
 - 항목: [조사 표](../research/asvs-5-l2-checklist.md)의 L1·L2 253개 전부, ID와 장은 같다. 원문은 ASVS `v5.0.0_release`(커밋 `5cf9b032`). 요약은 조사 표의 것이고, 판정은 영어 원문으로 다시 확인했다.
 - 판정이 바뀌면 이 문서를 고친다. 6·7단계는 자기 몫의 행을 "충족"이나 "예외"로 바꾼다.
@@ -44,17 +44,17 @@
   - 예외: 충족하지 않으며, 이유를 근거 칸에 적었다. 요구사항(Q23, Q42, Q71 등)이 정한 것이 아니면 위 "사용자 결정"(Q87)에서 받아들인 것이다.
   - 해당 없음: 그 기능이 없다.
 - **조사 분류:** 조사 표의 처음 분류다. A4~A7 앱 단계, B Keycloak, C 프록시·배포.
-- **시험 표기:** `파일::시험`이다. 파일은 `tests/` 아래 경로에서 확장자를 뺀 것이고, 앞에 web이 붙으면 `web/src/` 아래의 화면 시험(Vitest)이다. `(통합)`은 `-m integration`(Docker) 시험이다. 2026-11-29에 Q87의 고침 뒤 통합 시험 115개가 파일별로 모두 통과했다.
+- **시험 표기:** `파일::시험`이다. 파일은 `tests/` 아래 경로에서 확장자를 뺀 것이고, 앞에 web이 붙으면 `web/src/` 아래의 화면 시험(Vitest)이다. `(통합)`은 `-m integration`(Docker) 시험이다. 2026-11-29에 Q87의 고침 뒤 통합 시험 115개가 파일별로 모두 통과했다. 7단계 2부의 `deploy/` 묶음 시험(가짜 모델 서버, 자체 서명 인증서, `off`와 시험 안의 `on`)은 2부의 과제마다 파일별로 통과했고, 마지막 과제(2026-11-30)가 `test_app_image`와 `test_fake_vllm` 밖의 파일을 모두 다시 돌렸다. GPU가 있어야 하는 `deploy/test_models::test_model_a_serves_the_local_weights_on_this_gpu`는 건너뛰었다.
 - **(grep):** 2026-11-29에 저장소를 검색해 "없음"을 확인했다. 회귀를 막는 시험은 아니다.
-- **실측 Kn:** 부록 L. 시험 Keycloak 26.8.2에 realm 파일을 가져와 손으로 확인했다. 시험이 같이 고정하는 것이 아니면 회귀 시험은 아니다.
+- **실측 Kn:** 부록 L. 시험 Keycloak 26.8.2에 realm 파일을 가져와 손으로 확인했다(K25는 realm 파일 없이). 시험이 같이 고정하는 것이 아니면 회귀 시험은 아니다.
 
 ## 요약
 
 | 상태 | 개수 |
 |---|---|
-| 충족 | 128 |
-| 7단계 몫 | 49 |
-| 예외 | 22 |
+| 충족 | 159 |
+| 7단계 몫 | 17 |
+| 예외 | 23 |
 | 해당 없음 | 54 |
 | 합계 | 253 |
 
@@ -63,39 +63,42 @@
 | 장 | 충족 | 7단계 몫 | 예외 | 해당 없음 | 합 |
 |---|---|---|---|---|---|
 | V1 Encoding and Sanitization | 13 | 0 | 0 | 14 | 27 |
-| V2 Validation and Business Logic | 8 | 1 | 1 | 1 | 11 |
-| V3 Web Frontend Security | 9 | 7 | 3 | 0 | 19 |
-| V4 API and Web Service | 1 | 3 | 0 | 6 | 10 |
+| V2 Validation and Business Logic | 9 | 0 | 1 | 1 | 11 |
+| V3 Web Frontend Security | 15 | 0 | 4 | 0 | 19 |
+| V4 API and Web Service | 3 | 1 | 0 | 6 | 10 |
 | V5 File Handling | 0 | 0 | 0 | 9 | 9 |
-| V6 Authentication | 17 | 8 | 3 | 7 | 35 |
-| V7 Session Management | 14 | 2 | 2 | 0 | 18 |
+| V6 Authentication | 20 | 5 | 3 | 7 | 35 |
+| V7 Session Management | 15 | 1 | 2 | 0 | 18 |
 | V8 Authorization | 6 | 0 | 0 | 1 | 7 |
 | V9 Self-contained Tokens | 7 | 0 | 0 | 0 | 7 |
 | V10 OAuth and OIDC | 20 | 0 | 3 | 6 | 29 |
 | V11 Cryptography | 8 | 1 | 4 | 1 | 14 |
-| V12 Secure Communication | 1 | 4 | 2 | 2 | 9 |
-| V13 Configuration | 1 | 10 | 2 | 0 | 13 |
-| V14 Data Protection | 7 | 2 | 0 | 0 | 9 |
-| V15 Secure Coding and Architecture | 7 | 6 | 0 | 0 | 13 |
-| V16 Security Logging and Error Handling | 9 | 5 | 2 | 0 | 16 |
+| V12 Secure Communication | 4 | 1 | 2 | 2 | 9 |
+| V13 Configuration | 11 | 0 | 2 | 0 | 13 |
+| V14 Data Protection | 8 | 1 | 0 | 0 | 9 |
+| V15 Secure Coding and Architecture | 10 | 3 | 0 | 0 | 13 |
+| V16 Security Logging and Error Handling | 10 | 4 | 2 | 0 | 16 |
 | V17 WebRTC | 0 | 0 | 0 | 7 | 7 |
 
-예외 항목: 2.2.3, 3.3.1, 3.3.2, 3.3.3, 6.3.3, 6.4.1, 6.5.5, 7.4.3, 7.5.2, 10.3.2, 10.4.1, 10.7.1, 11.2.2, 11.2.3, 11.4.1, 11.5.1, 12.3.1, 12.3.3, 13.2.1, 13.3.1, 16.2.1, 16.4.3. L1은 3.3.1, 6.4.1, 10.4.1, 11.4.1이다.
+예외 항목: 2.2.3, 3.3.1, 3.3.2, 3.3.3, 3.4.3, 6.3.3, 6.4.1, 6.5.5, 7.4.3, 7.5.2, 10.3.2, 10.4.1, 10.7.1, 11.2.2, 11.2.3, 11.4.1, 11.5.1, 12.3.1, 12.3.3, 13.2.1, 13.3.1, 16.2.1, 16.4.3. L1은 3.3.1, 6.4.1, 10.4.1, 11.4.1이다. 3.4.3은 Q95(2026-11-30)다. 설치가 `OPENIT_ADDRESS_LIMITS=off`(Docker Desktop)이면 2.4.1, 6.1.1, 6.3.1도 예외다(ADR 0014). 표는 이 셋을 충족으로 센다.
+
+남은 7단계 몫: 4.2.1, 6.2.4, 6.2.11, 6.2.12, 6.3.4, 6.4.4, 7.4.2, 11.1.1, 12.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 16.1.1, 16.2.2, 16.2.4, 16.4.2. 각 행의 "3부:"가 할 일이다.
 
 4·5단계 몫이었거나 realm 설정의 일인데 7단계로 넘긴 항목(각 행의 "넘김:"에 이유): 2.4.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 13.4.5, 14.2.4, 15.2.2, 15.2.3, 16.1.1, 16.2.2, 16.2.3, 16.2.4. 6단계 몫에서 7단계로 넘긴 항목: 3.4.3.
 
 ## 바로 볼 틈
 
-지금 상태에서 운영하면 열려 있는 것이고, 모두 7단계가 닫는다.
+7단계 2부(설치 묶음) 끝, 2026-11-30 기준으로 지금 운영하면 열려 있는 것이다.
 
 | 항목 | 틈 |
 |---|---|
-| 2.4.1, 6.1.1, 6.3.1 | 크리덴셜 스터핑과 자동 가입을 막는 것이 없다 |
-| 3.4.3 | Keycloak의 로그인·가입·계정 화면의 CSP에 `base-uri`와 스크립트 제한이 없다 |
-| 7.5.1 | Keycloak 계정 REST API(`account/credentials`, `account/v1alpha1/credentials`)로 OTP를 재인증 없이 지울 수 있다 |
-| 7.4.2 | 계정을 비활성화해도 SSO 세션은 남아, 다시 켜면 되살아난다 |
-| 6.3.4 | 관리자 권한을 받기 전에 관리 화면에 로그인해 받은 토큰과 master realm 관리자에는 OTP가 없다 |
-| 11.1.1 | DB 비밀번호를 세 구성요소가 함께 쓴다 |
+| 2.4.1, 6.1.1, 6.3.1 | `OPENIT_ADDRESS_LIMITS=off`(Docker Desktop)이면 크리덴셜 스터핑과 자동 가입을 늦추는 것이 없다(ADR 0014). `on`에서도 여러 주소를 쓰는 공격은 막지 못한다 |
+| 3.4.3 | Keycloak 화면에 스크립트가 주입되면 실행된다(`'unsafe-inline'`, Q95) |
+| 6.2.4, 6.2.11, 6.2.12 | 운영 비밀번호 차단 목록이 아직 없다. 묶음은 저장소의 시험용 5줄 목록으로도 시작한다 |
+| 7.4.2 | 계정을 비활성화해도 SSO 세션은 남아, 다시 켜면 되살아난다(운영 절차는 3부) |
+| 6.3.4 | 관리자 권한을 받기 전에 관리 화면에 로그인해 받은 토큰은 권한을 받은 뒤 OTP 없이 관리 권한이 된다(관리자는 새 전용 계정, 절차는 3부) |
+| 4.2.1 | 요청 밀반입을 시험하지 않았다 |
+| 16.1.1 | vLLM 0.34.0이 요청 내용을 로그에 남기는지 확인하지 못했다 |
 
 앱의 남은 위험(API 키의 지속, 관리자 권한을 받기 전의 관리 화면 토큰, `openit-backend` 비밀값 유출, 임시 비밀번호)은 [ADR 0010](../adr/0010-asvs-6-3-3-optional-otp.md)에 있다.
 
@@ -147,28 +150,28 @@
 | 2.3.2 | L2 | 문서화된 업무 한도를 구현 | A5 | 앱 5단계 | 충족 | 부록 A의 한도: `application/test_turns::test_utterance_length_counts_characters`, `application/test_api_keys::test_limit_five_and_compensates`, `adapters/db/test_sql_uow::test_concurrent_api_key_issue_respects_limit`(통합), `interfaces/api/test_rate_limit::test_default_limits`. |
 | 2.3.3 | L2 | 업무 작업은 전부 성공하거나 되돌림 | A4 | 앱 4단계 | 충족 | `support/uow_contract::test_contract_uncommitted_changes_roll_back`(메모리·PostgreSQL 공통), `application/test_turns::test_save_failure_unlocks_and_yields_internal`. |
 | 2.3.4 | L2 | 한정 자원 이중 예약 방지 | N/A | 해당 없음 | 해당 없음 | 좌석 같은 한정 자원이 없다. 문진 잠금은 2.3.1, API 키 5개 한도는 2.3.2. |
-| 2.4.1 | L2 | 과다 호출에 대한 자동화 방지 통제 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 앱 경로의 한도는 있다(`interfaces/api/test_rate_limit::test_turn_limit_rejects_before_lock`, `interfaces/api/test_rate_limit::test_session_start_limited_per_patient`, `interfaces/api/test_rate_limit::test_bearer_attempts_limited_per_address`, `interfaces/api/test_rate_limit::test_retry_after_header`, `interfaces/api/test_account_routes::test_api_key_issue_limited_per_patient`, `interfaces/api/test_login_routes::test_auth_routes_limited_per_address`; 부록 B). Keycloak의 가입 화면에는 자동화 방지가 없어 한 주소의 가입 25건이 1.4초에 모두 받아들여졌다(2026-11-29 과제 12 리뷰 실측). 앱의 한도는 이 화면에 닿지 않는다. 주소 제한은 설치 선택이다(ADR 0014): **on: 프록시·앱 제한 / off(Docker Desktop): 예외**. 프록시의 몫은 계속 7단계다. off에서는 Bearer 확인(introspection)도 주소별로 늦추지 않는다(환자별 한도와 키별 구조는 그대로). 7단계가 프록시를 nginx로 바꿔 `limit_req`로 막는다(판정 R22, Q87 18). |
+| 2.4.1 | L2 | 과다 호출에 대한 자동화 방지 통제 | A5 | 앱 5단계 | 충족 | **on: 충족 / off(Docker Desktop): 예외**(ADR 0014, Q92). 앱 경로의 한도는 있다(`interfaces/api/test_rate_limit::test_turn_limit_rejects_before_lock`, `interfaces/api/test_rate_limit::test_session_start_limited_per_patient`, `interfaces/api/test_rate_limit::test_bearer_attempts_limited_per_address`, `interfaces/api/test_rate_limit::test_retry_after_header`, `interfaces/api/test_account_routes::test_api_key_issue_limited_per_patient`, `interfaces/api/test_login_routes::test_auth_routes_limited_per_address`; 부록 B). on이면 프록시가 Keycloak의 로그인·OTP 제출(`login-actions/*`)과 가입을 한 묶음으로, 토큰 주소와 client 자격 증명을 받는 주소를 다른 묶음으로 주소별로 세고, 넘으면 429다(`deploy/test_proxy::test_on_limits_login_registration_and_token_by_address`, `deploy/test_proxy::test_the_app_limits_each_client_by_its_own_address` (통합)). off에서는 프록시도 앱도 주소로 세지 않는다(`deploy/test_proxy::test_off_limits_nothing` (통합)). 그때는 자동 가입과 Bearer 시도를 주소별로 늦추는 것이 없고 환자별 한도와 계정 잠금만 남는다. 여러 주소를 쓰는 공격은 on에서도 막지 못한다(ADR 0012). (Q87 18) |
 
 ### V3 Web Frontend Security
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 3.2.1 | L1 | 브라우저가 응답을 잘못된 문맥으로 렌더링하지 않게 하는 통제 | C | 프록시·배포 | 7단계 몫 | 앱의 모든 응답에 `X-Content-Type-Options: nosniff`와 CSP(`default-src 'self'` 등, 3.4.3)가 붙는다. API·웹 경로의 JSON·SSE 응답을 직접 열었을 때를 막는 CSP `sandbox` 지시어(또는 `Sec-Fetch-*` 확인)는 아직 없다. 7단계에서 정하며, `sandbox`는 앱의 정책에 더하고(nginx는 CSP를 붙이지 않음) `Sec-Fetch-*` 규칙은 nginx에 둘 수 있다. |
+| 3.2.1 | L1 | 브라우저가 응답을 잘못된 문맥으로 렌더링하지 않게 하는 통제 | C | 프록시·배포 | 충족 | 앱: JSON, 문제 상세, SSE 응답의 CSP에 `sandbox`가 붙어, 직접 열어도 문서로 동작하지 않는다. HTML과 정적 파일은 3.4.3의 정책 그대로다(`interfaces/api/test_base::test_sandbox_only_on_data_responses`, `interfaces/api/test_base::test_security_headers_on_success_and_500`). 모든 응답에 `nosniff`가 하나 있다. 프록시는 앱의 머리글을 그대로 넘기고, 프록시 자신과 Keycloak의 응답에도 붙는다(`deploy/test_proxy::test_the_apps_headers_pass_unchanged`, `deploy/test_proxy::test_every_answer_carries_one_of_each_security_header` (통합)). Keycloak의 JSON 응답에는 `sandbox`가 없다(정책이 없는 응답에는 프록시가 `frame-ancestors 'none'`을 붙인다). |
 | 3.2.2 | L1 | 텍스트는 textContent 등 안전한 함수로 렌더링 | A6 | 앱 6단계 | 충족 | 글자는 React의 텍스트 노드로만 넣는다. SSE 조각도 같다(web `pages/SessionPage.test.tsx::test_markup_in_a_token_shows_literally`). `innerHTML`, `dangerouslySetInnerHTML`은 `web/src`에 없다(grep). |
 | 3.3.1 | L1 | 쿠키에 Secure, 이름에 __Host- 또는 __Secure- 접두사 | A5 | 앱 5단계 | 예외 | 앱의 두 쿠키는 `__Host-`와 `Secure`다(`interfaces/api/test_login_routes::test_login_callback_sets_session_cookie_and_redirects`, `interfaces/api/test_login_routes::test_login_redirects_to_the_public_authorize_endpoint`). Keycloak의 쿠키 다섯(`AUTH_SESSION_ID`, `KC_AUTH_SESSION_HASH`, `KC_RESTART`, `KEYCLOAK_IDENTITY`, `KEYCLOAK_SESSION`)은 모두 `Secure`지만 `__Host-`·`__Secure-` 접두사가 없다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). 이름은 Keycloak 26.8.2가 정하고 realm 설정과 서버 옵션에 바꾸는 항목이 없다. 제품을 고치지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 1). 설치 문서의 상위 도메인 주의는 7단계다. |
 | 3.3.2 | L2 | 쿠키 SameSite를 용도에 맞게 | A5 | 앱 5단계 | 예외 | 앱의 두 쿠키는 `SameSite=Lax`다(3.3.1의 앱 시험). Keycloak의 쿠키는 모두 `SameSite=None`이다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). 다른 site의 client도 SSO를 쓰게 하는 값이어서, 앱과 `auth.<도메인>`이 같은 site인 이 서비스에는 필요한 것보다 넓다. 바꾸는 설정이 없고 제품을 고치지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 1). |
 | 3.3.3 | L2 | 쿠키 이름에 __Host- 접두사 | A5 | 앱 5단계 | 예외 | 앱은 `__Host-openit_session`(`interfaces/api/auth.py`), `__Host-openit_login`(`login.py`)이고 `Path=/`, `Domain` 없음이다(3.3.1의 앱 시험). Keycloak의 쿠키에는 `__Host-`가 없고 경로가 `/realms/openit/`다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). Keycloak은 다른 호스트라(Q84) 앱의 `__Host-` 쿠키를 덮지 못한다. 제품을 고치지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 1). |
 | 3.3.4 | L2 | 세션 토큰 쿠키에 HttpOnly, 값은 쿠키로만 전달 | A5 | 앱 5단계 | 충족 | 앱: `HttpOnly`(3.3.1의 앱 시험). 세션 ID는 `Set-Cookie`로만 가고 DB에는 해시만 둔다(`application/test_auth::test_session_id_stored_as_hash_only`). `/account/session`과 `/auth/session`의 본문은 CSRF 토큰이고 세션 ID가 아니다(`interfaces/api/test_account_routes::test_account_session_returns_csrf`, `interfaces/api/test_login_routes::test_unapproved_user_fetches_the_token_and_logs_out`). Keycloak: 세션 토큰이 든 `AUTH_SESSION_ID`, `KEYCLOAK_IDENTITY`, `KC_RESTART`는 `HttpOnly`다. 스크립트가 읽는 `KEYCLOAK_SESSION`, `KC_AUTH_SESSION_HASH`는 세션 ID의 SHA-384 해시만 담으며, Keycloak의 로그인 화면 스크립트와 세션 확인 iframe이 읽도록 만든 값이다(`deploy/test_keycloak_realm::test_keycloak_cookie_attributes` (통합)). |
-| 3.4.1 | L1 | 모든 응답에 HSTS(1년 이상, L2는 하위 도메인 포함) | C | 프록시·배포 | 7단계 몫 | 프록시의 HSTS(7단계). Keycloak 응답은 기본 HSTS를 이미 보낸다(실측 K16). |
+| 3.4.1 | L1 | 모든 응답에 HSTS(1년 이상, L2는 하위 도메인 포함) | C | 프록시·배포 | 충족 | 프록시가 두 호스트의 443과 8443 응답에 `Strict-Transport-Security: max-age=31536000; includeSubDomains`를 하나만 붙인다(Keycloak의 것은 지운다). 위쪽의 응답과 프록시 자신의 응답(404, 405, 400, 403, 302, 429, 502·504)에서 확인했다(`deploy/test_proxy::test_every_answer_carries_one_of_each_security_header`, `deploy/test_proxy::test_the_answer_for_a_service_that_is_away_carries_them`, `deploy/test_proxy::test_on_limits_login_registration_and_token_by_address` (통합)). 80의 응답에는 없다(브라우저는 HTTP로 받은 HSTS를 무시한다, `deploy/test_proxy::test_the_plain_http_answers_carry_them_too` (통합)). `includeSubDomains`는 두 이름 각각의 아래에 걸린다. |
 | 3.4.2 | L1 | CORS Access-Control-Allow-Origin은 고정값이거나 허용 목록 검증 | A4 | 앱 4단계 | 충족 | `src/`에 `CORSMiddleware`가 없고 `Access-Control-*` 머리글을 만들지 않는다(grep). |
-| 3.4.3 | L2 | Content-Security-Policy 헤더 | A6 | Keycloak 설정 | 7단계 몫 | 넘김: 앱의 응답은 충족한다. 모든 응답에 `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`가 붙고(`interfaces/api/test_base::test_security_headers_on_success_and_500`, `interfaces/api/test_web_static::test_each_screen_path_answers_the_index`), 실제 화면에서 거절된 것이 없다(`browser/test_web_flow::test_a_patients_whole_visit` (통합)). API 문서를 켠 때의 `/docs`, `/redoc`만 CSP가 없고, 꺼져 있으면 그 경로에도 붙는다(`interfaces/api/test_base::test_docs_paths_keep_the_policy_while_the_docs_are_off`). 그러나 Keycloak의 응답은 충족하지 않는다. 시험 Keycloak 26.8.2(배포 realm 파일)에서 2026-11-29에 로그인, 가입, 틀린 비밀번호, 계정 콘솔, 오류 화면이 보낸 정책은 모두 `frame-src 'self'; frame-ancestors 'self'; object-src 'none';`이었다. `base-uri`, `default-src`, `script-src`가 없고 화면마다 인라인 스크립트(import map 포함)가 3~7개 있다(`<base>` 요소는 없음). realm 파일은 `browserSecurityHeaders`를 정하지 않아 Keycloak 기본값이다. 7단계 일이다. |
-| 3.4.4 | L2 | 모든 응답에 X-Content-Type-Options: nosniff | C | 프록시·배포 | 7단계 몫 | 앱의 응답에는 6단계부터 붙는다(`interfaces/api/test_base::test_security_headers_on_success_and_500`). 프록시와 Keycloak 쪽 응답의 확인은 7단계. |
-| 3.4.5 | L2 | Referrer-Policy 설정 | C | 프록시·배포 | 7단계 몫 | 앱의 응답에는 6단계부터 `Referrer-Policy: no-referrer`가 붙는다(3.4.4의 시험). OIDC `code`·`state`가 Referer로 새지 않게 한다. 프록시와 Keycloak 쪽 확인은 7단계. |
-| 3.4.6 | L2 | 모든 응답에 CSP frame-ancestors | C | 프록시·배포 | 7단계 몫 | 앱의 응답에는 6단계부터 `frame-ancestors 'none'`이 붙는다(3.4.3의 시험). 프록시는 겹쳐 붙이지 않고, Keycloak 쪽 확인은 7단계. |
+| 3.4.3 | L2 | Content-Security-Policy 헤더 | A6 | Keycloak 설정 | 예외 | 앱의 응답은 충족한다: 모든 응답에 `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`가 붙고(`interfaces/api/test_base::test_security_headers_on_success_and_500`, `interfaces/api/test_web_static::test_each_screen_path_answers_the_index`), 실제 화면에서 거절된 것이 없다(`browser/test_web_flow::test_a_patients_whole_visit` (통합)). API 문서를 켠 때의 `/docs`, `/redoc`만 CSP가 없다(`interfaces/api/test_base::test_docs_paths_keep_the_policy_while_the_docs_are_off`). 프록시 자신의 응답은 `default-src 'none'; base-uri 'none'; frame-ancestors 'none'`이다(`deploy/test_proxy::test_every_answer_carries_one_of_each_security_header` (통합)). **Keycloak 화면이 예외다(사용자 결정 Q95, 2026-11-30).** openit realm(realm 파일)과 master realm(일회성 `keycloak-master`)이 같은 정책 `frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; script-src 'self' 'unsafe-inline';`을 보내고, 갱신 명령이 손으로 바꾼 값을 되돌린다(`deploy/test_realm_apply::test_the_screens_carry_the_policy_and_keycloaks_other_headers`, `deploy/test_content_policy::test_master_answers_carry_the_policy_and_keycloaks_other_headers`, `deploy/test_bundle_flow::test_the_bundle_serves_a_patient_and_keeps_them_through_an_update` (통합)). 막는 것: `<base>`, `<object>`, 다른 출처의 스크립트, `data:` 스크립트, `eval`, `new Function`, 문자열 `setTimeout`. 막지 못하는 것: 주입된 인라인 `<script>`, 이벤트 처리기 속성, `javascript:` 링크(시험이 이것들이 실행됨을 확인한다). `default-src`가 없어 스타일, 그림, 연결은 제한하지 않는다(`deploy/test_content_policy::test_the_policy_is_enforced`: 세 엔진, 로그인 화면과 계정 화면 (통합)). 이유: Keycloak 26.8.2 기본 화면의 인라인 스크립트가 로그인마다 달라지고 nonce가 없어 hash도 nonce도 걸 수 없다(`deploy/test_content_policy::test_no_hash_or_nonce_could_name_the_login_pages_scripts` (통합)). 자체 로그인 테마는 만들지 않는다(Q95). 이 정책에서 openit realm의 화면 24개와 master의 로그인·관리 화면 17개가 세 엔진에서 거절 없이 동작한다(`deploy/test_content_policy::test_every_screen_works_under_the_policy`, `deploy/test_content_policy::test_the_master_login_and_console_work_under_the_policy` (통합)). 브라우저로 돌리지 않은 화면: 보안 키(webauthn), 자격 증명 삭제 확인, 프로필 확인, 페이지 만료, 계정 화면에서 시작한 비밀번호·OTP 변경, OTP가 둘 이상일 때의 OTP 화면. 남은 위험: Keycloak 화면에 스크립트가 주입되면 실행된다. Keycloak을 올려 nonce가 생기거나 스크립트가 고정되면 위 hash·nonce 시험이 실패해 알린다. |
+| 3.4.4 | L2 | 모든 응답에 X-Content-Type-Options: nosniff | C | 프록시·배포 | 충족 | 앱의 응답에는 6단계부터 붙는다(`interfaces/api/test_base::test_security_headers_on_success_and_500`). Keycloak 화면은 자기 `nosniff`를 보내고, `nosniff`가 없는 응답(프록시 자신의 응답, 그것을 보내지 않은 위쪽의 응답)에는 프록시가 붙인다. 응답마다 정확히 하나다: 두 호스트의 443·8443·80과 Keycloak의 정적 파일, 413, 429, 502·504(`deploy/test_proxy::test_every_answer_carries_one_of_each_security_header`, `deploy/test_proxy::test_the_plain_http_answers_carry_them_too`, `deploy/test_proxy::test_a_static_file_of_keycloak_carries_them`, `deploy/test_proxy::test_a_large_bodys_refusal_carries_them`, `deploy/test_proxy::test_on_limits_login_registration_and_token_by_address`, `deploy/test_proxy::test_the_answer_for_a_service_that_is_away_carries_them` (통합)). |
+| 3.4.5 | L2 | Referrer-Policy 설정 | C | 프록시·배포 | 충족 | 앱: 모든 응답에 `Referrer-Policy: no-referrer`(`interfaces/api/test_base::test_security_headers_on_success_and_500`), 프록시를 지나도 그대로다(`deploy/test_proxy::test_the_apps_headers_pass_unchanged` (통합)). Keycloak: openit과 master realm의 화면이 `no-referrer`를 보낸다(`deploy/test_realm_apply::test_the_screens_carry_the_policy_and_keycloaks_other_headers`, `deploy/test_content_policy::test_master_answers_carry_the_policy_and_keycloaks_other_headers` (통합)). 그래서 OIDC `code`·`state`가 Referer로 새지 않는다. 프록시 자신의 응답(오류 화면, 리디렉트)에는 이 머리글이 없다. 그 화면은 아무것도 불러오지 않고(`default-src 'none'`) 링크도 없다. |
+| 3.4.6 | L2 | 모든 응답에 CSP frame-ancestors | C | 프록시·배포 | 충족 | 앱: 모든 응답에 `frame-ancestors 'none'`(3.4.3의 시험). Keycloak: openit과 master realm의 HTML 화면은 `frame-ancestors 'self'`와 `X-Frame-Options: SAMEORIGIN`이다(3.4.3의 Keycloak 시험). 계정·관리 화면이 틀(iframe)로 불러 쓰는 세 쪽(`login-status-iframe.html`, `3p-cookies/step1.html`, `step2.html`)은 Keycloak이 `frame-ancestors`와 `X-Frame-Options`를 빼고 보내므로, 프록시가 openit과 master realm의 이 세 경로(Keycloak이 함께 내주는 끝 `/` 표기 포함)에만 두 번째 정책 `Content-Security-Policy: frame-ancestors 'self'`를 더한다(`deploy/nginx/templates/default.conf.template`의 `map`, `deploy/nginx/auth.conf`, 두 리스너). 다른 realm은 없다. 브라우저는 두 정책을 모두 지킨다. 이 쪽을 틀로 여는 것은 같은 출처의 콘솔뿐이다(앱은 keycloak-js를 쓰지 않는다). 443의 openit과 8443의 master·openit에서 Keycloak의 정책은 그대로이고 이 정책이 더해진다(`deploy/test_content_policy::test_the_framed_pages_may_be_framed_by_their_own_origin_only`, `deploy/test_content_policy::test_every_spelling_of_a_framed_page_carries_the_policy`, `deploy/test_proxy::test_every_answer_carries_one_of_each_security_header` (통합)). nginx가 읽기 전에 거절한 요청(읽을 수 없는 요청 줄, 414, 너무 긴 머리글, 잘못된 Host)도 오류 로그에 접속 주소를 남기지 않는다(`deploy/test_proxy::test_a_request_nginx_cannot_read_leaves_nothing_in_the_log` (통합)). openit의 계정·관리 화면과 master 관리 화면은 이 정책에서도 세 엔진에서 거절 없이 동작하고, 틀로 연 쪽이 두 정책을 받았다(`deploy/test_content_policy::test_every_screen_works_under_the_policy`, `deploy/test_content_policy::test_the_master_login_and_console_work_under_the_policy` (통합)). CSP가 없는 응답(Keycloak의 JSON 등, 프록시 자신의 응답)에는 프록시가 `frame-ancestors 'none'`을 붙인다(`deploy/test_proxy::test_every_answer_carries_one_of_each_security_header` (통합)). |
 | 3.5.1 | L1 | CORS 사전 요청에 기대지 않는 요청은 앱 자신에서 왔는지 검증(CSRF 방어) | A5 | 앱 5단계 | 충족 | 동기화 토큰: `interfaces/api/test_auth_dependencies::test_cookie_post_needs_csrf_bearer_does_not`, `interfaces/api/test_auth_dependencies::test_unsafe_methods_need_csrf`, `interfaces/api/test_account_routes::test_api_key_changes_need_csrf`, `interfaces/api/test_login_routes::test_logout_requires_csrf_and_works_for_revoked_user`. |
 | 3.5.2 | L1 | 사전 요청에 기대는 경우 사전 요청 없이는 호출 못 하게 | A5 | 앱 5단계 | 충족 | `/api/v1`은 `Authorization` 머리글만 받아 사전 요청이 필요하고, CORS 허용이 없다(`interfaces/api/test_auth_dependencies::test_api_routes_take_bearer_only`). 쿠키 경로는 3.5.1의 토큰을 요구한다. |
 | 3.5.3 | L1 | 민감 기능은 POST, PUT, PATCH, DELETE로 | A4 | 앱 4단계 | 충족 | 상태 변경은 POST·DELETE뿐이다(`interfaces/api/sessions.py`, `turns.py`, `account.py`, `login.py`의 logout). `GET /auth/login`·`/auth/callback`은 OIDC 리디렉트이고 `state`가 지킨다(`interfaces/api/test_login_routes::test_callback_state_mismatch_or_replay_is_400`). |
-| 3.5.4 | L2 | 서로 다른 앱은 다른 호스트명에 둔다 | C | 프록시·배포 | 7단계 몫 | 결정은 끝났다(Q84: `auth.<도메인>`). 프록시와 `KC_HOSTNAME` 배포는 7단계. |
+| 3.5.4 | L2 | 서로 다른 앱은 다른 호스트명에 둔다 | C | 프록시·배포 | 충족 | 서비스 도메인은 앱만, 인증 도메인(`auth.<도메인>`)은 Keycloak만 연다. 프록시는 이름마다 server를 두고, 모르는 이름에는 TLS를 맺지 않거나 답하지 않는다(`deploy/test_proxy::test_a_name_of_no_server_gets_no_handshake`, `deploy/test_proxy::test_a_host_of_no_server_gets_no_answer`, `deploy/test_proxy::test_the_allowed_paths_reach_keycloak` (통합)). `KC_HOSTNAME`은 공개 `https://auth.<도메인>`이고 토큰의 발급자도 그 주소다(`deploy/test_compose_core::test_the_realm_holds_the_install_values_and_public_addresses` (통합)). (Q84) |
 | 3.5.5 | L2 | postMessage는 출처 검증 | N/A | 앱 6단계 | 충족 | `window.postMessage`는 쓰지 않는다. 탭끼리의 알림(로그아웃, 만료, 활동)은 브라우저가 같은 출처로 묶는 `BroadcastChannel`이고, 받는 쪽은 정해진 꼴의 메시지만 처리한다(`web/src/sessionChannel.ts`, web `sessionEnd.test.tsx` "ignores what is not one of its messages"). |
 | 3.7.1 | L2 | 지원되는 안전한 클라이언트 기술만 | A6 | 앱 6단계 | 충족 | 플러그인, Flash, Java 애플릿, 외부 CDN 없이 자체 정적 파일(HTML, CSS, ES 모듈)만 쓴다. 빌드 결과에 외부에서 불러오는 자원이 없다(CSP `default-src 'self'`, `browser/test_web_flow::test_a_patients_whole_visit` (통합)). |
 | 3.7.2 | L2 | 다른 호스트로 자동 이동은 허용 목록에서만 | A5 | 앱 5단계 | 충족 | 앱의 리디렉트는 설정의 Keycloak 공개 주소와 내부 경로뿐이다: `interfaces/api/test_login_routes::test_next_rejects_external_targets`, `interfaces/api/test_login_routes::test_login_redirects_to_the_public_authorize_endpoint`. |
@@ -178,9 +181,9 @@
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
 | 4.1.1 | L1 | 본문 있는 응답은 Content-Type과 charset | A4 | 앱 4단계 | 충족 | JSON `application/json`, 문제 상세 `application/problem+json`(`interfaces/api/test_rate_limit::test_retry_after_header`), SSE는 `text/event-stream; charset=utf-8`(`interfaces/api/test_turns_api::test_turn_stream_event_names_and_data`, charset은 FastAPI `EventSourceResponse` 실측). 화면의 HTML과 스크립트도 `charset=utf-8`이다(`interfaces/api/test_web_static::test_each_screen_path_answers_the_index`, `interfaces/api/test_web_static::test_an_asset_is_cached_for_good`). |
-| 4.1.2 | L2 | HTTP→HTTPS 자동 이동은 사람용 엔드포인트만 | C | 프록시·배포 | 7단계 몫 | 프록시의 80 포트: `/api`는 리다이렉트하지 않고 거절한다. |
-| 4.1.3 | L2 | 중간 계층이 붙인 헤더는 사용자가 덮어쓸 수 없음 | C | 프록시·배포 | 7단계 몫 | 프록시가 `X-Forwarded-*`를 덮어쓰고 `OPENIT_FORWARDED_ALLOW_IPS`를 프록시 주소로 둔다. |
-| 4.2.1 | L2 | HTTP 요청 밀반입 방지 | C | 프록시·배포 | 7단계 몫 | 프록시와 uvicorn(h11)의 표준 파서. 배포 구성에서 확인한다. |
+| 4.1.2 | L2 | HTTP→HTTPS 자동 이동은 사람용 엔드포인트만 | C | 프록시·배포 | 충족 | 80에서는 화면 주소(`/`, `/keys`, `/login-error`, `/sessions/*`, 계정 화면, openit 관리 화면)의 GET·HEAD만 308로 https에 보내고, 그 밖(`/api`, 앱의 인증 경로, 토큰 주소, POST 등)은 403으로 거절한다(`deploy/test_proxy::test_http_sends_a_screen_to_https`, `deploy/test_proxy::test_http_refuses_everything_else` (통합)). |
+| 4.1.3 | L2 | 중간 계층이 붙인 헤더는 사용자가 덮어쓸 수 없음 | C | 프록시·배포 | 충족 | 프록시가 `X-Forwarded-For`, `-Proto`, `-Host`, `-Port`를 자기 값으로 덮어쓰고 `Forwarded`, `X-Real-IP`, `X-Forwarded-Prefix`, `X-Forwarded-Server`, `X-HTTP-Method-Override`를 비운다(`deploy/nginx/forwarded.conf`). 앱(`OPENIT_FORWARDED_ALLOW_IPS`)과 Keycloak(`KC_PROXY_TRUSTED_ADDRESSES`)은 프록시의 고정 주소가 보낸 머리글만 믿는다. client가 위조한 `X-Forwarded-For`는 Keycloak 이벤트에도 앱의 주소별 한도에도 쓰이지 않고, 안쪽의 다른 서비스가 Keycloak에 보낸 것도 무시된다(`deploy/test_proxy::test_the_client_cannot_name_its_own_address`, `deploy/test_proxy::test_the_app_limits_each_client_by_its_own_address`, `deploy/test_proxy::test_keycloak_believes_forwarded_headers_from_the_proxy_alone`, `deploy/test_proxy::test_the_app_believes_forwarded_headers_from_the_proxy_alone`, `deploy/test_compose_core::test_the_app_and_keycloak_are_told_the_proxys_fixed_address` (통합)). |
+| 4.2.1 | L2 | HTTP 요청 밀반입 방지 | C | 프록시·배포 | 7단계 몫 | 앞단은 nginx 1.30.8의 표준 파서, 뒷단은 uvicorn(h11)과 Keycloak이다. 프록시는 요청 본문을 64k까지 메모리에 다 받은 뒤 넘기고(기본 `proxy_request_buffering`, `client_max_body_size`), 위쪽과의 연결을 요청 사이에 다시 쓰지 않는다(`upstream`에 `keepalive`가 없음, `deploy/nginx/templates/default.conf.template`). 그러나 길이 표시가 어긋난 요청(`Content-Length`와 `Transfer-Encoding`을 함께, 잘못된 chunked, HTTP/2의 길이 불일치)을 보내는 시험이 없다. 3부: 그 시험을 더하고 충족으로 바꾼다. |
 | 4.3.1 | L2 | GraphQL 질의 비용 제한 | N/A | 해당 없음 | 해당 없음 | GraphQL이 없다. |
 | 4.3.2 | L2 | GraphQL 내부 조회 비활성 | N/A | 해당 없음 | 해당 없음 | GraphQL이 없다. |
 | 4.4.1 | L1 | WebSocket은 WSS | N/A | 해당 없음 | 해당 없음 | WebSocket이 없다(SSE, ADR 0008). |
@@ -206,29 +209,29 @@
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 6.1.1 | L1 | 무차별 대입, 크리덴셜 스터핑 방어(속도 제한, 자동화 방지, 적응형 대응)를 문서로 정의. 악의적 계정 잠금을 막는 방법 포함 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비밀번호·OTP 무차별 대입 방어와 악의적 잠금을 막는 방법은 부록 B에 있다. 크리덴셜 스터핑(여러 계정에 한 번씩)과 자동 가입의 방어는 아직 없다. Keycloak의 잠금은 계정별이고, 앱의 `auth` 한도는 Keycloak의 로그인 화면에 닿지 않는다. 7단계가 nginx의 `limit_req`를 두고 부록 B에 설정 값을 적는다(판정 R22, Q87 18). 주소 제한은 설치 선택이다(ADR 0014): **on: 프록시·앱 제한 / off(Docker Desktop): 예외**. 프록시의 몫은 계속 7단계다. |
+| 6.1.1 | L1 | 무차별 대입, 크리덴셜 스터핑 방어(속도 제한, 자동화 방지, 적응형 대응)를 문서로 정의. 악의적 계정 잠금을 막는 방법 포함 | A5 | 앱 5단계 | 충족 | **on: 충족 / off(Docker Desktop): 예외**(ADR 0014, Q92). 방어는 부록 B에 문서로 있다: 비밀번호·OTP 무차별 대입은 Keycloak의 계정별 잠금, 크리덴셜 스터핑과 자동 가입은 on일 때 프록시의 주소별 제한(값 포함), API 경로는 앱의 한도. 악의적 계정 잠금은 잠금이 시간이 지나면 풀리고 관리자가 바로 풀 수 있는 것으로 줄인다. off에서는 여러 계정에 대한 대입과 자동 가입을 늦추는 것이 없다. (판정 R22, Q87 18) |
 | 6.1.2 | L2 | 비밀번호에 쓰지 못하게 할 맥락 단어 목록을 문서로 정의 | B | 앱 5단계 | 충족 | 이 문서 부록 C. |
 | 6.1.3 | L2 | 여러 인증 경로를 모두 문서화하고 강도를 같게 유지 | A5 | 앱 5단계 | 충족 | 이 문서 부록 D. |
 | 6.2.1 | L1 | 비밀번호 최소 8자(15자 권장) | B | Keycloak 설정 | 충족 | `deploy/keycloak/openit-realm.json`의 `passwordPolicy` `length(15)`. `deploy/test_keycloak_realm::test_password_policy_rejects_short_and_blacklisted`(통합). |
 | 6.2.2 | L1 | 사용자가 비밀번호를 바꿀 수 있음 | B | Keycloak 설정 | 충족 | 계정 화면의 비밀번호 변경(실측 K5, `deploy/test_keycloak_realm::test_password_change_goes_through_after_the_password` (통합)). 기본 역할에 `account`의 `manage-account`가 있다(`deploy/keycloak/openit-realm.json`). |
 | 6.2.3 | L1 | 비밀번호 변경에 현재와 새 비밀번호 필요 | B | Keycloak 설정 | 충족 | 필수 동작 `UPDATE_PASSWORD`의 `max_auth_age=0`: 계정 화면에서 비밀번호를 바꾸려면 현재 비밀번호를 다시 넣은 뒤 새 비밀번호를 넣는다(`deploy/test_keycloak_realm::test_credential_change_asks_for_the_password_again`, `deploy/test_keycloak_realm::test_password_change_goes_through_after_the_password` (통합); 시험은 로그인 2초 뒤). 계정 REST API로는 비밀번호를 바꾸거나 지울 수 없다(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication` (통합)). |
-| 6.2.4 | L1 | 가입과 변경 시 상위 3000개 흔한 비밀번호 대조 | B | Keycloak 설정 | 7단계 몫 | 넘김: 운영 차단 목록은 배포가 넣는 파일이다(설계 §15.15). 정책 `passwordBlacklist`는 걸려 있으나 파일 `deploy/keycloak/openit-common-passwords.txt`는 시험용 5줄이다. 정책에 맞는(15자 이상) 상위 3,000개 이상의 운영 목록은 7단계. |
+| 6.2.4 | L1 | 가입과 변경 시 상위 3000개 흔한 비밀번호 대조 | B | Keycloak 설정 | 7단계 몫 | 넘김: 운영 차단 목록은 운영자가 넣는 파일이다(`OPENIT_PASSWORD_LIST`, 설계 §15.15). 정책 `passwordBlacklist`가 그 파일을 읽고, 묶음은 파일이 없거나 읽을 수 없거나 비어 있으면 Keycloak을 시작하지 않는다(`deploy/test_compose_core::test_keycloak_does_not_start_without_a_password_list` (통합)). 이 검사는 시작할 때만 한다. 저장소의 `deploy/keycloak/openit-common-passwords.txt`는 시험용 5줄이고 묶음은 그것으로도 시작한다. 3부: 정책에 맞는(15자 이상) 상위 3,000개 이상의 운영 목록을 만드는 절차와 거짓 거절률 확인(Bloom 필터)을 운영 문서에 둔다. |
 | 6.2.5 | L1 | 문자 구성 규칙 금지 | B | Keycloak 설정 | 충족 | `deploy/keycloak/openit-realm.json`의 `passwordPolicy`에 문자 구성 규칙이 없다. |
 | 6.2.6 | L1 | 비밀번호 입력란 type=password | B | Keycloak 설정 | 충족 | Keycloak 로그인 화면의 입력란은 `type=password`(실측 K3). |
 | 6.2.7 | L1 | 붙여넣기와 비밀번호 관리자 허용 | B | Keycloak 설정 | 충족 | 입력란에 `autocomplete=current-password`가 있고 붙여넣기를 막는 코드가 없다(실측 K3). 테마를 바꾸지 않는다. |
 | 6.2.8 | L1 | 비밀번호를 받은 그대로 검증 | B | Keycloak 설정 | 충족 | 대소문자, 앞뒤 공백, 길이를 바꾼 값은 거절한다(실측 K4). |
 | 6.2.9 | L2 | 64자 이상 허용 | B | Keycloak 설정 | 충족 | 129자 비밀번호 설정과 로그인(실측 K4). `maxLength` 정책이 없다. |
 | 6.2.10 | L2 | 주기적 변경 강제 금지 | B | Keycloak 설정 | 충족 | `deploy/keycloak/openit-realm.json`의 `passwordPolicy`에 만료 정책(`forceExpiredPasswordChange`)이 없다. |
-| 6.2.11 | L2 | 맥락 단어 목록으로 쉬운 비밀번호 차단 | B | Keycloak 설정 | 7단계 몫 | 넘김: 6.2.4와 같은 파일이다. 부록 C의 낱말을 운영 차단 목록에 넣는다. |
-| 6.2.12 | L2 | 가입과 변경 시 유출된 비밀번호 대조 | B | Keycloak 설정 | 7단계 몫 | 넘김: 6.2.4와 같은 파일이다. 유출 목록(오프라인 파일, 외부 SaaS 금지)을 운영 차단 목록에 합친다. |
-| 6.3.1 | L1 | 크리덴셜 스터핑과 무차별 대입 방어를 문서대로 구현 | B | Keycloak 설정 | 7단계 몫 | 넘김: 무차별 대입은 `bruteForceProtected`, `failureFactor` 5로 막는다(`deploy/test_keycloak_realm::test_brute_force_locks_after_five` (통합)). 크리덴셜 스터핑을 막는 통제는 아직 없고, Keycloak 토큰 주소의 client secret 시도도 제한하지 않는다(secret은 Keycloak이 만든 긴 값). nginx의 `limit_req`는 7단계다(6.1.1, 부록 B, 판정 R22, Q87 18). 주소 제한은 설치 선택이다(ADR 0014): **on: 프록시·앱 제한 / off(Docker Desktop): 예외**. 프록시의 몫은 계속 7단계다. |
-| 6.3.2 | L1 | 기본 계정(root, admin, sa 등) 없음 또는 비활성 | B | Keycloak 설정 | 7단계 몫 | 넘김: master realm의 bootstrap admin은 설치 때 생기므로 삭제는 7단계 설치 절차다. openit realm의 사용자는 `openit-backend` 서비스 계정뿐이다(`deploy/keycloak/openit-realm.json`). |
+| 6.2.11 | L2 | 맥락 단어 목록으로 쉬운 비밀번호 차단 | B | Keycloak 설정 | 7단계 몫 | 넘김: 6.2.4와 같은 파일이다. 3부: 부록 C의 낱말을 운영 차단 목록에 넣는 절차. |
+| 6.2.12 | L2 | 가입과 변경 시 유출된 비밀번호 대조 | B | Keycloak 설정 | 7단계 몫 | 넘김: 6.2.4와 같은 파일이다. 3부: 유출 목록(오프라인 파일, 외부 SaaS 금지)을 운영 차단 목록에 합치는 절차. |
+| 6.3.1 | L1 | 크리덴셜 스터핑과 무차별 대입 방어를 문서대로 구현 | B | Keycloak 설정 | 충족 | **on: 충족 / off(Docker Desktop): 예외**(ADR 0014, Q92). 무차별 대입은 `bruteForceProtected`, `failureFactor` 5로 막는다(`deploy/test_keycloak_realm::test_brute_force_locks_after_five` (통합)). 크리덴셜 스터핑은 on일 때 프록시가 로그인·OTP 제출과 가입을 주소별로 함께 세고, 토큰 주소와 client 자격 증명을 받는 주소(`revoke`, `ext/ciba/auth`, `ext/par/request`, `auth/device`)를 따로 함께 센다. 같은 주소의 다른 표기도 같이 센다(`deploy/test_proxy::test_on_limits_login_registration_and_token_by_address` (통합)). 그래서 API 키 secret 시도도 주소별로 막힌다. 서버 자신의 8443에는 제한이 없다. off에서는 계정별 잠금만 남는다. (판정 R22, Q87 18) |
+| 6.3.2 | L1 | 기본 계정(root, admin, sa 등) 없음 또는 비활성 | B | Keycloak 설정 | 충족 | 사람 bootstrap 관리자를 만들지 않는다. Keycloak은 첫 시작 때 master realm의 서비스 계정 client `openit-config` 하나만 만들고(비밀은 필수 설치 값 `OPENIT_KEYCLOAK_CONFIG_SECRET`), realm 적용이 그것으로 로그인한다([ADR 0015](../adr/0015-realm-by-config-cli-and-master-on-loopback.md)). 설치한 master realm에는 사용자가 없다(`deploy/test_realm_apply::test_the_realm_needs_no_keycloak_import` (통합)). 비밀이 비면 아무것도 시작하지 않는다(`deploy/test_compose_core::test_compose_refuses_a_missing_install_value` (통합)). client 이름은 기본값이 아니고, 비밀은 설치 때 난수로 만든다(견본 `deploy/openit.env.example`의 안내. 난수인지는 묶음이 확인하지 않는다). openit realm의 사용자는 `openit-backend` 서비스 계정뿐이다(`deploy/keycloak/openit-realm.json`). 사람 master 관리자가 필요하면 `kc.sh bootstrap-admin user`로 만든다(절차는 3부 문서). |
 | 6.3.3 | L2 | 다중 인증 또는 단일 인증 수단 조합 필수(L3는 하드웨어 요소) | B | Keycloak 설정 | 예외 | 환자 OTP는 선택(Q16, Q71). 근거와 보완 통제는 [ADR 0010](../adr/0010-asvs-6-3-3-optional-otp.md). |
-| 6.3.4 | L2 | 다중 인증 경로에 문서에 없는 경로가 없고 강도 일관 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 문서에 없는 경로는 없다(부록 D). 앱에는 자체 로그인이 없고, realm 파일의 어느 client도 password grant를 열지 않으며(`deploy/test_keycloak_realm::test_admin_needs_totp_setup`), `account` client는 로그인을 받지 않는다(`deploy/test_keycloak_realm::test_account_client_cannot_start_a_login` (통합)). 관리 화면은 SSO 세션을 쓰지 않는 전용 흐름이라, 로그인해 있던 사람이 관리자가 되어도 비밀번호와 OTP(없으면 설정)를 거친다(Q87 16: `deploy/test_keycloak_realm::test_admin_console_flow_has_no_cookie_step`, `deploy/test_keycloak_realm::test_admin_granted_during_a_session_logs_in_again_and_sets_up_otp`, `deploy/test_keycloak_realm::test_admin_with_a_session_enters_password_and_code_at_the_console` (통합)). 강도가 같지 않은 곳 둘은 7단계의 절차가 닫는다: 관리자 권한을 받기 전에 관리 화면에 비밀번호만으로 로그인해 받은 토큰은 권한을 받은 뒤 관리 권한으로 통하고(실측 K23; 관리자는 새 전용 계정으로 만든다), master realm의 bootstrap 관리자에는 MFA가 없다(설치 때 지움). API 키는 기계 자격 증명이라 OTP가 적용되지 않는다(부록 D). (판정 R24) |
+| 6.3.4 | L2 | 다중 인증 경로에 문서에 없는 경로가 없고 강도 일관 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 문서에 없는 경로는 없다(부록 D). 앱에는 자체 로그인이 없고, realm 파일의 어느 client도 password grant를 열지 않으며(`deploy/test_keycloak_realm::test_admin_needs_totp_setup`), `account` client는 로그인을 받지 않는다(`deploy/test_keycloak_realm::test_account_client_cannot_start_a_login` (통합)). 관리 화면은 SSO 세션을 쓰지 않는 전용 흐름이라, 로그인해 있던 사람이 관리자가 되어도 비밀번호와 OTP(없으면 설정)를 거친다(Q87 16: `deploy/test_keycloak_realm::test_admin_console_flow_has_no_cookie_step`, `deploy/test_keycloak_realm::test_admin_granted_during_a_session_logs_in_again_and_sets_up_otp`, `deploy/test_keycloak_realm::test_admin_with_a_session_enters_password_and_code_at_the_console` (통합)). master realm에는 사람 관리자가 없고 설치 단계의 서비스 계정 client(비밀 하나)만 있으며, 서버 자신의 8443에서만 닿는다(Q94, 6.3.2). API 키는 기계 자격 증명이라 OTP가 적용되지 않는다(부록 D). 남은 것은 절차다. 관리자 권한을 받기 전에 관리 화면에 비밀번호만으로 로그인해 받은 토큰은 권한을 받은 뒤 관리 권한으로 통하고(실측 K23), `kc.sh bootstrap-admin user`로 만든 사람 master 관리자에는 OTP가 없다. 3부: 관리자는 첫 관리자까지 새 전용 계정으로 만드는 절차와, 사람 master 관리자를 다루는 절차를 둔다. (판정 R24) |
 | 6.4.1 | L1 | 시스템이 만든 초기 비밀번호는 무작위, 정책 준수, 짧은 시간 또는 첫 사용 뒤 만료 | B | Keycloak 설정 | 예외 | 임시 비밀번호는 관리자가 정하고(Q42) 다음 로그인 때 반드시 바꾼다(`deploy/test_keycloak_realm::test_admin_can_grant_revoke_unlock_and_set_temporary_password`, `deploy/test_keycloak_realm::test_temporary_password_is_changed_during_the_login`, 통합). 만료 시각은 없다. 남은 위험은 ADR 0010(Q85). 무작위 값과 직접 전달은 7단계 운영 절차. |
 | 6.4.2 | L1 | 비밀번호 힌트, 지식 기반 질문 없음 | B | Keycloak 설정 | 충족 | Keycloak에는 비밀번호 힌트와 지식 질문이 없다. 가입 화면은 아이디와 비밀번호만 받는다(`deploy/test_keycloak_realm::test_username_password_signup_can_log_in`, 통합). |
 | 6.4.3 | L2 | 분실 비밀번호 재설정이 MFA를 우회하지 않음 | B | Keycloak 설정 | 충족 | `deploy/keycloak/openit-realm.json`의 `resetPasswordAllowed` false. 임시 비밀번호로 들어와도 OTP를 설정한 사람에게는 OTP를 먼저 묻는다(실측 K6, 흐름 `openit browser optional OTP`). |
-| 6.4.4 | L2 | MFA 요소 분실 시 등록 때와 같은 수준의 신원 확인 | B | Keycloak 설정 | 7단계 몫 | 넘김: OTP를 잃은 사람의 OTP를 지우기 전에 본인을 확인하는 것은 사람이 하는 운영 절차라 7단계 운영 문서에 둔다. |
+| 6.4.4 | L2 | MFA 요소 분실 시 등록 때와 같은 수준의 신원 확인 | B | Keycloak 설정 | 7단계 몫 | 넘김: OTP를 잃은 사람의 OTP를 지우기 전에 본인을 확인하는 것은 사람이 하는 운영 절차다. 3부: 운영 문서에 둔다. |
 | 6.5.1 | L2 | 조회 비밀, 출처 외 인증 코드, TOTP는 한 번만 유효 | B | Keycloak 설정 | 충족 | 같은 TOTP 코드의 두 번째 사용은 거절한다(실측 K6, `otpPolicyCodeReusable` false). |
 | 6.5.2 | L2 | 저장하는 조회 비밀은 해시 | N/A | Keycloak 설정 | 해당 없음 | 저장하는 조회 비밀이 없다. 필수 동작 `CONFIGURE_RECOVERY_AUTHN_CODES`를 껐고 로그인 흐름에 복구 코드 단계가 없다(`deploy/test_keycloak_realm::test_recovery_codes_are_off` (통합)). |
 | 6.5.3 | L2 | OTP 시드, 코드는 CSPRNG로 생성 | B | Keycloak 설정 | 충족 | TOTP 시드는 `java.security.SecureRandom`으로 만든다(Keycloak 26.8.2 `server-spi/.../models/utils/HmacOTP.java`의 `generateSecret`). 길이는 11.5.1. |
@@ -256,11 +259,11 @@
 | 7.3.1 | L2 | 비활동 타임아웃으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 비활동 30분: `application/test_auth::test_session_idle_and_max_age`, `application/test_auth::test_not_approved_traffic_does_not_extend_idle`, `deploy/test_keycloak_realm::test_session_lifetimes_and_event_storage`(통합). |
 | 7.3.2 | L2 | 절대 최대 수명으로 재인증 강제 | A5 | 앱 5단계 | 충족 | 최대 12시간: 위와 같은 시험. |
 | 7.4.1 | L1 | 로그아웃 또는 만료 뒤 세션 사용 불가 | A5 | 앱 5단계 | 충족 | `e2e/test_login_flow::test_web_login_to_api_key_to_turn`(통합: Keycloak 세션 종료와 옛 쿠키 401), `e2e/test_login_flow::test_never_approved_user_can_log_out`(통합: 승인 전에도 로그아웃), `application/test_auth::test_end_session_deletes_even_if_idp_fails`, `application/test_auth::test_session_idle_and_max_age`. |
-| 7.4.2 | L1 | 계정 비활성, 삭제 시 모든 세션 종료 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비활성·삭제한 계정은 바로 거절된다(`adapters/keycloak/test_provider::test_disable_user_makes_tokens_inactive` (통합), `application/test_auth::test_bearer_paths`; 앱 세션 행은 비활성 상태의 다음 요청 때 지운다, `application/test_auth::test_session_paths`). 삭제는 Keycloak 세션을 끝내지만, 비활성화는 SSO 세션을 남겨 다시 켜면 되살아난다(`deploy/test_keycloak_realm::test_disabling_keeps_the_sso_session_and_deleting_ends_it` (통합)). 계정을 끈 다음 그 사용자의 세션을 끝내는 운영 절차("Logout all sessions")를 7단계가 둔다. 자동 종료를 만들지 않는 것은 사용자 수용 2026-11-29(Q87, 19)이다. 삭제한 환자의 키는 정리 작업이 지운다(`application/test_api_keys::test_cleanup_removes_ownerless_rows_and_keeps_rowless_clients`). (판정 R24) |
+| 7.4.2 | L1 | 계정 비활성, 삭제 시 모든 세션 종료 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 비활성·삭제한 계정은 바로 거절된다(`adapters/keycloak/test_provider::test_disable_user_makes_tokens_inactive` (통합), `application/test_auth::test_bearer_paths`; 앱 세션 행은 비활성 상태의 다음 요청 때 지운다, `application/test_auth::test_session_paths`). 삭제는 Keycloak 세션을 끝내지만, 비활성화는 SSO 세션을 남겨 다시 켜면 되살아난다(`deploy/test_keycloak_realm::test_disabling_keeps_the_sso_session_and_deleting_ends_it` (통합)). 자동 종료를 만들지 않는 것은 사용자 수용 2026-11-29(Q87, 19)이다. 삭제한 환자의 키는 정리 작업이 지운다(`application/test_api_keys::test_cleanup_removes_ownerless_rows_and_keeps_rowless_clients`). 3부: 계정을 끈 다음 그 사용자의 세션을 끝내는 운영 절차("Logout all sessions")를 운영 문서에 둔다. (판정 R24) |
 | 7.4.3 | L2 | 인증 요소 변경 뒤 다른 세션 종료 선택지 제공 | B | Keycloak 설정 | 예외 | 비밀번호 변경과 OTP 설정 화면에는 '다른 세션 로그아웃'이 있다(실측 K5). OTP를 지우는 확인 화면에는 없다(실측 K5). 그때 환자는 계정 화면에서 세션을 끝낼 수 있다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). Keycloak 26.8.2의 화면은 고치지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 3). API 키 화면이 "기기 목록에서 로그아웃하세요"를 안내한다(web `pages/KeysPage.test.tsx`). |
 | 7.4.4 | L2 | 인증이 필요한 모든 화면에 로그아웃이 눈에 잘 띔 | A6 | 앱 6단계 | 충족 | 로그인한 모든 화면의 머리에 로그아웃이 있고(web `pages/Shell.test.tsx`), 승인 대기 화면에도 있다. 세 브라우저에서 로그아웃까지 확인한다(`browser/test_web_flow::test_a_patients_whole_visit` (통합), `test_everything_works_with_the_keyboard_alone` (통합)). |
 | 7.4.5 | L2 | 관리자가 개별, 전체 사용자 세션 종료 가능 | B | Keycloak 설정 | 충족 | 관리자가 사용자 하나와 realm 전체의 세션을 끝낸다(실측 K14). 앱 세션은 다음 요청의 introspection에서 끊긴다(`application/test_auth::test_session_paths`). |
-| 7.5.1 | L2 | 인증에 영향을 주는 계정 속성 변경 전 완전 재인증 | B | Keycloak 설정 | 7단계 몫 | 넘김: `UPDATE_PASSWORD`, `CONFIGURE_TOTP`, `delete_credential`의 `max_auth_age=0`으로 계정 화면은 다시 인증하게 한다(`deploy/test_keycloak_realm::test_credential_change_asks_for_the_password_again`, `deploy/test_keycloak_realm::test_removing_a_credential_asks_for_the_password_again` (통합)). 이메일·전화는 사용자가 고칠 수 없다(user profile). 그러나 Keycloak 계정 REST API는 SSO 세션만으로 받은 계정 화면의 토큰으로 OTP를 재인증 없이 지운다. 경로는 `/realms/openit/account/credentials/{id}`와 `/realms/openit/account/v1alpha1/credentials/{id}`다(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication` (통합)). 계정 화면은 이 요청을 쓰지 않으므로 7단계가 프록시에서 두 경로를 끝의 `/` 유무와 함께 막는다(판정 R23). 6단계 결정: API 키 발급은 최근 로그인을 요구한다. 웹 세션을 만든 지 `api_key_issue_max_session_minutes`(기본 10분)가 지났으면 403 `/problems/reauthentication-required`이고 화면은 다시 로그인시킨다(`interfaces/api/test_account_routes::test_issue_needs_a_recent_login`, web `pages/KeysPage.test.tsx`). 남은 것은 위의 계정 REST 경로를 막는 7단계 일이다. |
+| 7.5.1 | L2 | 인증에 영향을 주는 계정 속성 변경 전 완전 재인증 | B | Keycloak 설정 | 충족 | `UPDATE_PASSWORD`, `CONFIGURE_TOTP`, `delete_credential`의 `max_auth_age=0`으로 계정 화면은 다시 인증하게 한다(`deploy/test_keycloak_realm::test_credential_change_asks_for_the_password_again`, `deploy/test_keycloak_realm::test_removing_a_credential_asks_for_the_password_again` (통합)). 이메일·전화는 사용자가 고칠 수 없다(user profile). Keycloak 계정 REST API는 재인증 없이 OTP를 지우지만(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication` (통합)), 프록시가 `/realms/<realm>/account/` 아래의 `credentials`(앞에 버전 칸 하나까지)에 대한 `DELETE`를 443과 8443에서 403으로 막는다. 네 경로(`credentials/{id}`, `v1alpha1/credentials/{id}`, 끝 `/` 유무), 다른 버전 칸, 인코딩·`.`·`..`·겹친 `/` 표기가 모두 막히고, `;`와 제어 문자가 든 표기는 400이다. 같은 요청을 안쪽에서 보내면 OTP가 지워져, 막은 것이 프록시임을 확인한다(`deploy/test_proxy::test_no_spelling_of_the_account_credential_delete_gets_through` (통합), 판정 R23의 출시 관문). 계정 화면의 다른 `DELETE`(다른 기기 로그아웃)는 된다(`deploy/test_proxy::test_other_deletes_of_the_account_console_still_work` (통합)). Keycloak을 올릴 때 새 버전 칸 이름을 확인한다. 6단계 결정: API 키 발급은 최근 로그인을 요구한다(`interfaces/api/test_account_routes::test_issue_needs_a_recent_login`, web `pages/KeysPage.test.tsx`). |
 | 7.5.2 | L2 | 사용자가 활성 세션 목록을 보고 종료 | B | Keycloak 설정 | 예외 | 계정 화면의 Device activity에서 세션을 보고 끝낸다. 끝낼 때 다시 인증하게 하지 않는다: 로그인 때의 토큰만으로 끝난다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). Keycloak 기본 기능을 고치거나 확장하지 않는다(판정 R22). 사용자 수용 2026-11-29(Q87, 4). |
 | 7.6.1 | L2 | RP와 IdP 사이 세션 수명, 종료가 문서대로 동작 | A5 | 앱 5단계 | 충족 | 앱 최대 12시간과 SSO max 12시간이 같고, refresh가 거절되면 앱 세션을 끝낸다. refresh 토큰은 회전하며 앱은 세션마다 한 번에 하나만 갱신한다(10.4.5). `adapters/keycloak/test_provider::test_refresh_and_end_session`(통합), `application/test_auth::test_session_paths`. 부록 E. |
 | 7.6.2 | L2 | 세션 생성에는 사용자 동의나 명시적 동작 필요 | A5 | 앱 5단계 | 충족 | 앱 세션은 `/auth/callback`에서만 만든다. `GET /auth/login`은 `prompt=login`을 보내고, 콜백은 ID 토큰의 `auth_time`이 이 로그인을 시작한 때(시계 오차 5초, Q87 20)보다 앞서거나 없으면 거절한다. 그래서 SSO 세션만으로는, 주소에서 `prompt`를 빼도, 앱 세션이 생기지 않는다(`interfaces/api/test_login_routes::test_login_asks_keycloak_to_authenticate_again`, `interfaces/api/test_login_routes::test_authentication_from_before_the_login_is_refused`, `e2e/test_login_flow::test_login_asks_for_the_password_though_the_sso_session_lives` (통합), `e2e/test_login_flow::test_login_with_prompt_taken_out_is_refused` (통합)). 남는 것: 비밀번호를 넣은 지 5초 안의 로그인은 그 인증을 받아들인다. |
@@ -311,7 +314,7 @@
 | 10.4.8 | L2 | refresh 토큰은 절대 만료가 있음 | B | Keycloak 설정 | 충족 | `ssoSessionMaxLifespan` 43200(`deploy/test_keycloak_realm::test_session_lifetimes_and_event_storage`). `offline_access`는 기본 역할에서 뺐다(`deploy/test_keycloak_realm::test_new_user_has_no_patient_role`, 통합). |
 | 10.4.9 | L2 | 사용자가 인가 서버 화면에서 refresh, 참조 접근 토큰 폐기 가능 | B | Keycloak 설정 | 충족 | 계정 화면에서 세션을 끝내면 그 세션의 접근 토큰이 바로 비활성이 되고 refresh 토큰이 거절된다(`deploy/test_keycloak_realm::test_user_can_end_sessions_in_the_account_console` (통합)). API 키(client credentials, refresh 토큰 없음)는 앱의 `/account/api-keys`에서 폐기하면 바로 비활성이다(`interfaces/api/test_account_routes::test_api_key_routes_issue_list_revoke`, `adapters/keycloak/test_provider::test_key_client_create_use_delete` (통합); 화면에서의 폐기는 `browser/test_web_flow::test_a_patients_whole_visit` (통합)). |
 | 10.4.10 | L2 | confidential 클라이언트는 백채널 요청에서 인증 | B | Keycloak 설정 | 충족 | `openit-web`, `openit-backend`, 키 client는 confidential이다. secret 없는 요청은 401(실측 K8). |
-| 10.4.11 | L2 | 클라이언트에는 필요한 scope만 | B | Keycloak 설정 | 충족 | API 키 client의 범위는 `openit-backend-audience` 하나이고 `fullScopeAllowed`가 거짓이다(`adapters/keycloak/test_provider::test_key_client_create_use_delete` (통합)). `openit-web`은 `fullScopeAllowed`를 끄고 realm 역할 `patient`만 연결했다. 웹 토큰은 `aud`가 `openit-backend`뿐이고 역할은 `patient`뿐이며, 계정 API는 그 토큰을 401로 거절한다(`deploy/test_keycloak_realm::test_web_token_carries_the_patient_role_and_nothing_else`, `deploy/test_keycloak_realm::test_account_api_rejects_the_web_token` (통합)). `openit-backend`의 토큰에는 그 서비스 계정의 `realm-management` 권한만 있다. client 범위는 셋 다 쓰는 것만이다(`deploy/test_keycloak_realm::test_our_clients_have_only_the_scopes_they_need` (통합)). Keycloak 내장 client의 범위는 기본 그대로다: `account-console`은 `manage-account`, `view-groups`뿐이고, `security-admin-console`은 full scope이지만 토큰에 역할을 담지 않으며(`deploy/test_keycloak_realm::test_admin_can_grant_revoke_unlock_and_set_temporary_password`) 관리 화면은 로그인한 관리자의 권한으로 일한다. (Q87 14) |
+| 10.4.11 | L2 | 클라이언트에는 필요한 scope만 | B | Keycloak 설정 | 충족 | API 키 client의 범위는 `openit-backend-audience` 하나이고 `fullScopeAllowed`가 거짓이다(`adapters/keycloak/test_provider::test_key_client_create_use_delete` (통합)). `openit-web`은 `fullScopeAllowed`를 끄고 realm 역할 `patient`만 연결했다. 웹 토큰은 `aud`가 `openit-backend`뿐이고 역할은 `patient`뿐이며, 계정 API는 그 토큰을 401로 거절한다(`deploy/test_keycloak_realm::test_web_token_carries_the_patient_role_and_nothing_else`, `deploy/test_keycloak_realm::test_account_api_rejects_the_web_token` (통합)). `openit-backend`의 토큰에는 그 서비스 계정의 `realm-management` 권한만 있다. client 범위는 셋 다 쓰는 것만이다(`deploy/test_keycloak_realm::test_our_clients_have_only_the_scopes_they_need` (통합)). `openit-backend`에는 realm 파일이 정하지 않은 Keycloak 내장 `service_account` 범위도 있다. config-cli가 Admin API로 client를 만들 때 Keycloak이 서비스 계정 client에 붙이는 것이고, client ID와 호출한 쪽의 호스트·주소를 이 client 자신의 토큰에 넣을 뿐 역할은 없다(같은 시험). Keycloak 내장 client의 범위는 기본 그대로다: `account-console`은 `manage-account`, `view-groups`뿐이고, `security-admin-console`은 full scope이지만 토큰에 역할을 담지 않으며(`deploy/test_keycloak_realm::test_admin_can_grant_revoke_unlock_and_set_temporary_password`) 관리 화면은 로그인한 관리자의 권한으로 일한다. (Q87 14) |
 | 10.5.1 | L2 | ID 토큰 재생 방어(nonce) | A5 | 앱 5단계 | 충족 | `interfaces/api/test_login_routes::test_id_token_nonce_and_iss_checked`(`nonce`). |
 | 10.5.2 | L2 | ID 토큰의 sub로 사용자 식별 | A5 | 앱 5단계 | 충족 | ID 토큰의 `sub`로 세션을 만든다(`interfaces/api/test_login_routes::test_login_callback_sets_session_cookie_and_redirects`, `interfaces/api/test_login_routes::test_id_token_nonce_and_iss_checked`). |
 | 10.5.3 | L2 | 인가 서버 메타데이터의 issuer가 다르면 거부 | A5 | 해당 없음 | 해당 없음 | (조사 표 정정) discovery 메타데이터를 쓰지 않는다. 발급자와 주소는 설정 값으로 하나씩 등록한다(`login.py`의 `LoginFlow`). ID 토큰의 `iss`는 확인한다(`interfaces/api/test_login_routes::test_id_token_nonce_and_iss_checked`). |
@@ -327,7 +330,7 @@
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 11.1.1 | L2 | 암호 키 관리 정책과 수명 주기를 문서로 정의 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 정책과 목록은 부록 G다. DB 비밀번호를 앱, Keycloak, PostgreSQL 셋이 함께 가져 '공유 비밀은 두 쪽까지'를 아직 지키지 못한다. 서비스마다 DB 계정을 나누는 것은 compose를 만드는 7단계이고, 교체 절차도 7단계 운영 문서다. (판정 R24) |
+| 11.1.1 | L2 | 암호 키 관리 정책과 수명 주기를 문서로 정의 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 정책과 목록은 부록 G다. DB 비밀번호는 서비스마다 나눴다: 앱과 Keycloak의 계정은 각자의 DB만 열고 superuser가 아니다(`deploy/test_compose_core::test_each_database_account_opens_its_own_database_only` (통합)). 비밀마다 받는 서비스가 정해져 있다(`deploy/test_compose_core::test_each_service_gets_only_its_own_secrets` (통합), 부록 G). 3부: 교체 절차를 운영 문서에 둔다. DB 비밀번호 셋과 Keycloak 서비스 계정 비밀은 첫 시작 때만 적용되므로, `.env`와 함께 PostgreSQL(`ALTER ROLE`)과 Keycloak(master의 client `openit-config`)에서도 바꾸는 절차다. (판정 R24) |
 | 11.1.2 | L2 | 암호 자산 목록을 유지 | A5 | 앱 5단계 | 충족 | 이 문서 부록 G. |
 | 11.2.1 | L2 | 검증된 암호 구현 사용 | A4 | 앱 4단계 | 충족 | Python `secrets`·`hashlib`·`hmac`, Authlib/joserfc, itsdangerous, Keycloak만 쓴다(`application/auth.py`, `interfaces/api/login.py`). 직접 구현한 암호가 없다. |
 | 11.2.2 | L2 | 암호 방식을 바꿀 수 있는 설계(crypto agility) | A5 | 앱 5단계 | 예외 | 앱의 알고리즘(ID 토큰 RS256, 세션 해시 SHA-256)은 코드에 한 곳씩 있고 설정 값이 아니다. 바꾸려면 새 판을 배포한다. 비밀번호 해시와 realm 키는 Keycloak 설정으로, 비밀값은 설치 설정으로 바꾼다. 앱은 데이터를 암호화하지 않아 다시 암호화할 것이 없다. 사용자 수용 2026-11-29(Q87, 11). |
@@ -346,14 +349,14 @@
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 12.1.1 | L1 | TLS 1.2, 1.3만, 최신 선호 | C | 프록시·배포 | 7단계 몫 | 프록시 설정(TLS 1.2·1.3만. nginx는 `ssl_protocols`를 적는다). |
-| 12.1.2 | L2 | 권장 암호 스위트만 | C | 프록시·배포 | 7단계 몫 | 프록시 설정(nginx는 `ssl_ciphers`를 적는다). |
+| 12.1.1 | L1 | TLS 1.2, 1.3만, 최신 선호 | C | 프록시·배포 | 충족 | 프록시의 443과 8443은 TLS 1.2와 1.3만 받고(`ssl_protocols`) 1.1은 거절한다(`deploy/test_proxy::test_tls_is_1_2_or_1_3_with_forward_secret_aead` (통합)). |
+| 12.1.2 | L2 | 권장 암호 스위트만 | C | 프록시·배포 | 충족 | TLS 1.2는 ECDHE와 AEAD(AES-GCM, ChaCha20-Poly1305) 스위트만 쓰고(`ssl_ciphers`) CBC 스위트는 거절한다. TLS 1.3은 OpenSSL의 기본 스위트(모두 AEAD)다. 세션 티켓은 끈다(`deploy/test_proxy::test_tls_is_1_2_or_1_3_with_forward_secret_aead` (통합), `deploy/nginx/templates/default.conf.template`). |
 | 12.1.3 | L2 | mTLS 클라이언트 인증서 신뢰 검증 | N/A | 해당 없음 | 해당 없음 | mTLS를 쓰지 않는다. |
-| 12.2.1 | L1 | 외부 연결은 모두 TLS, 폴백 없음 | C | 프록시·배포 | 7단계 몫 | 프록시 443, 80은 리다이렉트만. |
-| 12.2.2 | L1 | 외부 서비스는 공인 TLS 인증서 | C | 프록시·배포 | 7단계 몫 | 운영자 인증서는 공인 CA가 낸 것이어야 한다. |
-| 12.3.1 | L2 | 앱의 모든 입출력 연결은 TLS(DB, 미들웨어 포함) | C | 프록시·배포 | 예외 | 같은 서버 안 연결(app↔PostgreSQL, Keycloak, vLLM)은 TLS 없이 둔다(요구사항 §10, Q23). 서버 밖 연결(가중치 내려받기)은 TLS다(7단계). |
+| 12.2.1 | L1 | 외부 연결은 모두 TLS, 폴백 없음 | C | 프록시·배포 | 충족 | 바깥에 열린 포트는 프록시의 443(TLS)과 80뿐이고, 80은 화면 주소를 https로 보내거나 거절한다(4.1.2). 모르는 이름에는 TLS를 맺지 않는다(`deploy/test_compose_core::test_only_the_proxy_publishes_and_only_it_leads_outside`, `deploy/test_proxy::test_tls_is_1_2_or_1_3_with_forward_secret_aead`, `deploy/test_proxy::test_http_refuses_everything_else`, `deploy/test_proxy::test_a_name_of_no_server_gets_no_handshake` (통합)). HSTS는 3.4.1. 가중치 내려받기도 TLS다(12.3.1). |
+| 12.2.2 | L1 | 외부 서비스는 공인 TLS 인증서 | C | 프록시·배포 | 7단계 몫 | 묶음은 운영자의 인증서와 키 파일을 그대로 쓴다(필수 `OPENIT_TLS_CERT_FILE`, `OPENIT_TLS_KEY_FILE`). 공인 CA가 낸 것인지는 묶음이 확인하지 않는다. 3부: 설치 문서에 두 이름을 모두 담은 공인 인증서와, 갱신한 인증서는 갱신 명령으로 반영한다는 것을 적는다. 갱신 명령 뒤 새 인증서가 쓰이는지는 시험하지 않았다. |
+| 12.3.1 | L2 | 앱의 모든 입출력 연결은 TLS(DB, 미들웨어 포함) | C | 프록시·배포 | 예외 | 같은 서버 안 연결(app↔PostgreSQL, Keycloak, vLLM)은 TLS 없이 둔다(요구사항 §10, Q23). 서버 밖 연결은 가중치 내려받기 하나이고, `models-fetch`의 `huggingface_hub`가 인증서를 검증하는 HTTPS로 받는다(`deploy/models/fetch.py`; 공개 저장소에서 받는 `deploy/test_models::test_fetch_downloads_the_two_folders_once` (통합)). |
 | 12.3.2 | L2 | TLS 클라이언트는 서버 인증서를 검증 | A4 | 앱 4단계 | 충족 | TLS 확인을 끄는 설정(`verify=False`)이 `src/`에 없다(grep). httpx와 openai SDK의 기본값을 쓴다. |
-| 12.3.3 | L2 | 내부 HTTP 서비스 사이도 TLS | C | 프록시·배포 | 예외 | Q23: 같은 서버 안 HTTP는 TLS 없음. 내부 네트워크 전용으로 두고 호스트 포트를 열지 않는다(7단계). |
+| 12.3.3 | L2 | 내부 HTTP 서비스 사이도 TLS | C | 프록시·배포 | 예외 | Q23: 같은 서버 안 HTTP는 TLS 없음. 그 연결은 바깥으로 나가지 않는 내부망(`internal`, `edge`)에만 있고, 호스트 포트는 프록시만 연다(`deploy/test_compose_core::test_only_the_proxy_publishes_and_only_it_leads_outside` (통합)). |
 | 12.3.4 | L2 | 내부 TLS는 신뢰된 인증서 | C | 해당 없음 | 해당 없음 | 내부 TLS를 쓰지 않는다(Q23). |
 
 ### V13 Configuration
@@ -361,18 +364,18 @@
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
 | 13.1.1 | L2 | 모든 통신 요구를 문서화(외부 서비스 포함) | A5 | 앱 5단계 | 충족 | 이 문서 부록 H. |
-| 13.2.1 | L2 | 백엔드 구성요소 사이 통신은 인증(서비스 계정, 단기 토큰, 인증서). 불변 비밀번호 금지 | C | 프록시·배포 | 예외 | Q23(설계 §15.12): PostgreSQL은 비밀번호, vLLM은 인증 없음(`api_key="EMPTY"`), Keycloak은 client secret. 모두 같은 서버 안이다. 원문은 바뀌지 않는 비밀번호와 API 키도 막으므로 PostgreSQL 비밀번호와 Keycloak client secret도 이 예외에 든다. 사용자 수용 2026-11-29(Q87, 12). 7단계는 vLLM 포트를 내부망에만 두고 `--api-key`를 더한다(고정 키라 충족이 되지는 않는다). |
-| 13.2.2 | L2 | 백엔드 통신 계정은 최소 권한 | C | 프록시·배포 | 7단계 몫 | Keycloak 권한은 최소(`deploy/test_keycloak_realm::test_tokens_carry_backend_audience`: backend는 역할을 주지 못한다). `manage-clients`의 폭은 ADR 0010에 있고, 그 폭은 사용자 수용 2026-11-29(Q87, 17)다. 비밀값 관리는 7단계다. DB 계정 분리는 7단계. |
-| 13.2.3 | L2 | 서비스 인증에 기본 자격 증명 금지 | C | 프록시·배포 | 7단계 몫 | 앱은 빈 비밀값을 거절한다(`interfaces/test_settings::test_empty_secret_is_invalid`, `interfaces/test_settings::test_keycloak_and_session_values_are_required`). compose에 기본 비밀번호를 두지 않는 것은 7단계(판정 R7). |
-| 13.2.4 | L2 | 통신 허용 외부 자원 목록 | C | 프록시·배포 | 7단계 몫 | 컨테이너 네트워크의 바깥 연결 허용 목록. |
-| 13.2.5 | L2 | 서버가 요청을 보낼 수 있는 곳의 허용 목록 | C | 프록시·배포 | 7단계 몫 | 13.2.4와 같다. |
-| 13.3.1 | L2 | 비밀 관리 솔루션 사용 | C | 프록시·배포 | 예외 | 키 보관소 대신 설치 설정 파일을 쓴다(Q59, 설계 §15.12). 비밀값은 저장소에 없고 앱에서 `SecretStr`다(`interfaces/test_settings::test_settings_secrets_stay_hidden`). 파일 권한, compose secrets, `database_url`의 `SecretStr`는 7단계. |
-| 13.3.2 | L2 | 비밀 접근은 최소 권한 | C | 프록시·배포 | 7단계 몫 | 서비스마다 필요한 비밀만 준다. |
-| 13.4.1 | L1 | .git 등 버전 관리 메타데이터 없음 | C | 프록시·배포 | 7단계 몫 | 이미지에 `.git`을 넣지 않는다. |
-| 13.4.2 | L2 | 운영에서 디버그 모드 끔 | C | 프록시·배포 | 7단계 몫 | uvicorn reload 금지, Keycloak은 `start`(start-dev 아님). |
-| 13.4.3 | L2 | 디렉터리 목록 노출 금지 | C | 프록시·배포 | 7단계 몫 | 프록시의 디렉터리 목록을 켜지 않는다. |
-| 13.4.4 | L2 | HTTP TRACE 미지원 | C | 프록시·배포 | 7단계 몫 | 프록시에서 TRACE를 막는다. |
-| 13.4.5 | L2 | 문서와 모니터링 엔드포인트는 의도하지 않으면 노출 금지 | A5 | 앱 7단계 | 7단계 몫 | 넘김: `/docs`, `/redoc`, `/openapi.json`은 기본으로 꺼져 있다(`interfaces/api/test_auth_dependencies::test_docs_hidden_by_default`). `/readyz`는 구성 요소 상태를 담아 프록시가 밖에서 막아야 한다. |
+| 13.2.1 | L2 | 백엔드 구성요소 사이 통신은 인증(서비스 계정, 단기 토큰, 인증서). 불변 비밀번호 금지 | C | 프록시·배포 | 예외 | Q23(설계 §15.12): PostgreSQL은 서비스별 비밀번호, Keycloak은 client secret, vLLM은 고정 키다. vLLM은 `VLLM_API_KEY`(`--api-key`)를 받고 앱은 `OPENIT_VLLM_API_KEY`로 같은 값을 보낸다. 앱이 그 키를 보내는 것은 키 없이는 401인 가짜 모델 서버로 시험하고(`deploy/test_compose_core::test_the_model_servers_want_the_key` (통합)), 모델 서버의 준비 확인은 키를 붙인 `/v1/models`다(`deploy/test_models::test_a_model_server_is_healthy_only_when_its_models_answer_to_the_key` (통합)). 진짜 vLLM 0.34.0이 키 없는 요청을 거절하는지는 GPU 서버에서 확인한다. 모두 같은 서버 안이다. 원문은 바뀌지 않는 비밀번호와 API 키도 막으므로 셋 다 이 예외에 든다. 사용자 수용 2026-11-29(Q87, 12). vLLM 포트는 내부망에만 있다(13.2.4). 키는 vLLM의 `/v1` 등 일부 경로만 지킨다. |
+| 13.2.2 | L2 | 백엔드 통신 계정은 최소 권한 | C | 프록시·배포 | 충족 | DB: 앱과 Keycloak은 각자 계정으로 자기 DB만 열고, 두 계정 모두 superuser, 역할 생성, DB 생성 권한이 없다(`deploy/test_compose_core::test_each_database_account_opens_its_own_database_only` (통합)). Keycloak: `openit-backend`는 역할을 주지 못한다(`deploy/test_keycloak_realm::test_tokens_carry_backend_audience`). `manage-clients`의 폭은 ADR 0010에 있고 사용자 수용 2026-11-29(Q87, 17)이다. 설치 단계(`keycloak-config`, `keycloak-master`)가 쓰는 master의 서비스 계정 `openit-config`는 master realm 전체 관리 권한을 갖는다: realm을 만들고 고치는 데 필요하고, 앱은 갖지 않으며, master는 밖에서 닿지 않는다([ADR 0015](../adr/0015-realm-by-config-cli-and-master-on-loopback.md)). 비밀 관리는 13.3.x. |
+| 13.2.3 | L2 | 서비스 인증에 기본 자격 증명 금지 | C | 프록시·배포 | 충족 | 비밀(DB 비밀번호 셋, client secret 둘, 세션 비밀, Keycloak 서비스 계정 비밀, vLLM 키)은 모두 기본값이 없는 필수 설치 값이고, 비거나 없으면 compose가 아무것도 만들지 않는다(`deploy/test_compose_core::test_compose_refuses_a_missing_install_value` (통합), 판정 R7). 견본에는 값이 없다(`deploy/test_compose_static::test_the_sample_names_every_variable_compose_reads`). client secret에 `${`가 남지 않고, 값이 없으면 realm 적용이 멈춘다(`deploy/test_realm_apply::test_secrets_are_the_given_values_and_no_placeholder_is_left`, `deploy/test_realm_apply::test_an_unset_install_value_stops_the_apply` (통합)). 앱도 빈 비밀값을 거절한다(`interfaces/test_settings::test_empty_secret_is_invalid`, `interfaces/test_settings::test_keycloak_and_session_values_are_required`). |
+| 13.2.4 | L2 | 통신 허용 외부 자원 목록 | C | 프록시·배포 | 충족 | 허용 목록은 부록 H와 부록 M이다. 바깥으로 나가는 서비스는 `models-fetch` 하나이고 목적지는 Hugging Face 하나다(가중치 내려받기). 앱, Keycloak, PostgreSQL, vLLM, 설치 일회성은 바깥 통신이 없는 망(`internal: true`)에만 있다. 프록시는 바깥 망에 있지만 앱과 Keycloak에만 요청을 보낸다(설정의 `upstream` 둘). `models-fetch`만 바깥 망과 HF 토큰을 갖는다(`deploy/test_compose_core::test_only_the_proxy_publishes_and_only_it_leads_outside`, `deploy/test_models::test_only_models_fetch_reaches_hugging_face_and_holds_the_token` (통합)). 앱에는 HTTP 프록시 변수가 없다(`deploy/test_compose_core::test_the_app_is_not_root_and_has_no_proxy_settings` (통합)). vLLM은 `HF_HUB_OFFLINE=1`, `VLLM_NO_USAGE_STATS=1`이고 `models-fetch`는 `HF_HUB_DISABLE_TELEMETRY=1`이다. 남은 위험: `models-fetch`의 망은 목적지를 가리지 않는다. Hugging Face로만 간다는 것은 스크립트(`deploy/models/fetch.py`)의 동작이다. |
+| 13.2.5 | L2 | 서버가 요청을 보낼 수 있는 곳의 허용 목록 | C | 프록시·배포 | 충족 | 13.2.4와 같다. 사용자가 준 주소로 서버가 요청하는 일은 없다(부록 H). |
+| 13.3.1 | L2 | 비밀 관리 솔루션 사용 | C | 프록시·배포 | 예외 | 키 보관소 대신 설치 설정 파일 하나(`.env`)를 쓴다(Q59, 설계 §15.12). 비밀값은 저장소에 없고(`deploy/test_compose_static::test_the_filled_settings_file_cannot_be_committed`) 앱에서 `SecretStr`다(`interfaces/test_settings::test_settings_secrets_stay_hidden`). compose secrets는 쓰지 않고 서비스마다 필요한 변수만 넘긴다(13.3.2). 파일 권한과 교체 절차는 3부 문서. |
+| 13.3.2 | L2 | 비밀 접근은 최소 권한 | C | 프록시·배포 | 충족 | 서비스마다 자기 비밀만 이름으로 받는다(설정 파일 전체를 넘기지 않음). 명령줄과 마운트에는 비밀이 없다(`deploy/test_compose_core::test_each_service_gets_only_its_own_secrets` (통합)). HF 토큰은 `models-fetch`만 갖고(`deploy/test_models::test_only_models_fetch_reaches_hugging_face_and_holds_the_token` (통합)), vLLM 키는 환경 변수로만 받는다(`deploy/test_models::test_each_model_server_serves_its_folder_with_the_flags` (통합)). PostgreSQL은 첫 시작 때 두 계정을 만들므로 두 계정의 비밀번호도 갖는다. 서버의 root와 Docker를 쓸 수 있는 사람은 `docker inspect`로 모두 읽는다(운영자는 서버 접근, ADR 0006). 설정 파일 `.env`는 0600으로 둔다(견본의 안내, 묶음은 확인하지 않음). |
+| 13.4.1 | L1 | .git 등 버전 관리 메타데이터 없음 | C | 프록시·배포 | 충족 | 앱 이미지에 `.git`, 시험, `NoneCommit`, `.env`, `node_modules`, 개발 도구, Node가 없다(`deploy/test_app_image::test_has_no_source_control_tests_dev_tools_or_secrets` (통합)). 빌드 문맥은 어느 깊이의 `.env`와 `node_modules`도 뺀다(`deploy/test_app_image::test_the_build_context_leaves_out_env_files_and_node_modules` (통합)). 다른 서비스는 공식 이미지에 `deploy/`의 파일만 마운트한다. |
+| 13.4.2 | L2 | 운영에서 디버그 모드 끔 | C | 프록시·배포 | 충족 | Keycloak은 운영 모드 `start`다(`compose.yaml`). 앱은 `openit-serve --host 0.0.0.0`이고 reload 옵션이 없다(`deploy/test_app_image::test_declares_command_and_healthcheck` (통합), `src/openit/interfaces/serve.py`). FastAPI의 `debug`를 켜는 곳이 없고(grep) API 문서는 기본으로 꺼져 있다(`interfaces/api/test_auth_dependencies::test_docs_hidden_by_default`). nginx의 오류 로그 수준은 `warn`이다. |
+| 13.4.3 | L2 | 디렉터리 목록 노출 금지 | C | 프록시·배포 | 충족 | 프록시는 파일을 내주지 않는다: 설정에 `root`와 `autoindex`가 없고, 모든 위치가 위쪽으로 넘기거나 정해진 답을 한다(`deploy/nginx`, grep). 앱은 빌드한 `/assets/` 파일과 화면 주소의 `index.html`만 내주고 그 밖은 404 문제 상세다(`interfaces/api/test_web_static::test_other_paths_stay_404_problems`, `interfaces/api/test_web_static::test_nothing_outside_assets_is_served`). Keycloak의 `/resources/`에 폴더 주소를 보내는 시험은 없다. |
+| 13.4.4 | L2 | HTTP TRACE 미지원 | C | 프록시·배포 | 충족 | nginx가 TRACE를 스스로 405로 거절한다. 서비스 도메인의 443과 80, 인증 도메인의 443에서 확인했다(`deploy/test_proxy::test_trace_is_refused` (통합)). 앱 호스트는 GET, HEAD, POST, DELETE만 넘긴다(`deploy/test_proxy::test_the_app_gets_only_the_methods_it_uses` (통합)). |
+| 13.4.5 | L2 | 문서와 모니터링 엔드포인트는 의도하지 않으면 노출 금지 | A5 | 앱 7단계 | 충족 | `/docs`, `/redoc`, `/openapi.json`은 기본으로 꺼져 있다(`interfaces/api/test_auth_dependencies::test_docs_hidden_by_default`). 프록시가 서비스 도메인의 `/metrics`, `/readyz`를 404로 막고, 다른 표기(인코딩, `.`·`..`, 겹친 `/`)와 경로 속 제어 문자(`%0A` 등, HTTP/1.1과 HTTP/2)도 막는다(`deploy/test_proxy::test_metrics_and_readiness_stay_inside`, `deploy/test_proxy::test_no_other_spelling_reaches_them`, `deploy/test_proxy::test_a_control_character_in_a_path_is_refused`, `deploy/test_proxy::test_a_control_character_is_refused_over_http_2` (통합)). 제어 문자 규칙은 디코딩한 경로(`$uri`)만 보고 질의 문자열은 보지 않는다. 한글이 든 경로는 이 규칙에 걸리지 않는다(`deploy/test_proxy::test_korean_text_is_not_taken_for_a_control_character` (통합): 이 규칙을 지나는 것은 경로 네 경우이고, 질의 세 경우는 규칙이 보지 않는 곳이다). Keycloak의 `/health`, `/metrics`는 관리 포트 9000에만 있고 게시하지도 프록시하지도 않는다(`deploy/test_compose_core::test_keycloak_metrics_stay_on_the_management_port`, `deploy/test_proxy::test_the_rest_of_keycloak_is_closed` (통합)). vLLM의 `/metrics`는 내부망에서만 닿는다. 서버 자신의 8443은 Keycloak 8080의 모든 경로를 연다(Q94). |
 
 ### V14 Data Protection
 
@@ -381,9 +384,9 @@
 | 14.1.1 | L2 | 민감 데이터를 식별하고 보호 수준으로 분류 | A5 | 앱 5단계 | 충족 | 이 문서 부록 I(접속 IP 주소 포함). |
 | 14.1.2 | L2 | 보호 수준별 요구사항(암호화, 보존, 로깅, 접근)을 문서로 정의 | A5 | 앱 5단계 | 충족 | 이 문서 부록 I. |
 | 14.2.1 | L1 | 민감 정보를 URL, 쿼리에 넣지 않음 | A4 | 앱 4단계 | 충족 | 환자 말과 비밀값은 본문과 머리글로만 받는다. URL에는 문진 ID(비밀 아님, 주인 확인), 키 client ID, 일회용 OIDC `code`·`state`만 있다(`interfaces/api/`의 경로). |
-| 14.2.2 | L2 | 로드 밸런서, 캐시에 민감 데이터가 남지 않음 | C | 프록시·배포 | 7단계 몫 | 프록시에 응답 캐시를 두지 않는다. 앱 안 캐시는 backend 토큰(수명까지)과 로그인 상태(10분)뿐이다. |
+| 14.2.2 | L2 | 로드 밸런서, 캐시에 민감 데이터가 남지 않음 | C | 프록시·배포 | 충족 | 프록시에 응답 캐시가 없다(`proxy_cache` 없음, grep). 요청 본문은 64k까지 메모리에만 두고, 응답을 임시 파일에 쓰지 않는다(`client_body_buffer_size`, `proxy_max_temp_file_size 0`). 앱의 `Cache-Control`(`no-store`, 자산은 `immutable`)을 바꾸지 않고 넘긴다(`deploy/test_proxy::test_the_apps_headers_pass_unchanged` (통합)). 앱 안 캐시는 backend 토큰(수명까지)과 로그인 상태(10분)뿐이다. 프록시의 오류 로그 줄은 16.2.5와 부록 K. |
 | 14.2.3 | L2 | 민감 데이터를 신뢰 안 되는 당사자에게 보내지 않음 | A6 | 앱 6단계 | 충족 | 트래커, 분석 도구, 외부 CDN, 외부 폰트가 없다. CSP `default-src 'self'`, `connect-src 'self'`가 다른 곳으로의 요청을 막고, 실제 화면에서 거절된 것이 없다(`browser/test_web_flow::test_a_patients_whole_visit` (통합)). `Referrer-Policy: no-referrer`(3.4.5). |
-| 14.2.4 | L2 | 민감 데이터 통제(보존, 로깅, 접근)를 문서대로 구현 | A4 | 앱 4단계 | 7단계 몫 | 넘김: 앱의 통제는 있다(`application/test_model_errors::test_purge_removes_only_older_than_retention`, `application/test_auth::test_purge_sessions`, `support/uow_contract::test_contract_delete_cascades`, `interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`). 부록 I가 7단계로 둔 것(바깥 TLS, Keycloak 이벤트의 보존 기한, 백업의 접근 통제)이 아직 없다. (판정 R24) |
+| 14.2.4 | L2 | 민감 데이터 통제(보존, 로깅, 접근)를 문서대로 구현 | A4 | 앱 4단계 | 7단계 몫 | 넘김: 앱의 통제는 있다(`application/test_model_errors::test_purge_removes_only_older_than_retention`, `application/test_auth::test_purge_sessions`, `support/uow_contract::test_contract_delete_cascades`, `interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`). 부록 I가 7단계로 둔 것 가운데 바깥 TLS(12.2.1)와 Keycloak 이벤트의 보존 기한(180일, 모델 오류 기록과 같음: `deploy/test_realm_apply::test_applying_the_same_files_puts_the_files_values_back` (통합))은 됐다. 관리 이벤트는 기한 없이 둔다(임시 비밀번호의 보완 통제, Q85). 3부: 백업 파일의 접근 통제. (판정 R24) |
 | 14.3.1 | L1 | 로그아웃 뒤 클라이언트의 인증 데이터 삭제 | A6 | 앱 6단계 | 충족 | 화면이 로그인의 끝을 알게 되면 화면 전체를 지운다. (1) 로그아웃: 누르는 즉시 지우고 서버에 묻는다. 성공하면 응답의 `Clear-Site-Data: "cache", "storage"`(`interfaces/api/test_login_routes::test_logout_clears_site_data_only_with_the_cookie`) 뒤 `window.location.replace('/')`로 문서를 새로 연다. (2) 서버에 닿지 않거나 실패하거나 10초 안에 답이 없는 로그아웃: 지운 채로 서버 로그아웃을 확인하지 못했다고 알리며 다시 시도하게 한다(web `pages/Shell.test.tsx`, `auth.test.tsx`). (3) 시간 한도(30분 비활동, 12시간): `/account/session`이 서버 설정의 한도를 주고, 화면의 타이머가 서버에 닿은 마지막 요청부터 세어 지운다. 서버에 묻지 않는다. 30초를 넘겨 기다리지 않고 시계를 다시 읽으며, 탭이 다시 보이거나 창이 포커스를 받을 때도 확인한다(web `sessionEnd.test.tsx`, `browser/test_web_flow::test_an_idle_screen_clears_itself_without_asking_the_server` (통합)). (4) 거절된 요청: 401은 만료 화면, 403 not-approved는 승인 안내, 403 csrf(새 로그인이 이 화면의 로그인을 대신함)는 새로고침 안내로 바꾼다(web `api/client.test.ts`, `sessionEnd.test.tsx`, `pages/SessionPage.test.tsx`). 404(삭제된 문진)는 그 문진의 대화와 문진표를 지운다. (5) 다른 탭: `BroadcastChannel`로 알려 함께 지운다(web `sessionEnd.test.tsx`, `browser/test_web_flow::test_a_patients_whole_visit` (통합)). 발급한 키의 비밀값은 `pagehide`에서도 지운다(web `pages/KeysPage.test.tsx`). 이 "뒤로" 대비는 만들어 낸 `pagehide` 사건으로만 시험했고, 브라우저가 페이지를 실제로 되살리는 경우는 시험하지 못했다(시험 브라우저는 페이지를 보관하지 않는다). **한계(즉시 지우지 않는 경우):** 서버 쪽에서 끝난 로그인(계정 비활성화, Keycloak 세션 종료)과 쓰는 중의 승인 회수는 화면의 다음 요청에서야 안다. 그때까지는 화면에 남고, 길어도 (3)의 한도에서 지워진다. 같은 브라우저에서 새로 로그인하면, 새 화면이 로그인을 읽을 때 `login` 메시지로 알려 다른 로그인의 오래된 탭이 대신된 화면으로 바뀐다(web `sessionEnd.test.tsx`, `browser/test_web_flow::test_a_newer_login_clears_the_older_tab` (통합)). 아직 읽는 중인 오래된 탭, 그리고 새 탭의 세션 읽기가 실패한 경우(인증 서비스 불가)에도 `login` 메시지가 가지 않으므로 지워지지 않는다. 메시지를 받지 못하는 탭(BroadcastChannel이 없거나 다른 저장소 분할)은 다음 변경 요청(POST, DELETE)이나 「계속 이용」에서야 알고, 그 전의 읽기 요청은 새 로그인의 쿠키로 성공한다. 흐르는 턴은 30분 비활동 한도를 붙잡는다: 멈춘 스트림이면 12시간 한도까지 남을 수 있다(12시간 한도는 붙잡지 못한다). 컴퓨터가 잠든 뒤에는 깨어나서 길게는 30초 뒤에 지워진다. |
 | 14.3.2 | L2 | 민감 데이터는 Cache-Control: no-store | A5 | 앱 5단계 | 충족 | `interfaces/api/test_auth_dependencies::test_no_store_on_authenticated_responses`, `interfaces/api/test_request_id_on_500::test_unhandled_500_has_request_id`. |
 | 14.3.3 | L2 | 브라우저 저장소에 세션 토큰 외 민감 데이터 금지 | A6 | 앱 6단계 | 충족 | 화면은 대화, 문진표, 비밀값을 메모리에만 둔다. `localStorage`, `sessionStorage`, IndexedDB, 스크립트가 읽는 쿠키가 앱 화면마다 비어 있다(`browser/test_web_flow::test_a_patients_whole_visit` (통합); web `pages/KeysPage.test.tsx` "does not store the secret in the browser"). 세션 쿠키는 `HttpOnly`다. |
@@ -392,16 +395,16 @@
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 15.1.1 | L1 | 취약한 구성요소의 위험 기반 수정 기한을 문서로 정의 | A7 | 앱 7단계 | 7단계 몫 | 취약 구성 요소의 수정 기한 표를 운영 문서에 둔다. |
-| 15.1.2 | L2 | SBOM 등 타사 라이브러리 목록 유지 | A7 | 앱 7단계 | 7단계 몫 | `uv.lock`과 컨테이너 이미지에서 SBOM을 만든다. |
+| 15.1.1 | L1 | 취약한 구성요소의 위험 기반 수정 기한을 문서로 정의 | A7 | 앱 7단계 | 7단계 몫 | 3부: 취약 구성 요소의 수정 기한 표를 운영 문서에 둔다. 이미지는 판과 digest로 고정했다(부록 M). |
+| 15.1.2 | L2 | SBOM 등 타사 라이브러리 목록 유지 | A7 | 앱 7단계 | 7단계 몫 | 3부: `uv.lock`, `web/package-lock.json`과 컨테이너 이미지에서 SBOM을 만든다. 잠금 파일의 의존성은 설치 때 hash로 확인한다(`uv sync --locked`, `npm ci`). 앱 이미지 빌드가 따로 받는 `uv`(`pip install uv==0.13.7`), `npm`(`npm install --global npm@11.19.1`), 빌드 백엔드 `uv_build`(범위 `>=0.13.7,<0.14.0`)는 hash로 확인하지 않는다. 판이나 범위만 고정한 것으로 받아들인 위험이다(7단계 2부의 판단, 사용자 결정 아님). |
 | 15.1.3 | L2 | 시간, 자원을 많이 쓰는 기능을 문서화하고 방어 방법 적기 | A5 | 앱 5단계 | 충족 | 이 문서 부록 J. |
-| 15.2.1 | L1 | 수정 기한을 넘긴 구성요소 없음 | A7 | 앱 7단계 | 7단계 몫 | 배포 전에 의존성 취약점 점검을 돌린다. |
-| 15.2.2 | L2 | 시간, 자원을 많이 쓰는 기능의 가용성 방어 | A4 | 앱 4단계 | 7단계 몫 | 넘김: 부록 J의 앱 방어는 있다(`application/test_turns::test_waiting_event_when_slot_busy`, `application/test_turns::test_no_first_token_in_budget_is_uncounted_no_response`, `adapters/llm/test_timed_counselor::test_timeout_after_first_token`, `interfaces/api/test_rate_limit::test_turn_limit_rejects_before_lock`). 요청 본문 크기 제한은 7단계 프록시다. |
-| 15.2.3 | L2 | 운영에는 필요한 기능만 둠(테스트 코드, 개발 기능 금지) | A5 | 앱 7단계 | 7단계 몫 | 넘김: API 문서는 꺼져 있다(`interfaces/api/test_auth_dependencies::test_docs_hidden_by_default`). 이미지에서 시험 코드와 개발 의존성을 빼는 것은 7단계. |
+| 15.2.1 | L1 | 수정 기한을 넘긴 구성요소 없음 | A7 | 앱 7단계 | 7단계 몫 | 3부: 배포 전에 의존성 취약점 점검(Python, `npm audit`)과 고정한 이미지의 보안 권고 확인을 돌리는 절차. |
+| 15.2.2 | L2 | 시간, 자원을 많이 쓰는 기능의 가용성 방어 | A4 | 앱 4단계 | 충족 | 부록 J의 앱 방어(`application/test_turns::test_waiting_event_when_slot_busy`, `application/test_turns::test_no_first_token_in_budget_is_uncounted_no_response`, `adapters/llm/test_timed_counselor::test_timeout_after_first_token`, `interfaces/api/test_rate_limit::test_turn_limit_rejects_before_lock`). 프록시가 요청 본문을 64k로 제한하고, 길이를 밝히지 않은 chunked 본문도 넘으면 413이다(`deploy/test_proxy::test_a_large_request_body_is_refused` (통합)). 앱의 응답은 120초 동안 아무것도 오지 않으면 끊는다(`proxy_read_timeout`). |
+| 15.2.3 | L2 | 운영에는 필요한 기능만 둠(테스트 코드, 개발 기능 금지) | A5 | 앱 7단계 | 충족 | API 문서는 꺼져 있다(`interfaces/api/test_auth_dependencies::test_docs_hidden_by_default`). 앱 이미지에 시험 코드, 개발 도구(pytest, ruff, mypy), Node, `node_modules`가 없고(`deploy/test_app_image::test_has_no_source_control_tests_dev_tools_or_secrets` (통합)), 의존성은 `uv sync --locked --no-dev`다(`Dockerfile`). |
 | 15.3.1 | L1 | 데이터 객체에서 필요한 필드만 반환 | A4 | 앱 4단계 | 충족 | 응답 모델(`application/sessions.py`, `api_keys.py`): `application/test_api_keys::test_issue_returns_secret_once_and_lists_without_it`, `interfaces/api/test_sessions_api::test_questionnaire_page_has_items_and_no_reply`. |
 | 15.3.2 | L2 | 외부 URL 호출은 리디렉션을 따르지 않음 | A5 | 앱 5단계 | 충족 | 앱이 만드는 vLLM client 둘은 리디렉트를 따르지 않는다(`interfaces/api/test_create_app::test_vllm_clients_follow_no_redirect`). Keycloak 호출(`adapters/keycloak/provider.py`), readiness, Authlib은 httpx이고 기본값이 리디렉트를 따르지 않는다. |
 | 15.3.3 | L2 | 대량 할당 방어(허용 필드만) | A4 | 앱 4단계 | 충족 | 요청 모델은 받는 칸만 선언한다(`TurnRequest.utterance`, `NewApiKey.label`). 그 밖의 칸은 버려지고, 서비스에는 이름 붙은 인자만 넘긴다(`interfaces/api/turns.py`, `account.py`). |
-| 15.3.4 | L2 | 프록시가 원래 IP를 신뢰 가능한 필드로 전달, 로깅과 속도 제한에 사용 | C | 프록시·배포 | 7단계 몫 | 앱은 준비됨(`interfaces/test_serve::test_serve_passes_proxy_settings`). 프록시의 `X-Forwarded-For`와 `OPENIT_FORWARDED_ALLOW_IPS`는 7단계. |
+| 15.3.4 | L2 | 프록시가 원래 IP를 신뢰 가능한 필드로 전달, 로깅과 속도 제한에 사용 | C | 프록시·배포 | 충족 | 프록시가 `X-Forwarded-For`를 접속한 주소 하나로 덮어쓰고(4.1.3), 앱(`OPENIT_FORWARDED_ALLOW_IPS`)과 Keycloak(`KC_PROXY_TRUSTED_ADDRESSES`)은 프록시의 고정 주소에서 온 것만 믿는다(`deploy/test_proxy::test_the_app_believes_forwarded_headers_from_the_proxy_alone`, `deploy/test_compose_core::test_the_app_and_keycloak_are_told_the_proxys_fixed_address` (통합), `interfaces/test_serve::test_serve_passes_proxy_settings`). Keycloak 이벤트에는 client의 주소가 남고(`deploy/test_proxy::test_the_client_cannot_name_its_own_address` (통합)), 앱의 주소별 한도는 client마다 따로 센다(`deploy/test_proxy::test_the_app_limits_each_client_by_its_own_address` (통합)). 프록시의 제한은 nginx가 본 접속 주소로 센다. 앱 로그에는 주소를 남기지 않는다(§9). Docker Desktop에서는 모든 client가 같은 주소로 보이므로 off로 설치한다(ADR 0014). |
 | 15.3.5 | L2 | 변수 형식과 엄격한 비교 | A4 | 앱 4단계 | 충족 | mypy strict(`pyproject.toml`의 `[tool.mypy] strict = true`)와 Pydantic 타입. |
 | 15.3.6 | L2 | JS 프로토타입 오염 방지 | A6 | 앱 6단계 | 충족 | 서버나 사용자에게서 온 이름으로 객체의 속성을 쓰거나 깊이 병합하는 코드가 없다(grep). 문항·칸 ID를 열쇠로 쓰는 곳은 `Map`과 `Set`이다(`web/src/questionnaire/layout.ts`, web `questionnaire/layout.test.ts`). |
 | 15.3.7 | L2 | HTTP 매개변수 오염 방어 | A4 | 앱 4단계 | 충족 | 매개변수마다 출처(경로, 쿼리, 머리글, 본문)를 하나로 선언한다. CSRF는 머리글이 있으면 머리글만 본다(`interfaces/api/test_auth_dependencies::test_cookie_post_needs_csrf_bearer_does_not`, `interfaces/api/test_auth_dependencies::test_csrf_token_from_reads_header_or_form_field`). |
@@ -410,19 +413,19 @@
 
 | ID | 레벨 | 요약 | 조사 분류 | 맡는 곳 | 상태 | 근거 |
 |---|---|---|---|---|---|---|
-| 16.1.1 | L2 | 계층별 로깅 목록(무엇, 형식, 저장 위치, 접근 통제, 보존) | A5 | 앱 5단계 | 7단계 몫 | 넘김: 앱과 Keycloak의 목록은 부록 K에 있다. 프록시, PostgreSQL, vLLM의 층과 로그 보존·접근 통제는 compose를 만드는 7단계에서 채운다. |
+| 16.1.1 | L2 | 계층별 로깅 목록(무엇, 형식, 저장 위치, 접근 통제, 보존) | A5 | 앱 5단계 | 7단계 몫 | 넘김: 목록은 부록 K에 있다(앱, Keycloak, 프록시, PostgreSQL, vLLM, `models-fetch`의 내용, 형식, 저장 위치, 접근, 보존). 남은 것: vLLM 0.34.0이 요청 내용(모델 입력과 출력)을 로그에 남기지 않는지 확인하지 못했다. 이 PC에서는 0.33.0의 시작 로그만 봤다. 3부: GPU 서버에서 확인해 부록 K를 채우면 충족이다. |
 | 16.2.1 | L2 | 로그 항목에 시각, 위치, 주체, 내용 | A4 | 앱 4단계 | 예외 | 앱 로그에는 '누가'가 없다(요구사항 §9, 설계 §15.11). 시각, 요청 ID, 사건, 오류 종류는 있다(`interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`, `interfaces/test_logging::test_contextvars_request_id_is_logged`). 사람은 Keycloak 이벤트와 시각으로 맞추고, 문진은 `session_id`로 DB에서 찾는다. 앱이 스스로 거절한 요청(승인 안 됨, CSRF, 속도 제한)은 누구인지 되찾지 못한다. |
-| 16.2.2 | L2 | 시계 동기와 UTC | A4 | 앱 4단계 | 7단계 몫 | 넘김: 로그 시각은 UTC다(`interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`). 호스트 시계 동기(NTP)는 7단계 운영. |
-| 16.2.3 | L2 | 로그는 목록에 문서된 곳에만 저장, 전송 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 앱은 stderr에만 쓰고(`interfaces/logging.py`의 `configure_logging`), Keycloak은 콘솔과 DB 이벤트에 쓴다(부록 K). 프록시, PostgreSQL, vLLM의 로그는 아직 목록에 없다(16.1.1). compose를 만드는 7단계가 채운다. (판정 R24) |
-| 16.2.4 | L2 | 로그 처리기가 읽고 연결할 수 있는 공통 형식 | A4 | 앱 4단계 | 7단계 몫 | 넘김: 앱 로그는 JSON이다(`interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`, `interfaces/test_uvicorn_logging::test_real_uvicorn_logs_are_json_without_tracebacks`). Keycloak 서버 로그는 텍스트이고 쓸 로그 처리기를 정하지 않았다. 7단계. (판정 R24) |
+| 16.2.2 | L2 | 시계 동기와 UTC | A4 | 앱 4단계 | 7단계 몫 | 넘김: 로그 시각은 UTC다(`interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`). 앱과 Keycloak은 한 서버에서 같은 시계를 쓴다. 3부: 호스트 시계 동기(NTP)를 설치 문서에 둔다. |
+| 16.2.3 | L2 | 로그는 목록에 문서된 곳에만 저장, 전송 | A5 | 앱 5단계 | 충족 | 모든 서비스의 로그는 Docker `local` 드라이버(컨테이너마다 10 MB 파일 5개로 회전)로 서버에만 남는다(`deploy/test_compose_core::test_every_service_rotates_its_log_and_restarts_as_its_kind` (통합)). 앱은 stderr에만 쓰고(`interfaces/logging.py`의 `configure_logging`), Keycloak은 콘솔과 DB 이벤트에, nginx는 오류 로그를 stderr에 쓴다(공식 이미지의 `/var/log/nginx/error.log`는 `/dev/stderr`를 가리킨다, 2026-11-30 확인). 접근 로그는 앱과 프록시 모두 없다(`deploy/test_proxy::test_the_proxy_keeps_no_access_log` (통합)). 목록은 부록 K. 다른 곳으로 보내는 것은 운영자가 로그 블록을 바꿀 때뿐이다(16.4.3). (판정 R24) |
+| 16.2.4 | L2 | 로그 처리기가 읽고 연결할 수 있는 공통 형식 | A4 | 앱 4단계 | 7단계 몫 | 넘김: 앱 로그는 JSON이다(`interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`, `interfaces/test_uvicorn_logging::test_real_uvicorn_logs_are_json_without_tracebacks`). Keycloak, nginx, PostgreSQL의 로그는 텍스트이고, 쓸 로그 처리기를 정하지 않았다. 3부: 로그 처리기를 정하거나, 서버 밖 사본과 함께 운영자 몫으로 적는다(16.4.3). (판정 R24) |
 | 16.2.5 | L2 | 민감 데이터는 보호 수준에 따라 로깅 | A4 | 앱 4단계 | 충족 | 앱: `interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`, `interfaces/api/test_refusal_logs::test_refused_requests_log_their_kind_only`, `interfaces/test_logging::test_third_party_record_keeps_no_text`, `interfaces/api/test_create_app::test_other_startup_failure_logs_its_class_only`. Keycloak: 관리 이벤트의 표현에서 client secret은 가려지고 비밀번호와 OTP 시드는 남지 않는다(`deploy/test_keycloak_realm::test_admin_events_hold_no_credentials` (통합)). |
-| 16.3.1 | L2 | 모든 인증 작업을 로그(성공과 실패) | B | Keycloak 설정 | 충족 | 로그인과 키 인증의 성공·실패는 Keycloak 이벤트(`deploy/keycloak/openit-realm.json`의 `eventsEnabled`; `LOGIN`, `LOGIN_ERROR`, `CLIENT_LOGIN`, `CLIENT_LOGIN_ERROR`와 인증 방식, 실측 K13). 앱의 인증 거절은 `auth:*`(`interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`). |
+| 16.3.1 | L2 | 모든 인증 작업을 로그(성공과 실패) | B | Keycloak 설정 | 충족 | 로그인과 키 인증의 성공·실패는 Keycloak 이벤트(`deploy/keycloak/openit-realm.json`의 `eventsEnabled`; `LOGIN`, `LOGIN_ERROR`, `CLIENT_LOGIN`, `CLIENT_LOGIN_ERROR`와 인증 방식, 실측 K13). master realm의 로그인도 저장한다(일회성 `keycloak-master`, `deploy/test_realm_apply::test_a_failed_login_is_stored_as_an_event_and_never_logged` (통합)). 앱의 인증 거절은 `auth:*`(`interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`). |
 | 16.3.2 | L2 | 인가 실패 로그 | A5 | 앱 5단계 | 충족 | 승인 안 됨과 CSRF 거절은 `auth:*`(`interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`), 남의 것이거나 없는 문진·API 키의 404는 `refused:not_found`로 남긴다(`interfaces/api/test_refusal_logs::test_refused_requests_log_their_kind_only`). |
 | 16.3.3 | L2 | 문서에 정의한 보안 이벤트와 통제 우회 시도 로그 | A5 | 앱 5단계 | 충족 | 부록 K에 정한 사건을 남긴다: 인증·CSRF·속도 제한 거절(`interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`), 로그인 콜백 거절(`interfaces/api/test_login_routes::test_callback_state_mismatch_or_replay_is_400`), 입력 검증 실패 `refused:invalid_input`, API 키 한도 `refused:key_limit`(`interfaces/api/test_refusal_logs::test_refused_requests_log_their_kind_only`). 문진 상태 때문에 거절한 409(처리 중, 이미 끝남)는 보안 사건으로 정하지 않았다(부록 K). |
 | 16.3.4 | L2 | 예상 못한 오류와 보안 통제 실패 로그 | A4 | 앱 4단계 | 충족 | `internal:<클래스>`, `startup:<클래스>`, `auth:idp_unavailable`: `application/test_turns::test_internal_error_is_uncounted_and_logs_class_only`, `interfaces/api/test_request_id_on_500::test_unhandled_500_has_request_id`, `interfaces/api/test_create_app::test_daily_maintenance_runs_every_job_though_one_fails`, `interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`. |
 | 16.4.1 | L2 | 로그 주입 방지(인코딩) | A4 | 앱 4단계 | 충족 | JSON 인코딩, `X-Request-ID`는 패턴 검사(`interfaces/api/test_base::test_request_id_kept_or_replaced`, `interfaces/test_logging::test_log_line_is_json_with_allowed_fields_only`). |
-| 16.4.2 | L2 | 로그를 무단 접근과 변경에서 보호 | C | 프록시·배포 | 7단계 몫 | 컨테이너 로그는 운영자만 읽는다. |
-| 16.4.3 | L2 | 로그를 논리적으로 분리된 시스템으로 안전하게 전송 | C | 프록시·배포 | 예외 | 서버 한 대, 외부 SaaS 금지(요구사항 §9). 서버 밖 사본은 운영자 몫으로 문서화한다(설계 §15.12). 사용자 수용 2026-11-29(Q87, 13). 7단계 설치 설정에 로그 드라이버와 받을 주소를 바꿀 자리를 둔다. |
+| 16.4.2 | L2 | 로그를 무단 접근과 변경에서 보호 | C | 프록시·배포 | 7단계 몫 | 컨테이너 로그는 Docker가 서버에 두고, `docker logs`는 Docker를 쓸 수 있는 사람(root, docker 그룹)만 읽는다(운영자는 서버 접근, ADR 0006). 갱신 명령은 컨테이너를 새로 만들므로 이전 컨테이너의 로그가 함께 지워진다(부록 K). 3부: 운영 문서에 Docker를 쓸 수 있는 사람을 운영자로 한정한다고 적는다. |
+| 16.4.3 | L2 | 로그를 논리적으로 분리된 시스템으로 안전하게 전송 | C | 프록시·배포 | 예외 | 서버 한 대, 외부 SaaS 금지(요구사항 §9). 서버 밖 사본은 운영자 몫으로 문서화한다(설계 §15.12). 사용자 수용 2026-11-29(Q87, 13). `compose.yaml`의 로그 블록(`x-logging`)은 하나이고, 운영자는 덮어쓰기 파일로 그 블록을 바꿔 드라이버와 받을 곳을 정한다(7단계 2부 설계 §4). 방법은 3부 설치 문서에 둔다. |
 | 16.5.1 | L2 | 예상 못한 오류에는 일반 메시지(스택, 쿼리, 비밀 비노출) | A4 | 앱 4단계 | 충족 | 고정 문구의 문제 상세: `interfaces/api/test_request_id_on_500::test_unhandled_500_has_request_id`, `interfaces/test_uvicorn_logging::test_real_uvicorn_logs_are_json_without_tracebacks`, `interfaces/api/test_auth_dependencies::test_auth_failures_log_error_kind_only`. |
 | 16.5.2 | L2 | 외부 자원 실패 시 안전하게 동작 | A4 | 앱 4단계 | 충족 | `interfaces/api/test_auth_dependencies::test_idp_down_is_503_fail_closed`, `interfaces/api/test_auth_dependencies::test_readyz_keycloak_check_that_hangs_counts_as_down`, `adapters/keycloak/test_provider::test_unreachable_is_identity_provider_error`, `application/test_api_keys::test_cleanup_does_nothing_when_the_provider_is_unreachable`, `application/test_turns::test_no_first_token_in_budget_is_uncounted_no_response`. |
 | 16.5.3 | L2 | 오류 시 안전하게 실패(fail-closed) | A4 | 앱 4단계 | 충족 | fail closed: `interfaces/api/test_auth_dependencies::test_idp_down_is_503_fail_closed`, `interfaces/api/test_base::test_default_patient_dependency_is_401_problem`, `application/test_turns::test_save_failure_unlocks_and_yields_internal`. |
@@ -473,11 +476,11 @@
 - 적응형 대응은 Keycloak의 늘어나는 대기뿐이다.
 - 이 잠금은 계정 하나에 대한 반복만 막는다.
 
-**아직 없는 것(7단계).** 로그인 비밀번호와 OTP는 `auth.<도메인>`의 Keycloak 화면으로 바로 간다. 앱의 한도는 여기에 닿지 않는다.
-- 크리덴셜 스터핑(많은 계정에 한 번씩)을 막는 통제가 없다.
-- 가입 자동화를 막는 통제가 없다. 가입은 열려 있고(§3) 승인 전에는 문진하지 못하지만, 계정은 쌓인다.
-- Keycloak 토큰 주소의 client 인증(API 키 secret) 시도에도 한도가 없다.
-- 계획(판정 R22, Q87 18): 프록시에서 주소별 속도 제한을 건다. 표준 Caddy 빌드에는 속도 제한 모듈이 없으므로([조사 표](../research/asvs-5-l2-checklist.md)) nginx로 바꿔 `limit_req`를 로그인·OTP 전송(`/realms/openit/login-actions/*`), 가입, 토큰 주소에 건다. 프록시 비교 결과는 `../research/reverse-proxy-choice.md`이고, 설정 값은 7단계가 여기에 적는다.
+**프록시(nginx, 7단계 2부, ADR 0012, ADR 0014).** 로그인 비밀번호와 OTP는 `auth.<도메인>`의 Keycloak 화면으로 바로 가므로 앱의 한도는 닿지 않는다. 그 화면 앞의 한도는 프록시가 건다. `OPENIT_ADDRESS_LIMITS`(기본값 없음, Q92)가 정한다.
+- `on`: 접속 주소마다 두 묶음을 센다. `openit_login`은 로그인·OTP 제출(`/realms/openit/login-actions/*`, 화면의 GET 포함)과 가입(`protocol/openid-connect/registrations`), `openit_token`은 client 자격 증명을 받는 주소(`token`, `token/*`, `revoke`, `ext/ciba/auth`, `ext/par/request`, `auth/device`)다. 같은 주소의 다른 표기도 같은 묶음이다. 값은 설정 `OPENIT_PROXY_LIMIT_PER_MINUTE`(기본 분당 30)와 `OPENIT_PROXY_LIMIT_BURST`(기본 10, 기다리지 않고 받음)다. 넘으면 429이고 `Retry-After`는 없다(nginx). 거절은 로그에 남기지 않는다(`limit_req_log_level info`). 시험: `deploy/test_proxy::test_on_limits_login_registration_and_token_by_address` (통합).
+- `off`(Docker Desktop): 주소로 세지 않는다(`deploy/test_proxy::test_off_limits_nothing` (통합)). 모든 접속이 같은 주소로 보여, 세면 공격자 한 사람이 모두의 로그인을 막는다(ADR 0014). 그래서 크리덴셜 스터핑, 자동 가입, API 키 secret 시도를 주소별로 늦추는 것이 없다.
+- 서버 자신의 8443에는 제한이 없다. 프록시는 IPv4로만 받는다(nginx가 IPv6 /64를 하나로 세지 못한다).
+- 여러 주소를 쓰는 공격은 막지 못한다. 가입은 열려 있고(§3) 승인 전에는 문진하지 못하지만, 계정은 쌓인다.
 
 **앱(`limits`, 이동 창, 프로세스 메모리).** 앱 경로에만 걸린다. 넘으면 429와 `Retry-After`, 로그 `auth:rate_limited`. 거절한 요청은 세지 않는다.
 
@@ -495,7 +498,7 @@
 - `bearer`는 성공한 요청도 센다. NAT 뒤의 여러 환자나 통합 서버 하나는 60/분을 나눠 쓴다. 턴을 보내고 문진표를 읽는 client는 턴마다 2를 쓴다. 동시 한 명 기준에서 받아들인 한계다.
 - 키 수는 주소의 수로만 묶인다. 하루 한 번 창이 빈 키를 지우고(`RateLimits.purge`, `limits`의 내부 `MemoryStorage.locks`를 쓰므로 판을 올릴 때 확인), 재시작하면 모두 사라진다.
 - `/account`의 GET·DELETE와 `/api/v1`의 읽기는 따로 한도를 두지 않는다(`/api/v1`은 `bearer`가 덮는다).
-- 프록시 뒤에서는 `OPENIT_FORWARDED_ALLOW_IPS`가 프록시 주소여야 한다. 아니면 모두가 한 통을 쓴다(7단계).
+- 프록시 뒤에서는 `OPENIT_FORWARDED_ALLOW_IPS`가 프록시 주소여야 한다. 아니면 모두가 한 통을 쓴다. 묶음은 프록시의 고정 주소를 넣는다(`deploy/test_proxy::test_the_app_believes_forwarded_headers_from_the_proxy_alone` (통합)). 앱의 주소별 한도(`auth`, `bearer`)도 `off`면 걸지 않는다.
 
 ## 부록 C. 비밀번호에 쓰지 못할 맥락 낱말 (6.1.2, 6.2.11)
 
@@ -507,11 +510,11 @@
 |---|---|---|
 | 웹 로그인(`openit-web`, 코드 + PKCE, `prompt=login`, `auth_time` 확인) | 비밀번호, OTP를 설정했으면 OTP | 비밀번호 정책, 계정 잠금. 속도 제한은 없다(부록 B) |
 | Keycloak 계정 화면(`account-console`) | 흐름 `openit browser`. SSO 세션이 있으면 다시 묻지 않는다 | 비밀번호·OTP 변경과 삭제는 다시 인증(`max_auth_age=0`). 내장 `account` client는 로그인을 받지 않는다 |
-| Keycloak 계정 REST API(계정 화면의 토큰) | 위 토큰 | 비밀번호는 바꾸지 못한다. OTP 삭제는 재인증 없이 된다(7.5.1, 7단계에서 프록시가 막음) |
+| Keycloak 계정 REST API(계정 화면의 토큰) | 위 토큰 | 비밀번호는 바꾸지 못한다. OTP 삭제는 재인증 없이 되므로 프록시가 그 `DELETE`를 막는다(7.5.1) |
 | Keycloak 관리 화면(`security-admin-console`) | 비밀번호 + OTP 필수(Q83) | 전용 흐름 `openit admin console`: 쿠키 단계가 없어 SSO 세션이 있어도 열거나 새로고칠 때마다 다시 묻는다(Q87 16). OTP가 없으면 로그인 중에 설정(`deploy/test_keycloak_realm::test_admin_granted_during_a_session_logs_in_again_and_sets_up_otp`). 남은 틈은 ADR 0010 |
 | API 키(키마다 client, client credentials) | Keycloak이 만든 client secret(실측 86자) | 발급·폐기는 웹 세션만. 토큰 5분, 범위는 audience 하나, 요청마다 주인의 승인 확인. 환자의 OTP는 적용되지 않는다(기계 자격 증명). 비밀번호를 바꿔도 남고, 역할 회수와 비활성화는 잠시 막을 뿐이다(ADR 0010) |
 | 앱 backend(`openit-backend`, client credentials) | client secret | 서비스 계정 권한만(introspection, Admin REST) |
-| master realm 관리자(bootstrap) | Keycloak 기본 | Q83 밖이다. 7단계에서 첫 관리자를 만든 뒤 지운다 |
+| master realm(설치 단계의 서비스 계정 `openit-config`) | client secret | 사람 관리자는 없다. realm 적용(config-cli, kcadm)만 쓰고, 서버 자신의 `127.0.0.1:8443`에서만 닿는다(Q94, ADR 0015). Q83 밖이다. 사람 master 관리자는 필요할 때 `kc.sh bootstrap-admin user`로 만들고 OTP가 없다(3부 절차, 6.3.4) |
 | 운영자 CLI(`openit-admin`) | 서버 접근 권한(ADR 0006) | 네트워크로 열지 않는다 |
 
 password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에도 없다. 앱에는 자체 로그인이 없다. 복구 코드는 껐다. 계정 화면에서 보안 키를 등록할 수는 있으나 어느 로그인 흐름도 보안 키를 쓰지 않는다.
@@ -544,7 +547,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | `/auth/session` | 저장된 웹 세션(승인·수명 무관) | 그 세션의 CSRF 토큰 |
 | `/auth/logout` | 저장된 웹 세션(승인 여부 무관) + CSRF | 그 세션 |
 | `/auth/login`, `/auth/callback` | 누구나 | 없음 |
-| `/healthz`, `/readyz` | 누구나. `/readyz`는 7단계에서 밖에서 막는다 | 상태만 |
+| `/healthz`, `/readyz` | `/healthz`는 누구나. `/readyz`와 `/metrics`는 프록시가 밖에서 막는다(13.4.5) | 상태만 |
 | 승인·회수·잠금 해제·임시 비밀번호 | 관리자(Keycloak 관리 화면). 결과는 보지 못하고 대리 로그인이 없다 | 계정만 |
 | 모델 오류 기록 조회·삭제 | 운영자(`openit-admin`, 서버 접근) | 전체 |
 | 한 환자의 API 키 모두 폐기(`openit-admin keys revoke`, Q86) | 운영자(서버 접근) | 한 환자 |
@@ -556,7 +559,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 
 ## 부록 G. 암호 키 정책과 목록 (11.1.1, 11.1.2)
 
-**정책(NIST SP 800-57을 따름).** 비밀값은 설치마다 새로 만들고 저장소에 두지 않는다. 공유 비밀은 두 쪽만 갖는다(지금 DB 비밀번호는 셋이 함께 갖는다. 7단계가 DB 계정을 나눈다, 11.1.1). 대칭 비밀값과 키는 1년마다, 유출이 의심되면 바로 바꾼다. 교체 절차는 7단계 운영 문서가 적는다.
+**정책(NIST SP 800-57을 따름).** 비밀값은 설치마다 새로 만들고 저장소에 두지 않는다. 공유 비밀은 두 쪽만 갖는다. DB 계정은 서비스마다 나눴다(11.1.1). 설치 단계의 일회성 서비스(DB 변경, realm 적용)는 그 비밀을 쓰는 쪽에 든다. 대칭 비밀값과 키는 1년마다, 유출이 의심되면 바로 바꾼다. 교체 절차는 3부 운영 문서가 적는다. DB 비밀번호 셋과 Keycloak 서비스 계정 비밀은 첫 시작 때만 적용되어, `.env`만 바꾸면 다음 갱신이 실패한다.
 
 | 자산 | 알고리즘·형식 | 두는 곳 | 가진 쪽 | 쓰는 데 | 쓰지 않는 데 |
 |---|---|---|---|---|---|
@@ -569,9 +572,13 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | 접근·refresh·ID 토큰 | Keycloak 서명 토큰 | `web_sessions`(평문, 설계 §5) | 앱 | Keycloak 호출 | 브라우저 |
 | 비밀번호 | argon2id | Keycloak DB | Keycloak | 로그인 | |
 | TOTP 시드 | HMAC-SHA-1, 영숫자 20자(약 119비트, 11.2.3) | Keycloak DB | 사용자, Keycloak | OTP | |
-| DB 비밀번호 | 문자열 | 설치 설정 | 앱, Keycloak, PostgreSQL | DB 접속(계정 분리는 7단계) | |
-| HF 토큰 | 문자열 | 설치 설정 | 운영자, vLLM | 가중치 내려받기 | 앱 |
-| TLS 인증서·개인 키 | 운영자 공인 인증서 | 프록시(7단계) | 프록시 | HTTPS | |
+| 앱의 DB 비밀번호 | 문자열 | 설치 설정 | 앱(`db-upgrade` 포함), PostgreSQL | 문진 DB 접속 | Keycloak |
+| Keycloak의 DB 비밀번호 | 문자열 | 설치 설정 | Keycloak, PostgreSQL | Keycloak DB 접속 | 앱 |
+| PostgreSQL 관리자 비밀번호 | 문자열 | 설치 설정 | PostgreSQL | 첫 시작의 초기화 | 앱, Keycloak |
+| Keycloak 서비스 계정 비밀(`openit-config`) | 문자열 | 설치 설정 | Keycloak, `keycloak-config`, `keycloak-master` | master realm 관리(realm 적용) | 앱 |
+| vLLM 키 | 문자열 | 설치 설정 | 앱, vLLM A·B | 모델 호출 | |
+| HF 토큰 | 문자열 | 설치 설정 | 운영자, `models-fetch` | 가중치 내려받기 | 앱, vLLM |
+| TLS 인증서·개인 키 | 운영자 공인 인증서 | 서버의 파일(설치 설정이 경로), 프록시에 읽기 전용 마운트 | 프록시 | HTTPS | |
 
 해시: SHA-256(세션 ID, 문진표 내용, PKCE). 난수: `secrets`, Authlib(`SystemRandom`), Keycloak(`SecureRandom`). 앱은 데이터를 암호화하지 않는다.
 
@@ -584,8 +591,10 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | 앱 → PostgreSQL | 문진·세션·키 | 같은 서버 |
 | 앱 → Keycloak(내부 주소) | 토큰, introspection, 로그아웃, Admin REST, 서명 키, 준비 확인 | 같은 서버 |
 | Keycloak → PostgreSQL | 계정 | 같은 서버 |
-| 앱 → vLLM A·B | `/v1`, `/health` | 같은 서버 |
-| vLLM → Hugging Face | 첫 배치 때 가중치 내려받기 | 바깥(TLS) |
+| 앱 → vLLM A·B | `/v1`(준비 확인은 키를 붙인 `/v1/models`) | 같은 서버 |
+| `models-fetch` → Hugging Face | 설치와 해시를 바꾼 갱신 때 가중치 두 폴더 내려받기. 바깥으로 나가는 유일한 연결 | 바깥(TLS) |
+| vLLM B → vLLM A | 시작 전 `/v1/models` 확인 | 같은 서버 |
+| 프록시 → 앱, Keycloak | 바깥 요청을 넘김 | 같은 서버 |
 | 운영자 → 서버 | 설치, 갱신, 백업, `openit-admin` | 서버 접근 |
 
 사용자가 준 주소로 앱이 접속하는 일은 없다. 외부 SaaS는 쓰지 않는다(Q9).
@@ -601,14 +610,14 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | 요구 | 건강 정보 | 자격 증명 | 식별자 |
 |---|---|---|---|
 | 전송 | 밖은 TLS, 같은 서버 안은 평문(Q23) | 같음 | 같음 |
-| 저장 암호화 | 없음(설계 §5 판단, 백업과 함께 7단계에서 다시 봄) | 비밀번호는 argon2id, 세션 ID는 해시, 토큰은 평문 | 없음 |
-| 보존 | 환자가 지울 때까지. 모델 오류 기록은 180일. 문진 삭제는 함께 지움 | 웹 세션은 수명이 지나면 하루 안에 지움. API 키는 폐기 때 | 계정과 함께. Keycloak 이벤트(IP 포함)는 보존 기한 없음(7단계). 앱의 IP는 메모리에만 있고 창이 비면 하루 안에, 재시작하면 바로 사라짐 |
+| 저장 암호화 | 없음(설계 §5 판단, 백업과 함께 3부에서 다시 봄) | 비밀번호는 argon2id, 세션 ID는 해시, 토큰은 평문 | 없음 |
+| 보존 | 환자가 지울 때까지. 모델 오류 기록은 180일. 문진 삭제는 함께 지움 | 웹 세션은 수명이 지나면 하루 안에 지움. API 키는 폐기 때 | 계정과 함께. Keycloak 사용자 이벤트(IP 포함)는 180일, 관리 이벤트는 기한 없음(Q85). 앱의 IP는 메모리에만 있고 창이 비면 하루 안에, 재시작하면 바로 사라짐 |
 | 로그 | 내용 금지 | 값도 해시도 금지 | 앱 로그에 `sub`·아이디·키 이름·IP 금지. Keycloak 이벤트에는 아이디와 IP가 남는다 |
 | 접근 | 환자 본인. 관리자는 못 봄. 운영자는 서버 권한 | 해당 쪽만 | 관리자는 Keycloak에서 아이디 |
 | 무결성 | DB 트랜잭션 | 서명, 해시 | DB 제약 |
 | 최소화 | 문진표의 칸만 | | 가입은 아이디와 비밀번호뿐(Q16) |
 
-백업(매일, 14일, Q27)은 위 데이터를 모두 담는다. 백업 파일의 접근 통제는 7단계다.
+백업(매일, 14일, Q27)은 위 데이터를 모두 담는다. 백업 파일의 접근 통제는 3부다.
 
 ## 부록 J. 시간·자원이 많이 드는 기능 (15.1.3, 15.2.2)
 
@@ -618,7 +627,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | 요청마다 Keycloak 확인 | Keycloak 지연·장애 | 호출 시간 제한 5초, 닿지 않으면 503(열지 않음), `bearer` 60/분 |
 | API 키 발급(Keycloak client 생성) | client 쌓임 | 5개, 10/시. 행 없이 남은 client는 경고(`cleanup:rowless_clients`) 뒤 운영자가 `keys sweep`으로 지움 |
 | 하루 정리 작업 | Keycloak·DB 지연 | 단계마다 따로 실패, 다음 날 다시 |
-| 큰 요청 본문 | 메모리 | 프록시의 본문 크기 제한(7단계) |
+| 큰 요청 본문 | 메모리 | 프록시의 본문 크기 제한 64k(`deploy/test_proxy::test_a_large_request_body_is_refused` (통합)) |
 
 SSE는 바로 시작해 대기를 알리므로, 대기 때문에 client 시간 초과가 응답 없이 끝나지 않는다.
 
@@ -626,11 +635,19 @@ SSE는 바로 시작해 대기를 알리므로, 대기 때문에 client 시간 �
 
 | 층 | 기록 | 형식 | 저장 | 보존·접근 |
 |---|---|---|---|---|
-| 앱 | 오류와 보안 사건만. 칸은 시각, 수준, 사건, `session_id`, `turn_seq`, `request_id`, `error_kind`(§9). 접근 로그 없음 | JSON(structlog) | stderr | 7단계(컨테이너 로그) |
+| 앱 | 오류와 보안 사건만. 칸은 시각, 수준, 사건, `session_id`, `turn_seq`, `request_id`, `error_kind`(§9). 접근 로그 없음 | JSON(structlog) | stderr, 컨테이너 로그 | 컨테이너 로그(아래) |
 | 앱 DB | 모델 오류 기록(내용 포함) | 표 | PostgreSQL | 180일, 운영자만 |
-| Keycloak 이벤트 | 로그인·키 인증의 성공과 실패, 잠금, 관리 작업(내용 포함) | Keycloak | DB | 보존 기한 없음(7단계), 관리자 |
-| Keycloak 서버 | `jboss-logging` | 텍스트 | 콘솔 | 7단계 |
-| 프록시, PostgreSQL, vLLM | 7단계에서 정한다 | | | |
+| Keycloak 사용자 이벤트 | 로그인·키 인증의 성공과 실패, 잠금(아이디, IP 포함). openit realm(realm 파일)과 master realm(일회성 `keycloak-master`) 모두 | Keycloak | DB | 180일(`eventsExpiration`), 관리자 |
+| Keycloak 관리 이벤트 | 관리 작업(내용 포함, 비밀은 가림) | Keycloak | DB | 기한 없음(임시 비밀번호의 보완 통제, Q85), 관리자 |
+| Keycloak 서버 | 시작과 오류. 두 realm 모두 이벤트 리스너가 없어(`eventsListeners` `[]`) 로그인 실패도 줄을 남기지 않고, 이벤트는 DB에만 저장된다(`deploy/test_realm_apply::test_a_failed_login_is_stored_as_an_event_and_never_logged` (통합)). 기본 리스너 `jboss-logging`은 실패 이벤트를 아이디, IP와 함께 WARN 줄로 남긴다(실측 K25) | 텍스트 | 콘솔, 컨테이너 로그 | 컨테이너 로그 |
+| 프록시(nginx) | 오류 로그 `warn` 이상만. 접근 로그는 끄고, 주소별 제한의 거절은 남기지 않는다(`deploy/test_proxy::test_the_proxy_keeps_no_access_log`, `deploy/test_proxy::test_on_limits_login_registration_and_token_by_address` (통합)). 위쪽에 닿지 못함(502, 504), 너무 큰 본문(413) 같은 줄에는 접속 주소, 요청 줄(질의 문자열 포함), 호스트, referrer가 든다 | 텍스트 | stderr, 컨테이너 로그 | 컨테이너 로그 |
+| PostgreSQL | 공식 이미지의 기본 설정: 시작과 종료, 접속 인증 실패, 오류와 그 SQL 문 | 텍스트 | stderr, 컨테이너 로그 | 컨테이너 로그 |
+| vLLM A·B | 시작, 적재, 오류. 요청 내용을 남기는지는 확인하지 못했다(16.1.1) | 텍스트 | 컨테이너 로그 | 컨테이너 로그 |
+| `models-fetch` | 내려받기 결과. 실패는 한 줄이고 토큰은 `***`로 가린다(`deploy/test_models::test_a_download_that_fails_says_why_in_one_line_and_never_the_token` (통합)) | 텍스트 | 컨테이너 로그 | 컨테이너 로그 |
+
+**컨테이너 로그:** 모든 서비스가 Docker `local` 드라이버(`max-size` 10m, `max-file` 5, 컨테이너마다 약 50 MB까지)를 쓴다(`deploy/test_compose_core::test_every_service_rotates_its_log_and_restarts_as_its_kind` (통합)). 컨테이너를 지우면 그 로그도 지워진다. 갱신 명령(`up -d --build --force-recreate`)은 모든 컨테이너를 새로 만들므로, 갱신 전의 로그는 남지 않는다. 읽는 사람은 Docker를 쓸 수 있는 사람(root, docker 그룹)이다(16.4.2). 서버 밖 사본은 운영자가 로그 블록을 바꿔 둔다(16.4.3).
+
+**§9의 로그 규칙과 다른 곳(2부 설계 §6에서 적기로 함):** "문진 ID, 턴 순번, 요청 ID, 오류 종류, 시각만"은 앱의 로그가 지킨다. 프록시의 오류 줄은 접속 주소, referrer, 질의 문자열을 남긴다. 앱의 `/auth/callback`이 502를 받으면 그 줄에 OIDC `code`와 `state`가 든다. `code`는 한 번만 쓰이고 60초 안에 끝나며(실측 K7), `openit-web`의 client secret과 PKCE 검증값 없이는 토큰으로 바꿀 수 없다(`deploy/test_keycloak_realm::test_web_client_requires_pkce_s256` (통합)). 둘 다 서버 안에서 운영자만 읽는다. Keycloak 서버 로그에는 실패한 로그인의 아이디와 주소가 남지 않는다(위 표).
 
 **앱이 남기기로 정한 보안 사건(16.3.2, 16.3.3):** 인증·인가 거절, CSRF 실패, 속도 제한, 로그인 콜백 실패, 남의 것이거나 없는 문진·API 키의 404, 입력 검증 실패, API 키 한도. 누구인지, 무엇을 넣었는지는 남기지 않는다(시각, 요청 ID, 종류뿐). 없는 경로의 404와 405, 문진 상태 때문에 거절한 409(처리 중, 이미 끝남)는 정상 사용에서도 생겨 보안 사건으로 정하지 않았다.
 
@@ -659,7 +676,7 @@ K2, K5, K10, K11, K15, K17, K18, K19, K21, K22, K24는 realm을 고친 뒤의 �
 | K10 | API 키 client: `fullScopeAllowed` 거짓, 기본 범위 `openit-backend-audience`뿐, 선택 범위 없음. 토큰 claim은 `aud`, `azp`, `exp`, `iat`, `iss`, `jti`, `scope`(빈 값), `sub`, `typ`. 다른 scope 요청은 `invalid_scope` |
 | K11 | 내장 client `account`: 인가 요청은 `unauthorized_client`(표준 흐름 꺼짐). 계정 화면과 계정 REST API는 `account-console`로 동작한다 |
 | K12 | `id_token_hint` 없는 로그아웃 GET: 확인 화면, 세션 유지 |
-| K13 | 이벤트 종류 `LOGIN`, `LOGIN_ERROR`, `CLIENT_LOGIN`, `CLIENT_LOGIN_ERROR`, `CODE_TO_TOKEN`, `USER_DISABLED_BY_TEMPORARY_LOCKOUT` 등. `LOGIN`에 `auth_method`, `auth_type`, `selected_credential_id`. `eventsExpiration` 없음 |
+| K13 | 이벤트 종류 `LOGIN`, `LOGIN_ERROR`, `CLIENT_LOGIN`, `CLIENT_LOGIN_ERROR`, `CODE_TO_TOKEN`, `USER_DISABLED_BY_TEMPORARY_LOCKOUT` 등. `LOGIN`에 `auth_method`, `auth_type`, `selected_credential_id`. `eventsExpiration` 없음(그 뒤 7단계 2부가 180일로 정함) |
 | K14 | openit-admins 관리자의 `POST users/{id}/logout` 204, `POST logout-all` 200 |
 | K15 | 계정 API `sessions/devices` 200, 세션 하나의 `DELETE` 204 뒤 그 토큰은 비활성 |
 | K16 | Keycloak 응답 머리글 기본: HSTS 1년(`includeSubDomains`), `nosniff`, `no-referrer`, `frame-ancestors 'self'`. `sslRequired` `external` |
@@ -671,3 +688,24 @@ K2, K5, K10, K11, K15, K17, K18, K19, K21, K22, K24는 realm을 고친 뒤의 �
 | K22 | refresh 회전(`revokeRefreshToken`, 재사용 0): 이전 접근 토큰은 계속 active. 쓴 refresh 토큰을 다시 쓰면 400 `Stale token`이고 그 client의 세션이 폐기되어 최신 접근·refresh 토큰도 무효. 쓴 refresh 토큰으로도 로그아웃은 204이고 세션이 끝난다 |
 | K23 | 관리자가 아닌 사용자가 관리 화면에 비밀번호만으로 로그인해 받은 토큰(Admin API 403)은, 그 사용자를 `openit-admins`에 넣으면 같은 접근 토큰도 갱신한 토큰도 Admin API 200 |
 | K24 | 흐름 `openit admin console`을 realm 파일에서 고정 id로 가져와 `security-admin-console`의 `authenticationFlowBindingOverrides`에 묶었다. SSO 세션이 있어도 `prompt=none`은 `login_required`, 그냥 열면 로그인 화면이다. 다른 사용자의 SSO 세션이 있는 브라우저에서는 비밀번호와 OTP를 받은 뒤 400과 Keycloak의 한국어 안내("현재 세션에서 다른 사용자 ...로 인증되었습니다. 먼저 로그아웃하세요.")로 거절한다. 그 사용자가 로그아웃하거나 다른 브라우저 프로필을 써야 한다 |
+| K25 | (2026-11-30, realm 파일 없이 `start-dev`의 master realm) 틀린 password grant 한 번에 서버 로그에 WARN `[org.keycloak.events]` 줄이 남았다: `type="LOGIN_ERROR"`, `ipAddress`, `error`, `username`. 그 뒤 시험이 openit realm에서도 같은 줄(`realmName="openit"`, `username`, `ipAddress`)을 확인했고, 7단계 2부가 두 realm의 `eventsListeners`를 `[]`로 정해 이 줄이 없어졌다(이벤트는 저장된다, `deploy/test_realm_apply::test_a_failed_login_is_stored_as_an_event_and_never_logged` (통합)) |
+
+## 부록 M. 설치 묶음 (7단계 2부)
+
+`compose.yaml`, `Dockerfile`, `deploy/`. 설계는 [2부 설계](../superpowers/specs/2026-11-29-phase7b-compose-bundle-design.md), realm 적용과 master 관리 화면의 접속은 [ADR 0015](../adr/0015-realm-by-config-cli-and-master-on-loopback.md)다.
+
+| 서비스 | 이미지(판과 digest 고정) | 컨테이너 사용자 | 망 | 게시 포트 |
+|---|---|---|---|---|
+| `proxy` | nginx 1.30.8 alpine-slim | 주 프로세스 root, 작업 프로세스 `nginx`(이미지 기본) | `edge`, `public` | `0.0.0.0:80`, `0.0.0.0:443`, `127.0.0.1:8443` |
+| `app`, `db-upgrade` | 자체 이미지(Python 3.12.16 slim, 웹 빌드는 Node 24.22.3) | `openit`(uid 10001) | `internal`, `edge` / `internal` | 없음 |
+| `keycloak`, `keycloak-master` | Keycloak 26.8.2 | uid 1000(이미지 기본) | `internal`, `edge` / `internal` | 없음 |
+| `keycloak-config` | keycloak-config-cli 6.6.0-26.8.1 | uid 65534(이미지 기본) | `internal` | 없음 |
+| `postgres` | PostgreSQL 18.7 | 시작 스크립트가 `postgres`(uid 999)로 바꿔 돈다 | `internal` | 없음 |
+| `vllm-a`, `vllm-b` | vLLM 0.34.0 | root(이미지 기본) | `internal` | 없음 |
+| `models-fetch` | vLLM 0.34.0 | root(이미지 기본) | `download` | 없음 |
+
+- 앱이 root가 아님은 시험한다(`deploy/test_app_image::test_runs_as_a_non_root_user`, `deploy/test_compose_core::test_the_app_is_not_root_and_has_no_proxy_settings` (통합)). 다른 서비스의 사용자는 2026-11-30에 이미지 설정으로 확인했다(nginx는 설정 파일의 `user nginx`, PostgreSQL은 돌고 있는 프로세스). vLLM 0.34.0 이미지는 이 PC에 없어, 이 PC의 0.33.0 이미지(사용자 없음 = root)로 보았다.
+- 공식 이미지의 사용자는 그대로 둔다(2부 설계 §12). 사용자 이미지를 만들면 판 관리가 늘어난다(요구사항 §0). nginx는 주 프로세스가 root라 80·443을 열고 소유자만 읽는 키를 읽는다. vLLM과 `models-fetch`는 내부망 또는 내려받기 망에만 있고 게시 포트가 없다. `read_only`, `cap_drop`, `no-new-privileges`는 어느 서비스에도 두지 않았다. 남은 위험: 이 컨테이너들의 코드가 뚫리면 컨테이너 안의 root다.
+- 망: `internal`과 `edge`는 바깥 통신이 없는 망(`internal: true`)이다. `public`은 프록시가 접속을 받는 망이고, `download`는 `models-fetch`가 Hugging Face로 나가는 망이다(13.2.4, `deploy/test_compose_core::test_only_the_proxy_publishes_and_only_it_leads_outside` (통합)).
+- 필요한 Docker: 일반 리눅스는 Docker Engine 28 이상이다. 그 전 판에서는 같은 네트워크의 다른 기기가 127.0.0.1에 게시한 포트에 닿아, 8443의 master 관리 화면이 서버 밖에 열린다(Q91, Q94, ADR 0015). Docker Desktop(WSL 통합)에서는 127.0.0.1만 열림을 이 PC에서 확인했다(2부 설계 §6). 묶음을 돌려 본 판은 Docker Desktop의 Compose 2.40.3, Engine 28.5.1뿐이다. Compose의 하한은 찾지 않았다(3부 설치 문서).
+- 게시 포트는 IPv4뿐이다(부록 B).

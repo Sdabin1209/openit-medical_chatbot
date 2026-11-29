@@ -1,0 +1,61 @@
+# keycloak-config-cli's settings that are the same in every install: the bundle and the
+# tests read this file. No secret and no install value belongs here; those are, in the
+# environment of the one-shot service: KEYCLOAK_CLIENTSECRET, OPENIT_PUBLIC_BASE_URL,
+# OPENIT_WEB_CLIENT_SECRET, OPENIT_BACKEND_CLIENT_SECRET.
+# It applies openit-realm.json, mounted read-only in /config. set-master-url.sh runs
+# after it.
+
+# Keycloak by its internal address, logged in as the master realm's service account that
+# Keycloak makes at its first start (KC_BOOTSTRAP_ADMIN_CLIENT_ID and _SECRET, with this
+# ID and the secret above).
+KEYCLOAK_URL=http://keycloak:8080
+KEYCLOAK_LOGINREALM=master
+KEYCLOAK_GRANTTYPE=client_credentials
+KEYCLOAK_CLIENTID=openit-config
+KEYCLOAK_AVAILABILITYCHECK_ENABLED=true
+
+IMPORT_FILES_LOCATIONS=file:/config/*
+
+# `${NAME}` in the files is the environment's value, and an unset NAME stops the run.
+# Keycloak's own `${...}` message keys are written `$${...}` in the files. The quotes keep
+# compose from reading the two values as interpolation.
+IMPORT_VARSUBSTITUTION_ENABLED=true
+IMPORT_VARSUBSTITUTION_PREFIX='${'
+IMPORT_VARSUBSTITUTION_SUFFIX='}'
+
+# Apply the files on every run, also when they have not changed.
+IMPORT_CACHE_ENABLED=false
+
+# The users in the file are service accounts only: give them the file's roles and not also
+# the realm's default role, which would put account roles into their tokens.
+IMPORT_BEHAVIORS_REMOVEDEFAULTROLEFROMUSER=true
+
+# no-delete, for every kind config-cli can manage: a client, role, group, flow, component
+# and so on that the files do not name is never deleted (the app's `key-` clients, what the
+# operator makes in the console), and neither is a scope mapping. It does not protect the
+# lists of an object the files do name; an apply sets those to the files'. Measured on
+# 6.6.0 with Keycloak 26.8.2, removed again: openit-admins' roles of a client the file
+# lists for it; openit-backend's service account's other roles and groups; composites
+# added to the file's roles; a file client's other default and optional client scopes,
+# redirect URIs and values. Kept: a realm role given to openit-admins (the file lists no
+# realm role for it), scope mappings, and openit-backend's `service_account` scope.
+# So taking something out of the files does not always take it out of an installed realm.
+IMPORT_MANAGED_AUTHENTICATIONFLOW=no-delete
+IMPORT_MANAGED_CLIENT=no-delete
+IMPORT_MANAGED_CLIENTAUTHORIZATIONPOLICIES=no-delete
+IMPORT_MANAGED_CLIENTAUTHORIZATIONRESOURCES=no-delete
+IMPORT_MANAGED_CLIENTAUTHORIZATIONSCOPES=no-delete
+IMPORT_MANAGED_CLIENTSCOPE=no-delete
+IMPORT_MANAGED_CLIENTSCOPEMAPPING=no-delete
+IMPORT_MANAGED_COMPONENT=no-delete
+IMPORT_MANAGED_GROUP=no-delete
+IMPORT_MANAGED_IDENTITYPROVIDER=no-delete
+IMPORT_MANAGED_IDENTITYPROVIDERMAPPER=no-delete
+IMPORT_MANAGED_MESSAGEBUNDLES=no-delete
+IMPORT_MANAGED_ORGANIZATION=no-delete
+IMPORT_MANAGED_REQUIREDACTION=no-delete
+IMPORT_MANAGED_ROLE=no-delete
+IMPORT_MANAGED_SCOPEMAPPING=no-delete
+IMPORT_MANAGED_SUBCOMPONENT=no-delete
+IMPORT_MANAGED_SUBGROUP=no-delete
+IMPORT_MANAGED_WORKFLOW=no-delete

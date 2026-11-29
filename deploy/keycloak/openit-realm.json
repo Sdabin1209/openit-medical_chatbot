@@ -30,8 +30,19 @@
   "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "eventsEnabled": true,
+  "eventsListeners": [],
+  "eventsExpiration": 15552000,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": true,
+  "browserSecurityHeaders": {
+    "contentSecurityPolicy": "frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; script-src 'self' 'unsafe-inline';",
+    "contentSecurityPolicyReportOnly": "",
+    "xContentTypeOptions": "nosniff",
+    "xFrameOptions": "SAMEORIGIN",
+    "referrerPolicy": "no-referrer",
+    "xRobotsTag": "none",
+    "strictTransportSecurity": "max-age=31536000; includeSubDomains"
+  },
   "roles": {
     "realm": [
       {
@@ -40,14 +51,14 @@
       },
       {
         "name": "offline_access",
-        "description": "${role_offline-access}",
+        "description": "$${role_offline-access}",
         "composite": false,
         "clientRole": false,
         "attributes": {}
       },
       {
         "name": "default-roles-openit",
-        "description": "${role_default-roles}",
+        "description": "$${role_default-roles}",
         "composite": true,
         "composites": {
           "realm": [
@@ -65,7 +76,7 @@
       },
       {
         "name": "uma_authorization",
-        "description": "${role_uma_authorization}",
+        "description": "$${role_uma_authorization}",
         "composite": false,
         "clientRole": false,
         "attributes": {}
@@ -75,63 +86,63 @@
       "realm-management": [
         {
           "name": "manage-clients",
-          "description": "${role_manage-clients}",
+          "description": "$${role_manage-clients}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-realm",
-          "description": "${role_view-realm}",
+          "description": "$${role_view-realm}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "impersonation",
-          "description": "${role_impersonation}",
+          "description": "$${role_impersonation}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "manage-organizations",
-          "description": "${role_manage-organizations}",
+          "description": "$${role_manage-organizations}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "create-client",
-          "description": "${role_create-client}",
+          "description": "$${role_create-client}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "manage-identity-providers",
-          "description": "${role_manage-identity-providers}",
+          "description": "$${role_manage-identity-providers}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "query-clients",
-          "description": "${role_query-clients}",
+          "description": "$${role_query-clients}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "manage-authorization",
-          "description": "${role_manage-authorization}",
+          "description": "$${role_manage-authorization}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "realm-admin",
-          "description": "${role_realm-admin}",
+          "description": "$${role_realm-admin}",
           "composite": true,
           "composites": {
             "client": {
@@ -165,35 +176,35 @@
         },
         {
           "name": "manage-realm",
-          "description": "${role_manage-realm}",
+          "description": "$${role_manage-realm}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "query-organizations",
-          "description": "${role_query-organizations}",
+          "description": "$${role_query-organizations}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "query-users",
-          "description": "${role_query-users}",
+          "description": "$${role_query-users}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-authorization",
-          "description": "${role_view-authorization}",
+          "description": "$${role_view-authorization}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-users",
-          "description": "${role_view-users}",
+          "description": "$${role_view-users}",
           "composite": true,
           "composites": {
             "client": {
@@ -208,21 +219,21 @@
         },
         {
           "name": "query-realms",
-          "description": "${role_query-realms}",
+          "description": "$${role_query-realms}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-identity-providers",
-          "description": "${role_view-identity-providers}",
+          "description": "$${role_view-identity-providers}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-organizations",
-          "description": "${role_view-organizations}",
+          "description": "$${role_view-organizations}",
           "composite": true,
           "composites": {
             "client": {
@@ -236,14 +247,14 @@
         },
         {
           "name": "manage-events",
-          "description": "${role_manage-events}",
+          "description": "$${role_manage-events}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-clients",
-          "description": "${role_view-clients}",
+          "description": "$${role_view-clients}",
           "composite": true,
           "composites": {
             "client": {
@@ -257,21 +268,21 @@
         },
         {
           "name": "manage-users",
-          "description": "${role_manage-users}",
+          "description": "$${role_manage-users}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "query-groups",
-          "description": "${role_query-groups}",
+          "description": "$${role_query-groups}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-events",
-          "description": "${role_view-events}",
+          "description": "$${role_view-events}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
@@ -283,7 +294,7 @@
       "broker": [
         {
           "name": "read-token",
-          "description": "${role_read-token}",
+          "description": "$${role_read-token}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
@@ -292,7 +303,7 @@
       "account": [
         {
           "name": "manage-account",
-          "description": "${role_manage-account}",
+          "description": "$${role_manage-account}",
           "composite": true,
           "composites": {
             "client": {
@@ -306,42 +317,42 @@
         },
         {
           "name": "manage-account-links",
-          "description": "${role_manage-account-links}",
+          "description": "$${role_manage-account-links}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-consent",
-          "description": "${role_view-consent}",
+          "description": "$${role_view-consent}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-profile",
-          "description": "${role_view-profile}",
+          "description": "$${role_view-profile}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "view-applications",
-          "description": "${role_view-applications}",
+          "description": "$${role_view-applications}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "delete-account",
-          "description": "${role_delete-account}",
+          "description": "$${role_delete-account}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
         },
         {
           "name": "manage-consent",
-          "description": "${role_manage-consent}",
+          "description": "$${role_manage-consent}",
           "composite": true,
           "composites": {
             "client": {
@@ -355,7 +366,7 @@
         },
         {
           "name": "view-groups",
-          "description": "${role_view-groups}",
+          "description": "$${role_view-groups}",
           "composite": false,
           "clientRole": true,
           "attributes": {}
@@ -442,7 +453,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
-        "consent.screen.text": "${addressScopeConsentText}",
+        "consent.screen.text": "$${addressScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -507,7 +518,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
-        "consent.screen.text": "${emailScopeConsentText}",
+        "consent.screen.text": "$${emailScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -611,7 +622,7 @@
       "description": "OpenID Connect built-in scope: offline_access",
       "protocol": "openid-connect",
       "attributes": {
-        "consent.screen.text": "${offlineAccessScopeConsentText}",
+        "consent.screen.text": "$${offlineAccessScopeConsentText}",
         "display.on.consent.screen": "true"
       }
     },
@@ -621,7 +632,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
-        "consent.screen.text": "${organizationScopeConsentText}",
+        "consent.screen.text": "$${organizationScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -647,7 +658,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
-        "consent.screen.text": "${phoneScopeConsentText}",
+        "consent.screen.text": "$${phoneScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -689,7 +700,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
-        "consent.screen.text": "${profileScopeConsentText}",
+        "consent.screen.text": "$${profileScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -907,7 +918,7 @@
       "description": "SAML role list",
       "protocol": "saml",
       "attributes": {
-        "consent.screen.text": "${samlRoleListScopeConsentText}",
+        "consent.screen.text": "$${samlRoleListScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -930,7 +941,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "false",
-        "consent.screen.text": "${rolesScopeConsentText}",
+        "consent.screen.text": "$${rolesScopeConsentText}",
         "display.on.consent.screen": "true"
       },
       "protocolMappers": [
@@ -943,7 +954,7 @@
             "user.attribute": "foo",
             "introspection.token.claim": "true",
             "access.token.claim": "true",
-            "claim.name": "resource_access.${client_id}.roles",
+            "claim.name": "resource_access.$${client_id}.roles",
             "jsonType.label": "String",
             "multivalued": "true"
           }
@@ -1117,8 +1128,8 @@
   "clients": [
     {
       "clientId": "account",
-      "name": "${client_account}",
-      "rootUrl": "${authBaseUrl}",
+      "name": "$${client_account}",
+      "rootUrl": "$${authBaseUrl}",
       "baseUrl": "/realms/openit/account/",
       "surrogateAuthRequired": false,
       "enabled": true,
@@ -1163,8 +1174,8 @@
     },
     {
       "clientId": "account-console",
-      "name": "${client_account-console}",
-      "rootUrl": "${authBaseUrl}",
+      "name": "$${client_account-console}",
+      "rootUrl": "$${authBaseUrl}",
       "baseUrl": "/realms/openit/account/",
       "surrogateAuthRequired": false,
       "enabled": true,
@@ -1219,7 +1230,7 @@
     },
     {
       "clientId": "admin-cli",
-      "name": "${client_admin-cli}",
+      "name": "$${client_admin-cli}",
       "surrogateAuthRequired": false,
       "enabled": true,
       "alwaysDisplayInConsole": false,
@@ -1262,48 +1273,7 @@
     },
     {
       "clientId": "broker",
-      "name": "${client_broker}",
-      "surrogateAuthRequired": false,
-      "enabled": true,
-      "alwaysDisplayInConsole": false,
-      "clientAuthenticatorType": "client-secret",
-      "redirectUris": [],
-      "webOrigins": [],
-      "notBefore": 0,
-      "bearerOnly": true,
-      "consentRequired": false,
-      "standardFlowEnabled": true,
-      "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
-      "publicClient": false,
-      "frontchannelLogout": false,
-      "protocol": "openid-connect",
-      "attributes": {
-        "realm_client": "true"
-      },
-      "authenticationFlowBindingOverrides": {},
-      "fullScopeAllowed": false,
-      "nodeReRegistrationTimeout": 0,
-      "defaultClientScopes": [
-        "web-origins",
-        "acr",
-        "profile",
-        "roles",
-        "basic",
-        "email"
-      ],
-      "optionalClientScopes": [
-        "address",
-        "phone",
-        "offline_access",
-        "organization",
-        "microprofile-jwt"
-      ]
-    },
-    {
-      "clientId": "realm-management",
-      "name": "${client_realm-management}",
+      "name": "$${client_broker}",
       "surrogateAuthRequired": false,
       "enabled": true,
       "alwaysDisplayInConsole": false,
@@ -1344,8 +1314,8 @@
     },
     {
       "clientId": "security-admin-console",
-      "name": "${client_security-admin-console}",
-      "rootUrl": "${authAdminUrl}",
+      "name": "$${client_security-admin-console}",
+      "rootUrl": "$${authAdminUrl}",
       "baseUrl": "/admin/openit/console/",
       "surrogateAuthRequired": false,
       "enabled": true,
@@ -1478,42 +1448,42 @@
   ],
   "authenticatorConfig": [
     {
-      "alias": "openit browser: is admin",
+      "alias": "openit browser is admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "false"
       }
     },
     {
-      "alias": "openit browser: is not admin",
+      "alias": "openit browser is not admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "true"
       }
     },
     {
-      "alias": "openit admin console: is admin",
+      "alias": "openit admin console is admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "false"
       }
     },
     {
-      "alias": "openit admin console: is not admin",
+      "alias": "openit admin console is not admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "true"
       }
     },
     {
-      "alias": "openit direct grant: is admin",
+      "alias": "openit direct grant is admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "false"
       }
     },
     {
-      "alias": "openit direct grant: is not admin",
+      "alias": "openit direct grant is not admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "true"
@@ -1587,7 +1557,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit browser: is admin"
+          "authenticatorConfig": "openit browser is admin"
         },
         {
           "authenticator": "auth-otp-form",
@@ -1611,7 +1581,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit browser: is not admin"
+          "authenticatorConfig": "openit browser is not admin"
         },
         {
           "authenticator": "conditional-user-configured",
@@ -1673,7 +1643,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit admin console: is admin"
+          "authenticatorConfig": "openit admin console is admin"
         },
         {
           "authenticator": "auth-otp-form",
@@ -1697,7 +1667,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit admin console: is not admin"
+          "authenticatorConfig": "openit admin console is not admin"
         },
         {
           "authenticator": "conditional-user-configured",
@@ -1765,7 +1735,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit direct grant: is admin"
+          "authenticatorConfig": "openit direct grant is admin"
         },
         {
           "authenticator": "direct-grant-validate-otp",
@@ -1789,7 +1759,7 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticatorConfig": "openit direct grant: is not admin"
+          "authenticatorConfig": "openit direct grant is not admin"
         },
         {
           "authenticator": "conditional-user-configured",
@@ -1817,7 +1787,7 @@
         "subComponents": {},
         "config": {
           "kc.user.profile.config": [
-            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"$${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"$${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"$${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"$${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
           ]
         }
       }
