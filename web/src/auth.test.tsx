@@ -10,6 +10,8 @@ vi.mock("./navigate", () => ({ replaceLocation }));
 
 type Reply = { status: number; body?: unknown; problem?: boolean };
 
+const LIMITS = { idle_timeout_seconds: 1800, expires_in_seconds: 43200 };
+
 /** Answers by path; an unlisted path fails the test loudly. */
 function server(replies: Record<string, Reply>) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
@@ -58,7 +60,7 @@ describe("AuthGate", () => {
     server({
       "/account/session": {
         status: 200,
-        body: { csrf_token: "tok", account_console_url: "https://auth.example/account" },
+        body: { ...LIMITS, csrf_token: "tok", account_console_url: "https://auth.example/account" },
       },
     });
     renderGate();
@@ -120,9 +122,61 @@ describe("AuthGate", () => {
     await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
   });
 
+  it("clears the not-approved page after a failed logout, and retries with the token it had", async () => {
+    let status = 500;
+    const fetchMock = server({
+      "/account/session": { status: 403, problem: true, body: { type: "/problems/not-approved" } },
+      "/auth/session": { status: 200, body: { csrf_token: "stored" } },
+    });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input) =>
+      String(input) === "/auth/logout" ? Promise.resolve(new Response(null, { status })) : answer(input),
+    );
+    renderGate();
+    await userEvent.click(await screen.findByRole("button", { name: "로그아웃" }));
+    expect(await screen.findByRole("heading", { name: "로그아웃을 확인하지 못했습니다" })).toBeVisible();
+    expect(screen.queryByText(/관리자 승인 후/)).not.toBeInTheDocument();
+    const asked = fetchMock.mock.calls.filter(([url]) => String(url) === "/auth/session").length;
+
+    status = 204;
+    await userEvent.click(screen.getByRole("button", { name: "다시 로그아웃" }));
+    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/auth/session")).toHaveLength(asked);
+  });
+
+  it("fetches the token at the retry when the first try got none", async () => {
+    let reachable = false;
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>((input) => {
+      const path = String(input);
+      if (path === "/account/session") {
+        const body = JSON.stringify({ type: "/problems/not-approved" });
+        return Promise.resolve(
+          new Response(body, { status: 403, headers: { "content-type": "application/problem+json" } }),
+        );
+      }
+      if (!reachable) return Promise.reject(new TypeError("network"));
+      return Promise.resolve(
+        path === "/auth/session"
+          ? new Response(JSON.stringify({ csrf_token: "late" }))
+          : new Response(null, { status: 204 }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderGate();
+    await userEvent.click(await screen.findByRole("button", { name: "로그아웃" }));
+    expect(await screen.findByRole("heading", { name: "로그아웃을 확인하지 못했습니다" })).toBeVisible();
+
+    reachable = true;
+    await userEvent.click(screen.getByRole("button", { name: "다시 로그아웃" }));
+    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
+    const logout = fetchMock.mock.calls.find(([url]) => String(url) === "/auth/logout")!;
+    expect(new Headers(logout[1]?.headers).get("X-CSRF-Token")).toBe("late");
+  });
+
   it("test_expired_session_removes_screen_content", async () => {
+
     server({
-      "/account/session": { status: 200, body: { csrf_token: "tok", account_console_url: null } },
+      "/account/session": { status: 200, body: { ...LIMITS, csrf_token: "tok", account_console_url: null } },
       "/account/sessions": { status: 401, problem: true, body: { type: "/problems/not-authenticated" } },
     });
     renderGate();

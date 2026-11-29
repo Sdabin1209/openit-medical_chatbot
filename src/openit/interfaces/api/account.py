@@ -39,16 +39,26 @@ class NewApiKey(BaseModel):
 
 
 class AccountSessionInfo(SessionInfo):
-    """The CSRF token, and where the patient manages the login account (OTP, password)."""
+    """The CSRF token, where the patient manages the login account (OTP, password), and
+    how long the session lasts: the page clears itself when the server would stop
+    accepting it (ASVS 14.3.1)."""
 
     account_console_url: str | None
+    # Seconds without a request; and seconds left of the session's maximum age.
+    idle_timeout_seconds: int
+    expires_in_seconds: int
 
 
 @router.get("/session")
-async def get_session(identity: Identity, request: Request) -> AccountSessionInfo:
+async def get_session(
+    identity: Identity, request: Request, services: ServicesDep
+) -> AccountSessionInfo:
+    limits = services.auth.session_limits(identity)
     return AccountSessionInfo(
         csrf_token=identity.csrf_token,
         account_console_url=getattr(request.app.state, "account_console_url", None),
+        idle_timeout_seconds=limits.idle_seconds,
+        expires_in_seconds=limits.remaining_seconds,
     )
 
 

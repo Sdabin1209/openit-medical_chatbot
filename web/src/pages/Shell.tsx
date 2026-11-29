@@ -1,19 +1,19 @@
-import { useState } from "react";
+import { useContext } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useSession } from "../auth";
-import { logout, logoutFailure } from "../logout";
+import { logout } from "../logout";
+import { LogoutFailedContext } from "../logoutFailed";
 
 /** The frame of every screen that needs a login: navigation and a logout that is always in reach. */
 export function Shell() {
   const { csrf, accountUrl } = useSession();
-  const [failure, setFailure] = useState<string | null>(null);
+  const failed = useContext(LogoutFailedContext);
 
   async function leave() {
-    setFailure(null);
     try {
       await logout(csrf);
     } catch (error) {
-      setFailure(logoutFailure(error));
+      failed({ csrf, error });
     }
   }
 
@@ -30,7 +30,6 @@ export function Shell() {
             로그아웃
           </button>
         </nav>
-        {failure !== null && <p role="alert">{failure}</p>}
       </header>
       <main className="page">
         <Outlet />

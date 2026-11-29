@@ -50,6 +50,15 @@ class WebIdentity(_Frozen):
     authenticated_at: datetime
 
 
+class SessionLimits(_Frozen):
+    """How long a web session still has, so that its page can clear itself in time."""
+
+    # Seconds without a request that counts as activity.
+    idle_seconds: int
+    # Seconds left of the session's maximum age.
+    remaining_seconds: int
+
+
 class NewSession(_Frozen):
     """`session_id` is the cookie value; only its hash is stored."""
 
@@ -194,6 +203,14 @@ class AuthService:
         finally:
             await self._delete(id_hash)
         return True
+
+    def session_limits(self, identity: WebIdentity) -> SessionLimits:
+        """The idle limit, and what is left of the identity's maximum age."""
+        left = identity.authenticated_at + self._max_age - self._clock.now()
+        return SessionLimits(
+            idle_seconds=int(self._idle.total_seconds()),
+            remaining_seconds=max(0, int(left.total_seconds())),
+        )
 
     def require_recent_login(self, identity: WebIdentity, max_age: timedelta) -> None:
         """Raise ReauthenticationRequired when the login is older than `max_age` (ASVS 7.5.1)."""

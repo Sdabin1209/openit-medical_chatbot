@@ -265,7 +265,9 @@ describe("SessionPage: a turn", () => {
     const answer = server.fetch.getMockImplementation()!;
     server.fetch.mockImplementation(async (url, init) =>
       url === "/account/session"
-        ? new Response(JSON.stringify({ csrf_token: "tok", account_console_url: null }))
+        ? new Response(
+            JSON.stringify({ csrf_token: "tok", account_console_url: null, idle_timeout_seconds: 1800, expires_in_seconds: 43200 }),
+          )
         : answer(url, init),
     );
     render(

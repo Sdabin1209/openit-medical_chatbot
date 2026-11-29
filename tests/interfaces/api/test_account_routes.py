@@ -62,7 +62,13 @@ async def test_account_session_returns_csrf(api: ApiSetup) -> None:
         unapproved = await client.get("/account/session", headers=_cookie(pending))
 
     assert mine.status_code == 200
-    assert mine.json() == {"csrf_token": session.csrf_token, "account_console_url": None}
+    assert mine.json() == {
+        "csrf_token": session.csrf_token,
+        "account_console_url": None,
+        # The server's own limits (30 minutes idle, 12 hours at most), for the page's timer.
+        "idle_timeout_seconds": 30 * 60,
+        "expires_in_seconds": 12 * 60 * 60,
+    }
     assert mine.headers["cache-control"] == "no-store"
     assert anonymous.status_code == 401
     assert unapproved.status_code == 403
@@ -303,4 +309,4 @@ async def test_account_session_gives_the_console_url(api: ApiSetup) -> None:
     async with client_for(app) as client:
         response = await client.get("/account/session", headers=_cookie(session))
 
-    assert response.json() == {"csrf_token": session.csrf_token, "account_console_url": url}
+    assert response.json()["account_console_url"] == url

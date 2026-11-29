@@ -1,4 +1,5 @@
 /** Every call to the server goes through here: cookie, CSRF header and problem details. */
+import { answered } from "./activity";
 
 export class ApiProblem extends Error {
   status: number;
@@ -58,7 +59,9 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     headers.set("Content-Type", "application/json");
     init.body = JSON.stringify(options.body);
   }
+  const sentAt = Date.now();
   const response = await fetch(path, init);
+  answered(path, response.status, sentAt);
   if (!response.ok) throw await problemFrom(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;

@@ -1,0 +1,49 @@
+import { useState } from "react";
+import { endLogin } from "../logout";
+import { replaceLocation } from "../navigate";
+
+interface Props {
+  /** The token of the login to end, or null when it could not be read. */
+  csrf: string | null;
+  /** The token no longer matches the session: trying again with it cannot work. */
+  stale: boolean;
+}
+
+/** Replaces the whole app after a logout the server did not confirm; nothing of the screen stays. */
+export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
+  const [trying, setTrying] = useState(false);
+  const [failedAgain, setFailedAgain] = useState(false);
+
+  async function again() {
+    setTrying(true);
+    setFailedAgain(false);
+    try {
+      await endLogin(csrf);
+    } catch {
+      setFailedAgain(true);
+    }
+    setTrying(false);
+  }
+
+  return (
+    <main className="page page--narrow">
+      <h1>로그아웃을 확인하지 못했습니다</h1>
+      <p role="alert">
+        화면의 내용은 지웠습니다. 다만 서버에서 로그아웃되었는지 확인하지 못했습니다.{" "}
+        {stale
+          ? "화면이 오래되었습니다. 새로고침한 뒤 다시 로그아웃해 주세요."
+          : "연결을 확인한 뒤 다시 로그아웃해 주세요."}
+      </p>
+      <p role="status">{failedAgain ? "아직 로그아웃하지 못했습니다. 잠시 뒤에 다시 시도해 주세요." : ""}</p>
+      {stale ? (
+        <button type="button" className="button" onClick={() => replaceLocation("/")}>
+          새로고침
+        </button>
+      ) : (
+        <button type="button" className="button" aria-disabled={trying} onClick={() => !trying && void again()}>
+          다시 로그아웃
+        </button>
+      )}
+    </main>
+  );
+}

@@ -1,5 +1,6 @@
 /** A turn: POST, then the answer streams as server-sent events (`waiting`, `token`, `done`, `error`). */
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { answered, holdExpiry } from "./activity";
 import { problemFrom } from "./client";
 import type { DoneData, ErrorData, TokenData } from "./types";
 
@@ -17,7 +18,17 @@ export type TurnOutcome = "done" | "error" | "broken";
  *
  * `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the
  * server. An abort through `signal` also gives `broken`, so check `signal.aborted` before reloading. */
-export async function streamTurn(
+export async function streamTurn(...turn: Parameters<typeof stream>): Promise<TurnOutcome> {
+  // The expiry timer waits for a running turn.
+  const release = holdExpiry();
+  try {
+    return await stream(...turn);
+  } finally {
+    release();
+  }
+}
+
+async function stream(
   sessionId: string,
   utterance: string | null,
   afterSeq: number,
@@ -37,12 +48,15 @@ export async function streamTurn(
   };
   if (signal) init.signal = signal;
 
+  const path = `/account/sessions/${encodeURIComponent(sessionId)}/turns`;
+  const sentAt = Date.now();
   let response: Response;
   try {
-    response = await fetch(`/account/sessions/${encodeURIComponent(sessionId)}/turns`, init);
+    response = await fetch(path, init);
   } catch {
     return "broken";
   }
+  answered(path, response.status, sentAt);
   if (!response.ok) throw await problemFrom(response);
   if (response.body === null) return "broken";
 

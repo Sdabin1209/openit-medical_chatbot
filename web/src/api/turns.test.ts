@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expiryHeld, setActivityListener } from "./activity";
 import { ApiProblem, setUnauthorizedHandler } from "./client";
 import { streamTurn } from "./turns";
 import type { DoneData, ErrorData, TokenData, WaitingData } from "./types";
@@ -156,5 +157,35 @@ describe("streamTurn", () => {
     );
     await expect(streamTurn("s", "x", 1, "c", handlers())).rejects.toMatchObject({ status: 409 });
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("streamTurn and the expiry timer", () => {
+  afterEach(() => setActivityListener(null));
+
+  it("holds the timer while the turn streams, and counts the turn as activity", async () => {
+    const seen = vi.fn();
+    setActivityListener(seen);
+    stream(frame("token", { text: "a" }) + frame("done", { reply: "a", status: "active" }));
+    const during: boolean[] = [];
+    const on = handlers();
+    on.onToken.mockImplementation(() => during.push(expiryHeld()));
+    const before = Date.now();
+
+    await streamTurn("s1", "말", 1, "tok", on);
+
+    expect(during).toEqual([true]);
+    expect(expiryHeld()).toBe(false);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]![0]).toBeGreaterThanOrEqual(before);
+  });
+
+  it("lets the timer go when the turn is refused or the connection fails", async () => {
+    stream("", 503);
+    await expect(streamTurn("s1", "말", 1, "tok", handlers())).rejects.toBeInstanceOf(ApiProblem);
+    expect(expiryHeld()).toBe(false);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
+    expect(await streamTurn("s1", "말", 1, "tok", handlers())).toBe("broken");
+    expect(expiryHeld()).toBe(false);
   });
 });

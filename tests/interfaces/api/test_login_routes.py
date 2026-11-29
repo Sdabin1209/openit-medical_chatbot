@@ -234,10 +234,9 @@ async def test_login_callback_sets_session_cookie_and_redirects(login: Login) ->
     # The token call carried the PKCE verifier; it reached the internal address.
     assert login.oidc.token_requests[0]["code_verifier"]
     assert account.status_code == 200
-    assert account.json() == {
-        "csrf_token": stored.csrf_token,
-        "account_console_url": None,
-    }
+    body = account.json()
+    assert body["csrf_token"] == stored.csrf_token
+    assert body["account_console_url"] is None
 
 
 async def test_login_without_next_redirects_to_the_root(login: Login) -> None:

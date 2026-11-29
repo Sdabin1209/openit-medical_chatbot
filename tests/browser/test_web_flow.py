@@ -394,6 +394,17 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await watch.screen("session-failed-turn")
     session_url = page.url
 
+    # Two more failures in a row stop the session: the box gives way to why.
+    send = page.get_by_role("button", name="보내기")
+    for last in (False, True):
+        models.a.queue(FakeReply(chunks=[BROKEN_JSON]), FakeReply(chunks=[BROKEN_JSON]))
+        await box.press("Enter")
+        if not last:
+            await expect(send).to_be_enabled()
+    await expect(page.get_by_text("문진이 중단되었습니다", exact=False)).to_be_visible()
+    await expect(box).to_have_count(0)
+    await watch.screen("session-aborted")
+
     # The list, the result screen, and deleting.
     await page.get_by_role("link", name="문진 목록").click()
     rows = page.locator(".rows > li")
@@ -493,8 +504,24 @@ async def _expiry_and_logout(watch: Watch, username: str, password: str) -> None
     await _log_in(page, username, password)
     await expect(_heading(page, "문진 목록")).to_be_visible()
 
+    # A second tab of the same login. A logout that cannot reach the server clears both.
+    other = await page.context.new_page()
+    await other.goto(watch.base_url + "/keys")
+    await expect(_heading(other, "API 키")).to_be_visible()
+    await page.route("**/auth/logout", lambda route: route.abort())
     await page.get_by_role("button", name="로그아웃").click()
+    unconfirmed = "로그아웃을 확인하지 못했습니다"
+    await expect(_heading(page, unconfirmed)).to_be_visible()
+    await expect(_heading(page, "문진 목록")).to_have_count(0)
+    await expect(_heading(other, unconfirmed)).to_be_visible()
+    await watch.screen("logout-unconfirmed")
+
+    # Trying again with the connection back ends the login, and the other tab hears of it.
+    await page.unroute("**/auth/logout")
+    await page.get_by_role("button", name="다시 로그아웃").click()
     await expect(page.get_by_role("link", name="로그인")).to_be_visible()
+    await expect(_heading(other, "로그인이 끝났습니다")).to_be_visible()
+    await other.close()
     assert page.url == watch.base_url + "/"
     await page.goto(watch.base_url + "/keys")
     await expect(page.get_by_role("link", name="로그인")).to_be_visible()
@@ -611,21 +638,29 @@ async def _keyboard_visit(
 
     if narrow:
         chat_tab = page.get_by_role("tab", name=re.compile("^대화"))
-        await page.keyboard.press("Shift+Tab")
-        for _ in range(20):
-            if await chat_tab.evaluate(_FOCUSED):
-                break
-            await page.keyboard.press("Shift+Tab")
-        await expect(chat_tab).to_be_focused()
+        await keys.reach(chat_tab, back=True)
         await page.keyboard.press("ArrowRight")
         await expect(page.locator(".paper")).to_be_visible()
+        # At 320 px the disease table does not fit: the keyboard reaches its box and scrolls.
+        table = page.get_by_role("group", name=re.compile("좌우로 넘겨 보는 표$")).first
+        await keys.reach(table)
+        before = await table.evaluate("(box) => box.scrollLeft")
+        hidden = await table.evaluate("(box) => box.scrollWidth - box.clientWidth")
+        assert hidden - before > 1
+        for _ in range(20):
+            await page.keyboard.press("ArrowRight")
+        await page.wait_for_timeout(500)  # Engines scroll smoothly.
+        # The keyboard got to the far side of the table.
+        assert await table.evaluate("(box) => box.scrollLeft") >= hidden - 1
+        await keys.reach(page.get_by_role("tab", name="문진표"), back=True)
         await page.keyboard.press("ArrowLeft")
         await expect(box).to_be_visible()
     else:
         # The form scrolls on its own: the keyboard reaches it.
         await keys.reach(page.get_by_role("region", name="문진표"))
 
-    await page.goto(watch.base_url + "/")
+    await keys.reach(page.get_by_role("link", name="문진 목록"), back=True)
+    await page.keyboard.press("Enter")
     await keys.press(page.get_by_role("button", name="삭제"))
     dialog = page.get_by_role("dialog")
     await expect(dialog).to_be_visible()
@@ -637,7 +672,8 @@ async def _keyboard_visit(
     await expect(page.get_by_text("아직 문진이 없습니다.")).to_be_visible()
     await expect(_heading(page, "문진 목록")).to_be_focused()
 
-    await keys.press(page.get_by_role("link", name="API 키"))
+    await keys.reach(page.get_by_role("link", name="API 키"), back=True)
+    await page.keyboard.press("Enter")
     await expect(page.get_by_text("발급한 키가 없습니다.")).to_be_visible()
     await keys.write(page.get_by_role("textbox", name="키 이름"), "키보드")
     await page.keyboard.press("Enter")
@@ -684,6 +720,52 @@ async def test_everything_works_with_the_keyboard_alone(
     assert watch.refused == []
 
 
+# The idle limit.
+
+
+@pytest.mark.parametrize("engine", BROWSERS)
+async def test_an_idle_screen_clears_itself_without_asking_the_server(
+    engine: str, browser_server: str, site: Site, web_dist: Path, postgres_url: str
+) -> None:
+    """The browser's clock is moved past the server's 30 idle minutes (ASVS 14.3.1)."""
+    username, password = f"idle-{secrets.token_hex(6)}", _password()
+    site.keycloak.make_user(username, password, [PATIENT_ROLE])
+    await upgrade_to_head(postgres_url)
+    async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+        with _running_app(site, postgres_url, web_dist, Models(a, b)) as base:
+            async with async_playwright() as playwright:
+                browser = await connect(playwright, engine, browser_server)
+                try:
+                    context = await _context(playwright, browser, None)
+                    watch = await Watch.on(context, base)
+                    page = watch.page
+                    await page.clock.install()
+                    await page.goto(base + "/")
+                    await page.get_by_role("link", name="로그인").click()
+                    await _log_in(page, username, password)
+                    b.queue(FakeReply(chunks=list(GREETING)))
+                    await page.get_by_role("button", name="새 문진 시작").click()
+                    greeting = page.get_by_text("".join(GREETING)).first
+                    await expect(greeting).to_be_visible()
+                    # The form is read again after the turn; then the screen is at rest.
+                    await expect(page.get_by_role("button", name="보내기")).to_be_disabled()
+                    await page.wait_for_load_state("networkidle")
+                    asked: list[str] = []
+                    page.on("request", lambda request: asked.append(request.url))
+
+                    await page.clock.fast_forward(29 * 60 * 1000)
+                    await expect(page.locator(".bubble--counselor")).to_have_count(1)
+                    await page.clock.fast_forward(2 * 60 * 1000)
+
+                    await expect(_heading(page, "로그인이 끝났습니다")).to_be_visible()
+                    await expect(page.locator(".bubble, .paper")).to_have_count(0)
+                    assert asked == []
+                    await watch.screen("idle-expired")
+                finally:
+                    await browser.close()
+    assert watch.found == []
+
+
 # The checks themselves.
 
 
@@ -720,11 +802,17 @@ async def test_the_checks_can_fail(
                         }"""
                     )
                     await watch.screen("broken")
+                    # The same bad screen under a name that gets Firefox's reduced axe run.
+                    await watch.screen("broken-after-chat")
                 finally:
                     await browser.close()
     assert clean == []
-    assert any("axe image-alt" in line for line in watch.found), watch.found
-    assert any("axe color-contrast" in line for line in watch.found), watch.found
+    assert any(line.startswith("broken: axe image-alt") for line in watch.found), watch.found
+    assert any(line.startswith("broken: axe color-contrast") for line in watch.found)
+    # Contrast is checked on every screen of every engine; Firefox checks nothing else there.
+    later = [line for line in watch.found if line.startswith("broken-after-chat: axe")]
+    assert any("color-contrast" in line for line in later), watch.found
+    assert any("image-alt" in line for line in later) == (engine != "firefox"), watch.found
     assert any("CSP" in line and "style-src" in line for line in watch.found), watch.found
     assert any("wider than the window" in line for line in watch.found), watch.found
     assert any("left-behind" in line for line in watch.found), watch.found

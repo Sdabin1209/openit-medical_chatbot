@@ -316,13 +316,19 @@ export interface components {
     schemas: {
         /**
          * AccountSessionInfo
-         * @description The CSRF token, and where the patient manages the login account (OTP, password).
+         * @description The CSRF token, where the patient manages the login account (OTP, password), and
+         *     how long the session lasts: the page clears itself when the server would stop
+         *     accepting it (ASVS 14.3.1).
          */
         AccountSessionInfo: {
             /** Account Console Url */
             account_console_url: string | null;
             /** Csrf Token */
             csrf_token: string;
+            /** Expires In Seconds */
+            expires_in_seconds: number;
+            /** Idle Timeout Seconds */
+            idle_timeout_seconds: number;
         };
         /** ApiKeyView */
         ApiKeyView: {
