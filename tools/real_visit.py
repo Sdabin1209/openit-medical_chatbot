@@ -5,8 +5,10 @@ For the real-model run on the GPU server (docs/superpowers/specs/
 per command and reads the counselor's reply, how long its first text took, the item now
 asked and whether the questionnaire ended.
 
-    OPENIT_VISIT_PASSWORD=... uv run python -m tools.real_visit --state S --ca-file tls.crt \\
+    read -rs OPENIT_VISIT_PASSWORD; export OPENIT_VISIT_PASSWORD
+    uv run python -m tools.real_visit --state S --ca-file tls.crt \\
         setup --username U --env-file .env
+    unset OPENIT_VISIT_PASSWORD
     uv run python -m tools.real_visit --state S --ca-file tls.crt start
     uv run python -m tools.real_visit --state S --ca-file tls.crt turn "TEXT"
     uv run python -m tools.real_visit --state S --ca-file tls.crt form
@@ -19,8 +21,9 @@ install's certificate is checked with `--ca-file`; `--insecure` turns checking o
 `setup` makes and approves a patient the way the deploy tests do (the Admin API on 8443 as
 the master realm's `openit-config`, whose secret is OPENIT_KEYCLOAK_CONFIG_SECRET from the
 environment or `--env-file`), logs in through the web flow and issues an API key. The
-patient's password comes from OPENIT_VISIT_PASSWORD or, when that is unset, a prompt that
-does not echo (only on a terminal), so it is in neither the process list nor the shell
+patient's password comes from OPENIT_VISIT_PASSWORD (set as above: `read -rs` neither
+echoes it nor writes it into the shell history) or, when that is unset, a prompt that does
+not echo (only on a terminal); either way it is in neither the process list nor the shell
 history. Every other command takes a fresh token by client credentials, so a long visit
 outlives tokens.
 
@@ -32,8 +35,10 @@ the first character). The output line says so: `first_text_s (client-side, upper
 
 The state file (`--state`, mode 600) holds the key's client id and secret, the session id
 and the seq of the last message; nothing secret is printed. Every failure prints a line
-`failure: ...` (a problem's type, an error event's kind, a stream without counselor text,
-a connection error) and exits 1.
+`failure: ...` (a problem's type, an error event's kind, a stream without counselor text
+or without `done`, a connection error, an answer without the keys it should have) and
+exits 1. When the turn itself succeeded but a read after it fails, the reply is printed
+before the failure.
 """
 
 import argparse
@@ -57,11 +62,21 @@ PASSWORD_ENV: Final = "OPENIT_VISIT_PASSWORD"
 FIRST_TEXT_LABEL: Final = "first_text_s (client-side, upper bound)"
 KEY_LABEL: Final = "real-visit"
 NO_TEXT: Final = "stream ended without counselor text"
+NO_DONE: Final = "stream ended without done"
 _TIMEOUT: Final = httpx.Timeout(30.0, read=300.0)
 
 
 class Failure(Exception):
-    """What a command prints after `failure: ` before it exits 1."""
+    """What a command prints after `failure: ` before it exits 1; `shown` is printed
+    before that line (a reply that came before the failure)."""
+
+    def __init__(self, message: str, shown: str = "") -> None:
+        super().__init__(message)
+        self.shown = shown
+
+
+# What a command reports as `failure: ...` instead of a traceback.
+_UNREADABLE: Final = (Failure, httpx.TransportError, ValueError, KeyError, TypeError)
 
 
 @dataclass(frozen=True)
@@ -157,6 +172,8 @@ def summarize(events: Sequence[Event], sent_at: float, ended_at: float) -> TurnR
             f"failure_streak {data.get('failure_streak')})"
         )
         return TurnResult(None, data.get("status"), first, total, failure)
+    if final is None and first is not None:
+        return TurnResult(None, None, first, total, NO_DONE)
     if final is None or not _text_of(final):
         return TurnResult(None, None, first, total, NO_TEXT)
     return TurnResult(_text_of(final), final.data.get("status"), first, total, None)
@@ -166,18 +183,31 @@ def _seconds(value: float | None) -> str:
     return "none" if value is None else f"{value:.3f}"
 
 
-def render_turn(result: TurnResult, asked: tuple[str, str] | None) -> str:
-    """The lines a turn prints; `asked` is the item now asked (id, question)."""
+def _reply_lines(result: TurnResult) -> list[str]:
     lines = [f"failure: {result.failure}"] if result.failure else [f"reply: {result.reply}"]
-    lines += [
+    return [
+        *lines,
         f"{FIRST_TEXT_LABEL}: {_seconds(result.first_text_s)}",
         f"total_s: {result.total_s:.3f}",
     ]
-    lines.append("item: none" if asked is None else f"item: {asked[0]} {asked[1]}")
-    if result.status is not None:
-        lines.append(f"status: {result.status}")
-        lines.append(f"ended: {'no' if result.status == 'active' else 'yes'}")
-    return "\n".join(lines)
+
+
+def _status_lines(status: str | None) -> list[str]:
+    if status is None:
+        return []
+    if status == "ended":
+        ended = "yes"
+    elif status == "active":
+        ended = "no"
+    else:
+        ended = f"no (status {status})"
+    return [f"status: {status}", f"ended: {ended}"]
+
+
+def render_turn(result: TurnResult, asked: tuple[str, str] | None) -> str:
+    """The lines a turn prints; `asked` is the item now asked (id, question)."""
+    item = "item: none" if asked is None else f"item: {asked[0]} {asked[1]}"
+    return "\n".join([*_reply_lines(result), item, *_status_lines(result.status)])
 
 
 def parse_connect(text: str) -> tuple[str, int]:
@@ -222,16 +252,30 @@ def key_token(client: httpx.Client, state: State) -> str:
     )
     if response.status_code != 200:
         raise Failure(f"token refused (HTTP {response.status_code})")
-    token: str = response.json()["access_token"]
+    try:
+        body = response.json()
+    except ValueError:
+        raise Failure("token response is not JSON") from None
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token:
+        raise Failure("token response without an access_token")
     return token
 
 
 def _problem(response: httpx.Response) -> Failure:
-    if response.headers.get("content-type", "").startswith("application/problem+json"):
+    status = response.status_code
+    if not response.headers.get("content-type", "").startswith("application/problem+json"):
+        return Failure(f"HTTP {status} without a problem body")
+    try:
         body = response.json()
-        detail = f"\ndetail: {body['detail']}" if body.get("detail") else ""
-        return Failure(f"{body.get('type')} ({response.status_code}){detail}")
-    return Failure(f"HTTP {response.status_code} without a problem body")
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return Failure(f"HTTP {status} with an unreadable problem body")
+    detail = f"\ndetail: {body['detail']}" if body.get("detail") else ""
+    if not body.get("type"):
+        return Failure(f"HTTP {status} problem without a type{detail}")
+    return Failure(f"{body['type']} ({status}){detail}")
 
 
 class _Api:
@@ -284,6 +328,16 @@ def _asked(page: Mapping[str, Any]) -> tuple[str, str] | None:
     return current, text
 
 
+def _why(broken: Exception) -> str:
+    """The text of a failure line for an exception of `_UNREADABLE`."""
+    if isinstance(broken, Failure):
+        return str(broken)
+    if isinstance(broken, httpx.TransportError):
+        return f"connection error ({type(broken).__name__}): {broken}"
+    # JSON that does not parse, or a body or event without the keys it should have.
+    return f"unreadable answer ({type(broken).__name__})"
+
+
 def _run_turn(api: _Api, state_path: Path, state: State, utterance: str | None) -> str:
     assert state.session_id is not None
     try:
@@ -295,8 +349,14 @@ def _run_turn(api: _Api, state_path: Path, state: State, utterance: str | None) 
             save_state(state_path, caught_up)
             raise Failure(f"{refused}\nlast_seq: {caught_up.last_seq} (caught up)") from None
         raise
-    save_state(state_path, replace(state, last_seq=api.last_seq(state.session_id)))
-    shown = render_turn(result, _asked(api.page(state.session_id)))
+    try:
+        save_state(state_path, replace(state, last_seq=api.last_seq(state.session_id)))
+        asked = _asked(api.page(state.session_id))
+    except _UNREADABLE as broken:
+        # The turn is done on the server: show what came, then why the rest is missing.
+        shown = "\n".join([*_reply_lines(result), *_status_lines(result.status)])
+        raise Failure(f"read after the turn: {_why(broken)}", shown) from None
+    shown = render_turn(result, asked)
     if result.failure:
         raise Failure(shown.removeprefix("failure: "))
     return shown
@@ -364,14 +424,10 @@ def run_command(
     status. `client` sends relative paths to the app."""
     try:
         print(_COMMANDS[command](_Api(client, bearer), state_path, args), file=out)
-    except Failure as failed:
-        print(f"failure: {failed}", file=out)
-        return 1
-    except httpx.TransportError as broken:
-        print(f"failure: connection error ({type(broken).__name__}): {broken}", file=out)
-        return 1
-    except ValueError as unreadable:  # JSON that does not parse, in a body or an event.
-        print(f"failure: unreadable answer ({type(unreadable).__name__})", file=out)
+    except _UNREADABLE as broken:
+        if isinstance(broken, Failure) and broken.shown:
+            print(broken.shown, file=out)
+        print(f"failure: {_why(broken)}", file=out)
         return 1
     return 0
 

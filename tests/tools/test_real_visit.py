@@ -384,3 +384,103 @@ def test_without_a_terminal_setup_refuses_to_prompt(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("sys.stdin", io.StringIO("piped password\n"))
     with pytest.raises(real_visit.Failure, match=real_visit.PASSWORD_ENV):
         real_visit.ask_without_echo("password: ")
+
+
+# --- Review fixes (final review of the GPU run) ---
+
+
+def test_the_usage_example_keeps_the_password_out_of_the_shell_history() -> None:
+    doc = real_visit.__doc__ or ""
+    assert f"{real_visit.PASSWORD_ENV}=" not in doc
+    assert f"read -rs {real_visit.PASSWORD_ENV}; export {real_visit.PASSWORD_ENV}" in doc
+
+
+def test_a_stream_cut_after_text_says_done_never_came() -> None:
+    events = [Event("token", {"text": "안"}, 1.5)]
+    result = summarize(events, sent_at=1.0, ended_at=2.0)
+    assert result.failure == "stream ended without done"
+    assert result.first_text_s == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("status", ["aborted", "closed"])
+def test_only_the_ended_status_says_ended(status: str) -> None:
+    result = TurnResult(reply="네", status=status, first_text_s=1.0, total_s=2.0, failure=None)
+    shown = render_turn(result, None).splitlines()
+    assert "ended: yes" not in shown
+    assert shown[-2:] == [f"status: {status}", f"ended: no (status {status})"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"{}", b'{"token_type": "Bearer"}', b"[]", b"not json"],
+    ids=["empty", "no-access-token", "not-an-object", "not-json"],
+)
+def test_a_token_response_without_a_token_is_a_failure(body: bytes) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    with pytest.raises(real_visit.Failure, match="token response"):
+        real_visit.key_token(client, State("key-1", SECRET))
+
+
+def _mock_run(
+    tmp_path: Path, answer: Callable[[httpx.Request], httpx.Response], command: str = "turn"
+) -> tuple[int, str, Path]:
+    path = tmp_path / "visit.json"
+    save_state(path, State("key-1", SECRET, "s-1", 0))
+    out = io.StringIO()
+    args = ["네"] if command == "turn" else []
+    with httpx.Client(transport=httpx.MockTransport(answer), base_url="http://test") as client:
+        code = real_visit.run_command(command, args, client, "token", path, out)
+    return code, out.getvalue(), path
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"title": "x", "status": 400}', "failure: HTTP 400 problem without a type"),
+        (b"[]", "failure: HTTP 400 with an unreadable problem body"),
+        (b"{not json", "failure: HTTP 400 with an unreadable problem body"),
+    ],
+    ids=["no-type", "not-an-object", "not-json"],
+)
+def test_a_problem_without_its_keys_is_a_failure(
+    tmp_path: Path, body: bytes, expected: str
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        headers = {"content-type": "application/problem+json"}
+        return httpx.Response(400, content=body, headers=headers)
+
+    code, shown, _ = _mock_run(tmp_path, answer)
+    assert code == 1
+    assert shown.splitlines() == [expected]
+
+
+def test_a_page_without_its_keys_is_a_failure(tmp_path: Path) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"items": []})
+
+    code, shown, _ = _mock_run(tmp_path, answer, command="form")
+    assert code == 1
+    assert shown.startswith("failure: unreadable answer (KeyError)")
+
+
+def test_a_failed_read_after_the_turn_still_prints_the_reply(tmp_path: Path) -> None:
+    stream = 'event: token\ndata: {"text": "안녕"}\n\nevent: done\n'
+    stream += 'data: {"reply": "안녕", "status": "active"}\n\n'
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            sse = {"content-type": "text/event-stream"}
+            return httpx.Response(200, content=stream.encode(), headers=sse)
+        return httpx.Response(502, content=b"bad gateway")
+
+    code, shown, path = _mock_run(tmp_path, answer)
+    assert code == 1
+    lines = shown.splitlines()
+    assert lines[0] == "reply: 안녕"
+    assert lines[1].startswith("first_text_s (client-side, upper bound): ")
+    assert lines[-1] == "failure: read after the turn: HTTP 502 without a problem body"
+    # The seq is unknown, so the state keeps the old one; the next turn catches up (409).
+    assert load_state(path).last_seq == 0
