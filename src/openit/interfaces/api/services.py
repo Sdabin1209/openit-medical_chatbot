@@ -2,20 +2,29 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import Request
+from fastapi import Depends, Request
 
+from openit.application.api_keys import ApiKeyService
+from openit.application.auth import AuthService
 from openit.application.sessions import SessionService
 from openit.application.turns import TurnService
+from openit.interfaces.api.rate_limit import RateLimits
 
 
 @dataclass(frozen=True)
 class Services:
     sessions: SessionService
     turns: TurnService
+    auth: AuthService
+    api_keys: ApiKeyService
     readiness: Callable[[], Awaitable[dict[str, bool]]]
+    rate_limits: RateLimits
 
 
 def get_services(request: Request) -> Services:
     return cast(Services, request.app.state.services)
+
+
+ServicesDep = Annotated[Services, Depends(get_services)]

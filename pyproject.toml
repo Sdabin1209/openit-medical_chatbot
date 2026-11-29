@@ -10,13 +10,18 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "authlib>=1.9.10",
+    "cachetools>=8.0.3",
     "fastapi>=0.165.0",
     "fhir-resources>=8.3.0",
     "httpx>=0.29.0",
+    "itsdangerous>=2.2.0",
     "langgraph>=1.2,<2",
+    "limits>=5.8.0",
     "openai>=3.60.0,<4",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
@@ -38,6 +43,8 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "python-keycloak>=7.1.1",
+    "requests>=2.34.2",
     "ruff>=0.17.6",
     "starlette>=1.10.0",
     "testcontainers>=4.15.0",
@@ -50,6 +57,10 @@ testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["--strict-markers", "--strict-config", "-ra", "-m", "not integration"]
+filterwarnings = [
+    # testcontainers 4.15.0's own Keycloak module still uses its deprecated wait helpers.
+    "ignore:The (wait_for_logs function|@wait_container_is_ready decorator) .*deprecated:DeprecationWarning:testcontainers.community.keycloak",
+]
 markers = [
     "dataset: needs OPENIT_DATASET_DIR training data",
     "integration: needs containers or other heavy external services",
@@ -74,6 +85,11 @@ mypy_path = "src"
 # asyncpg and docker ship no type information; only the test database fixture uses them
 # directly (docker for the exception that says the daemon is unreachable).
 module = ["asyncpg", "docker", "docker.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Authlib ships no type information.
+module = ["authlib.*"]
 ignore_missing_imports = true
 
 [tool.importlinter]
@@ -116,6 +132,15 @@ forbidden_modules = [
     "fastapi",
     "pydantic_settings",
     "structlog",
+    # python-multipart is the form parser behind Starlette's request.form().
+    "python_multipart",
+    "multipart",
+    "limits",
+    # The OIDC client, the login cookie's signer and the login cache.
+    "authlib",
+    "joserfc",
+    "itsdangerous",
+    "cachetools",
 ]
 
 [[tool.importlinter.contracts]]
@@ -137,6 +162,14 @@ forbidden_modules = [
     "fastapi",
     "pydantic_settings",
     "structlog",
+    "python_multipart",
+    "multipart",
+    "limits",
+    # The OIDC client, the login cookie's signer and the login cache.
+    "authlib",
+    "joserfc",
+    "itsdangerous",
+    "cachetools",
 ]
 
 [[tool.importlinter.contracts]]
@@ -166,5 +199,7 @@ source_modules = [
     "openit.interfaces.api.health",
     "openit.interfaces.api.sessions",
     "openit.interfaces.api.turns",
+    "openit.interfaces.api.login",
+    "openit.interfaces.api.account",
 ]
 forbidden_modules = ["openit.interfaces.api.app"]

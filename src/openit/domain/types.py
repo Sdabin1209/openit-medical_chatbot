@@ -306,3 +306,59 @@ class StoredModelError(_Frozen):
     session_state: dict[str, object]
     created_at: datetime
     id: int | None = None
+
+
+# --- Identity types: what the identity provider answers and what the accounts store keeps
+# (phase 5 design §5, §6, §7, §15.4) ---
+
+
+class Introspection(_Frozen):
+    """A token's introspection. `roles` are the subject's realm roles now, not at issue."""
+
+    active: bool
+    sub: str | None = None
+    client_id: str | None = None
+    roles: frozenset[str] = frozenset()
+
+
+class UserStatus(_Frozen):
+    """A user's account state now; `roles` are the effective realm roles."""
+
+    enabled: bool
+    roles: frozenset[str]
+
+
+class Tokens(_Frozen):
+    access_token: str
+    refresh_token: str
+    id_token: str | None
+    access_expires_at: datetime
+
+
+class CreatedClient(_Frozen):
+    """A new API-key client. `secret` is shown to the patient once and never stored."""
+
+    client_id: str
+    client_uuid: str
+    secret: str
+
+
+class StoredWebSession(_Frozen):
+    """A web session. `id_hash` is the hex SHA-256 of the cookie value, never the value."""
+
+    id_hash: str
+    sub: str
+    tokens: Tokens
+    csrf_token: str
+    created_at: datetime
+    last_seen_at: datetime
+
+
+class StoredApiKey(_Frozen):
+    """A patient's API key: the identity provider's client and who owns it."""
+
+    client_id: str
+    client_uuid: str
+    owner_sub: str
+    label: str
+    created_at: datetime

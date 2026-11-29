@@ -10,19 +10,30 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
+import openai
 import pytest
 from fastapi import FastAPI
+from openai import AsyncOpenAI
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.keycloak.provider import KeycloakIdentityProvider
+from openit.adapters.llm.client_policy import apply_client_policy
+from openit.adapters.llm.counselor import VllmCounselor
+from openit.adapters.llm.interpreter import VllmInterpreter
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
-from openit.application.errors import QuestionnaireVersionConflict
+from openit.application.api_keys import ApiKeyService
+from openit.application.auth import AuthService
+from openit.application.errors import QuestionnaireVersionConflict, RateLimited
+from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
 from openit.domain.ports import UnitOfWorkFactory
 from openit.domain.types import (
@@ -36,13 +47,17 @@ from openit.domain.types import (
 )
 from openit.interfaces.api import app as app_module
 from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_health_url
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.settings import AppSettings
-from tests.support.fake_openai import FakeOpenAIServer
+from tests.support.fake_openai import FakeOpenAIServer, FakeReply
+from tests.support.memory_uow import memory_uow_factory
 
 ROOT = Path(__file__).resolve().parents[3]
 QUESTIONNAIRE_DIR = ROOT / "questionnaires" / "national-health-screening"
 PROMPTS_DIR = ROOT / "model-prompts" / "national-health-screening-1118"
 LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
+# Nothing listens on port 1, so the identity provider is down in these tests.
+UNREACHED_IDP = "http://127.0.0.1:1"
 
 
 def test_vllm_health_url_strips_v1() -> None:
@@ -59,6 +74,12 @@ def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> Ap
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=a.base_url,
         vllm_b_url=b.base_url,
+        keycloak_public_url=UNREACHED_IDP,
+        keycloak_internal_url=UNREACHED_IDP,
+        web_client_secret=SecretStr("test-web-secret"),
+        backend_client_secret=SecretStr("test-backend-secret"),
+        public_base_url="http://test",
+        session_secret=SecretStr("test-session-secret"),
     )
 
 
@@ -213,7 +234,12 @@ async def test_readyz_reports_vllm_down(postgres_url: str) -> None:
             response = await client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": True, "vllm_a": True, "vllm_b": False}
+    assert response.json()["checks"] == {
+        "database": True,
+        "vllm_a": True,
+        "vllm_b": False,
+        "keycloak": False,
+    }
 
 
 class _HangingEngine:
@@ -239,7 +265,7 @@ async def test_readiness_database_check_that_hangs_counts_as_down() -> None:
     assert checks == {"database": False, "vllm_a": True, "vllm_b": True}
 
 
-def _offline_settings() -> AppSettings:
+def offline_settings() -> AppSettings:
     """Settings whose database is never reached: the engine connects lazily."""
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
@@ -248,6 +274,12 @@ def _offline_settings() -> AppSettings:
         prompts_dir=PROMPTS_DIR,
         vllm_a_url="http://127.0.0.1:1/v1",
         vllm_b_url="http://127.0.0.1:1/v1",
+        keycloak_public_url=UNREACHED_IDP,
+        keycloak_internal_url=UNREACHED_IDP,
+        web_client_secret=SecretStr("test-web-secret"),
+        backend_client_secret=SecretStr("test-backend-secret"),
+        public_base_url="http://test",
+        session_secret=SecretStr("test-session-secret"),
     )
 
 
@@ -282,7 +314,7 @@ async def test_startup_refusal_logs_the_operator_message(
     monkeypatch.setattr(app_module, "is_at_head", is_at_head)
     if activate is not None:
         monkeypatch.setattr(QuestionnaireService, "activate", activate)
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     with pytest.raises(StartupRefused) as refused:
         async with app.router.lifespan_context(app):
@@ -300,6 +332,18 @@ async def test_startup_refusal_logs_the_operator_message(
     ]
 
 
+def test_create_app_mounts_the_login_routes() -> None:
+    app = create_app(offline_settings())
+
+    assert set(app.openapi()["paths"]) >= {
+        "/auth/login",
+        "/auth/callback",
+        "/auth/logout",
+        "/account/session",
+        "/account/api-keys",
+    }
+
+
 @pytest.mark.asyncio
 async def test_other_startup_failure_logs_its_class_only(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -308,7 +352,7 @@ async def test_other_startup_failure_logs_its_class_only(
         raise ConnectionRefusedError(f"cannot reach {database_url}")
 
     monkeypatch.setattr(app_module, "is_at_head", unreachable)
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     with pytest.raises(ConnectionRefusedError):
         async with app.router.lifespan_context(app):
@@ -323,3 +367,159 @@ async def test_other_startup_failure_logs_its_class_only(
         "event": "startup failed",
         "error_kind": "startup:ConnectionRefusedError",
     } in [{key: line.get(key) for key in ("level", "event", "error_kind")} for line in lines]
+
+
+def _start_without_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the lifespan finish over the in-memory unit of work: no database is reached."""
+    factory = memory_uow_factory()
+    monkeypatch.setattr(app_module, "is_at_head", _at_head)
+    monkeypatch.setattr(app_module, "sql_uow_factory", lambda _engine: factory)
+
+
+@pytest.mark.asyncio
+async def test_create_app_wires_the_services_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider_args: list[tuple[str, ...]] = []
+    auth_options: list[dict[str, Any]] = []
+    closed: list[bool] = []
+
+    class Provider(KeycloakIdentityProvider):
+        def __init__(self, *args: str) -> None:
+            provider_args.append(args)
+            super().__init__(*args)
+
+        async def close(self) -> None:
+            closed.append(True)
+            await super().close()
+
+    class Auth(AuthService):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            auth_options.append(kwargs)
+            super().__init__(*args, **kwargs)
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "KeycloakIdentityProvider", Provider)
+    monkeypatch.setattr(app_module, "AuthService", Auth)
+    settings = offline_settings().model_copy(
+        update={
+            "keycloak_public_url": "https://auth.example.test",
+            "keycloak_realm": "realm-2",
+            "web_client_id": "web-2",
+            "backend_client_id": "backend-2",
+            "patient_role": "member",
+            "session_idle_minutes": 7,
+            "session_max_hours": 3,
+        }
+    )
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app), _client(app) as client:
+        limits = app.state.services.rate_limits
+        for _ in range(30):
+            limits.check("turn", "p1")
+        with pytest.raises(RateLimited):
+            limits.check("turn", "p1")
+        login = await client.get("/auth/login")
+        assert closed == []
+
+    assert closed == [True]
+    assert provider_args == [
+        (UNREACHED_IDP, "realm-2", "web-2", "test-web-secret", "backend-2", "test-backend-secret")
+    ]
+    assert auth_options == [
+        {"patient_role": "member", "idle": timedelta(minutes=7), "max_age": timedelta(hours=3)}
+    ]
+    # The browser goes to the public address; the redirect URI is under the app's own.
+    location = urlsplit(login.headers["location"])
+    assert login.status_code == 302
+    assert location.netloc == "auth.example.test"
+    assert location.path == "/realms/realm-2/protocol/openid-connect/auth"
+    query = parse_qs(location.query)
+    assert query["client_id"] == ["web-2"]
+    assert query["redirect_uri"] == ["http://test/auth/callback"]
+
+
+@pytest.mark.parametrize(("expose", "url"), [(False, None), (True, "/openapi.json")])
+def test_create_app_takes_expose_api_docs_from_settings(expose: bool, url: str | None) -> None:
+    app = create_app(offline_settings().model_copy(update={"expose_api_docs": expose}))
+
+    assert app.openapi_url == url
+    assert (app.docs_url, app.redoc_url) == (("/docs", "/redoc") if expose else (None, None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [302, 307])
+async def test_vllm_clients_follow_no_redirect(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """ASVS 15.3.2: neither model client the app builds goes where a redirect points."""
+    clients: list[AsyncOpenAI] = []
+
+    def recording(adapter: Callable[..., Any]) -> Callable[..., Any]:
+        def build(client: AsyncOpenAI, *args: Any, **kwargs: Any) -> Any:
+            clients.append(client)
+            return adapter(client, *args, **kwargs)
+
+        return build
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
+    monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
+    async with FakeOpenAIServer() as server:
+        app = create_app(_settings(offline_settings().database_url, server, server))
+        async with app.router.lifespan_context(app):
+            assert len(clients) == 2
+            for client in clients:
+                server.queue(FakeReply(chunks=[], status=status, location=server.redirect_url))
+                with pytest.raises(openai.APIStatusError) as refused:
+                    await apply_client_policy(client).chat.completions.create(
+                        model="m", messages=[{"role": "user", "content": "hi"}]
+                    )
+                assert refused.value.status_code == status
+
+    assert len(server.requests) == 2
+    assert server.redirected == []
+
+
+_MAINTENANCE = ("model errors", "sessions", "api keys", "rate limits")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", _MAINTENANCE)
+async def test_daily_maintenance_runs_every_job_though_one_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    ran: list[str] = []
+
+    def record(job: str) -> int:
+        ran.append(job)
+        if job == failing:
+            raise RuntimeError("text-that-must-not-be-logged")
+        return 0
+
+    def awaited(job: str) -> Callable[[object], Awaitable[int]]:
+        async def run(_service: object) -> int:
+            return record(job)
+
+        return run
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "_MAINTENANCE_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(ModelErrorService, "purge", awaited("model errors"))
+    monkeypatch.setattr(AuthService, "purge_sessions", awaited("sessions"))
+    monkeypatch.setattr(ApiKeyService, "cleanup", awaited("api keys"))
+    monkeypatch.setattr(RateLimits, "purge", lambda _limits: record("rate limits"))
+    app = create_app(offline_settings())
+
+    async with app.router.lifespan_context(app), asyncio.timeout(5):
+        # Two rounds: the failure ends neither the round nor the loop.
+        while len(ran) < 2 * len(_MAINTENANCE):
+            await asyncio.sleep(0.01)
+
+    assert ran[: 2 * len(_MAINTENANCE)] == list(_MAINTENANCE) * 2
+    text = capsys.readouterr().err
+    assert "text-that-must-not-be-logged" not in text
+    lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    failures = {(line["level"], line.get("error_kind")) for line in lines}
+    assert failures == {("warning", "internal:RuntimeError")}

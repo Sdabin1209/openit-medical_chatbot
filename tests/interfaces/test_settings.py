@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from openit.interfaces.settings import AppSettings, DatabaseSettings
+from openit.interfaces.settings import AppSettings, DatabaseSettings, problem_lines
 
 REQUIRED = {
     "OPENIT_DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
@@ -11,6 +11,12 @@ REQUIRED = {
     "OPENIT_PROMPTS_DIR": "p",
     "OPENIT_VLLM_A_URL": "http://a/v1",
     "OPENIT_VLLM_B_URL": "http://b/v1",
+    "OPENIT_KEYCLOAK_PUBLIC_URL": "https://login.example.test",
+    "OPENIT_KEYCLOAK_INTERNAL_URL": "http://keycloak:8080",
+    "OPENIT_WEB_CLIENT_SECRET": "web-secret-value",
+    "OPENIT_BACKEND_CLIENT_SECRET": "backend-secret-value",
+    "OPENIT_PUBLIC_BASE_URL": "https://openit.example.test",
+    "OPENIT_SESSION_SECRET": "session-secret-value",
 }
 
 
@@ -32,6 +38,55 @@ def test_settings_env_prefix_and_defaults(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.turn_concurrency == 1
     assert settings.model_error_retention_days == 180
     assert settings.stale_lock_seconds == 300.0
+    assert settings.keycloak_public_url == "https://login.example.test"
+    assert settings.keycloak_internal_url == "http://keycloak:8080"
+    assert settings.keycloak_realm == "openit"
+    assert settings.web_client_id == "openit-web"
+    assert settings.backend_client_id == "openit-backend"
+    assert settings.public_base_url == "https://openit.example.test"
+    assert settings.session_idle_minutes == 30
+    assert settings.session_max_hours == 12
+    assert settings.expose_api_docs is False
+    assert settings.forwarded_allow_ips == "127.0.0.1"
+    assert settings.patient_role == "patient"
+
+
+def test_settings_secrets_stay_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    settings = AppSettings(_env_file=None)  # type: ignore[call-arg]
+    secrets = {
+        "web-secret-value": settings.web_client_secret,
+        "backend-secret-value": settings.backend_client_secret,
+        "session-secret-value": settings.session_secret,
+    }
+    for value, secret in secrets.items():
+        assert isinstance(secret, SecretStr)
+        assert secret.get_secret_value() == value
+        assert value not in repr(settings)
+        assert value not in str(settings)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "OPENIT_KEYCLOAK_PUBLIC_URL",
+        "OPENIT_KEYCLOAK_INTERNAL_URL",
+        "OPENIT_WEB_CLIENT_SECRET",
+        "OPENIT_BACKEND_CLIENT_SECRET",
+        "OPENIT_PUBLIC_BASE_URL",
+        "OPENIT_SESSION_SECRET",
+    ],
+)
+def test_keycloak_and_session_values_are_required(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv(name)
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    assert name.removeprefix("OPENIT_").lower() in str(info.value)
 
 
 def test_app_settings_missing_required_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,3 +115,16 @@ def test_database_settings_carry_the_model_error_retention(
     assert DatabaseSettings(_env_file=None).model_error_retention_days == 180  # type: ignore[call-arg]
     monkeypatch.setenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", "400")
     assert DatabaseSettings(_env_file=None).model_error_retention_days == 400  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["OPENIT_WEB_CLIENT_SECRET", "OPENIT_BACKEND_CLIENT_SECRET", "OPENIT_SESSION_SECRET"],
+)
+def test_empty_secret_is_invalid(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv(name, "")
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    assert problem_lines(info.value) == [f"{name}: invalid"]

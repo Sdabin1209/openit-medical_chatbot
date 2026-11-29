@@ -13,7 +13,7 @@ from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.domain.ports import UnitOfWork, UnitOfWorkFactory
 from openit.domain.types import PendingReask, SessionState, SessionStatus
 from tests.support.uow_contract import *  # noqa: F403
-from tests.support.uow_contract import OWNER, STALE, T0, URL, _get, _one_session
+from tests.support.uow_contract import OWNER, STALE, SUB, T0, URL, _api_key, _get, _one_session
 
 pytestmark = pytest.mark.integration
 
@@ -98,3 +98,20 @@ async def test_concurrent_try_lock_has_one_winner(uow_factory: UnitOfWorkFactory
     stored = await _get(uow_factory, session.id)
     assert stored is not None
     assert stored.processing_token == tokens[results.index(True)]
+
+
+async def _issue_key(uow_factory: UnitOfWorkFactory, number: int, limit: int) -> bool:
+    async with uow_factory() as uow:
+        added = await uow.api_keys.add_if_under_limit(_api_key(number), limit)
+        await uow.commit()
+        return added
+
+
+@pytest.mark.asyncio
+async def test_concurrent_api_key_issue_respects_limit(uow_factory: UnitOfWorkFactory) -> None:
+    limit = 5
+    results = await asyncio.gather(*(_issue_key(uow_factory, n, limit) for n in range(limit + 1)))
+
+    assert sorted(results) == [False] + [True] * limit
+    async with uow_factory() as uow:
+        assert len(await uow.api_keys.list_for(SUB)) == limit

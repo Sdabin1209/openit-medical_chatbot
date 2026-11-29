@@ -7,17 +7,17 @@ from fastapi import APIRouter, Depends, Response
 
 from openit.application.sessions import Message, QuestionnairePage, SessionSummary
 from openit.domain.types import PatientId
-from openit.interfaces.api.auth import current_patient
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.auth import api_patient
+from openit.interfaces.api.services import ServicesDep
 
 router = APIRouter(prefix="/api/v1/sessions")
 
-Patient = Annotated[PatientId, Depends(current_patient)]
-ServicesDep = Annotated[Services, Depends(get_services)]
+Patient = Annotated[PatientId, Depends(api_patient)]
 
 
 @router.post("", status_code=201)
 async def create_session(patient: Patient, services: ServicesDep) -> SessionSummary:
+    services.rate_limits.check("session_start", patient)
     return await services.sessions.start(patient)
 
 

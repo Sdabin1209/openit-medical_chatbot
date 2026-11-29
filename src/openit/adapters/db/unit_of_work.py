@@ -11,19 +11,28 @@ from datetime import datetime
 from typing import Any, Final, Self
 from uuid import UUID
 
-from sqlalchemy import Executable, Row, delete, insert, null, or_, select, update
+from sqlalchemy import Executable, Row, delete, func, insert, null, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
-from openit.adapters.db.tables import model_errors, questionnaire_versions, sessions, turns
+from openit.adapters.db.tables import (
+    api_keys,
+    model_errors,
+    questionnaire_versions,
+    sessions,
+    turns,
+    web_sessions,
+)
 from openit.domain.ports import (
+    ApiKeyRepository,
     DuplicateTurn,
     ModelErrorRepository,
     QuestionnaireRepository,
     SessionRepository,
     TurnRepository,
     UnitOfWorkFactory,
+    WebSessionRepository,
 )
 from openit.domain.types import (
     PatientId,
@@ -31,9 +40,12 @@ from openit.domain.types import (
     QuestionnaireVersion,
     SessionState,
     SessionStatus,
+    StoredApiKey,
     StoredModelError,
     StoredSession,
     StoredTurn,
+    StoredWebSession,
+    Tokens,
 )
 
 # The layout of `sessions.state`; the table default, written explicitly.
@@ -359,6 +371,147 @@ class _Questionnaires:
         return None if row is None else _version_from(row)
 
 
+def _web_session_from(row: Row[Any]) -> StoredWebSession:
+    return StoredWebSession(
+        id_hash=row.id_hash,
+        sub=row.sub,
+        tokens=Tokens(
+            access_token=row.access_token,
+            refresh_token=row.refresh_token,
+            id_token=row.id_token,
+            access_expires_at=row.access_expires_at,
+        ),
+        csrf_token=row.csrf_token,
+        created_at=row.created_at,
+        last_seen_at=row.last_seen_at,
+    )
+
+
+class _WebSessions:
+    def __init__(self, session: _SessionOf) -> None:
+        self._session = session
+
+    async def add(self, session: StoredWebSession) -> None:
+        await self._session().execute(
+            insert(web_sessions).values(
+                id_hash=session.id_hash,
+                sub=session.sub,
+                csrf_token=session.csrf_token,
+                created_at=session.created_at,
+                last_seen_at=session.last_seen_at,
+                **_token_values(session.tokens),
+            )
+        )
+
+    async def get(self, id_hash: str) -> StoredWebSession | None:
+        result = await self._session().execute(
+            select(web_sessions).where(web_sessions.c.id_hash == id_hash)
+        )
+        row = result.one_or_none()
+        return None if row is None else _web_session_from(row)
+
+    async def update_tokens(self, id_hash: str, tokens: Tokens, now: datetime) -> None:
+        await self._session().execute(
+            update(web_sessions)
+            .where(web_sessions.c.id_hash == id_hash)
+            .values(last_seen_at=now, **_token_values(tokens))
+        )
+
+    async def touch(self, id_hash: str, now: datetime) -> None:
+        await self._session().execute(
+            update(web_sessions).where(web_sessions.c.id_hash == id_hash).values(last_seen_at=now)
+        )
+
+    async def delete(self, id_hash: str) -> bool:
+        return await self._delete_where(web_sessions.c.id_hash == id_hash) == 1
+
+    async def purge(self, idle_before: datetime, created_before: datetime) -> int:
+        return await self._delete_where(
+            or_(
+                web_sessions.c.last_seen_at < idle_before,
+                web_sessions.c.created_at < created_before,
+            )
+        )
+
+    async def _delete_where(self, condition: ColumnElement[bool]) -> int:
+        result = await self._session().execute(
+            delete(web_sessions).where(condition).returning(web_sessions.c.id_hash)
+        )
+        return len(result.all())
+
+
+def _token_values(tokens: Tokens) -> dict[str, object]:
+    return {
+        "access_token": tokens.access_token,
+        "refresh_token": tokens.refresh_token,
+        "id_token": tokens.id_token,
+        "access_expires_at": tokens.access_expires_at,
+    }
+
+
+def _api_key_from(row: Row[Any]) -> StoredApiKey:
+    return StoredApiKey(
+        client_id=row.client_id,
+        client_uuid=row.client_uuid,
+        owner_sub=row.owner_sub,
+        label=row.label,
+        created_at=row.created_at,
+    )
+
+
+class _ApiKeys:
+    def __init__(self, session: _SessionOf) -> None:
+        self._session = session
+
+    async def add_if_under_limit(self, key: StoredApiKey, limit: int) -> bool:
+        session = self._session()
+        # The owner's lock serializes concurrent issuers until commit or rollback, so the
+        # count below cannot go stale before the insert.
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key.owner_sub))))
+        count = await session.scalar(
+            select(func.count()).select_from(api_keys).where(api_keys.c.owner_sub == key.owner_sub)
+        )
+        if (count or 0) >= limit:
+            return False
+        await session.execute(
+            insert(api_keys).values(
+                client_id=key.client_id,
+                client_uuid=key.client_uuid,
+                owner_sub=key.owner_sub,
+                label=key.label,
+                created_at=key.created_at,
+            )
+        )
+        return True
+
+    async def get(self, client_id: str) -> StoredApiKey | None:
+        result = await self._session().execute(
+            select(api_keys).where(api_keys.c.client_id == client_id)
+        )
+        row = result.one_or_none()
+        return None if row is None else _api_key_from(row)
+
+    async def list_for(self, owner_sub: str) -> list[StoredApiKey]:
+        result = await self._session().execute(
+            select(api_keys)
+            .where(api_keys.c.owner_sub == owner_sub)
+            .order_by(api_keys.c.created_at, api_keys.c.client_id)
+        )
+        return [_api_key_from(row) for row in result]
+
+    async def delete(self, client_id: str) -> bool:
+        result = await self._session().execute(
+            delete(api_keys)
+            .where(api_keys.c.client_id == client_id)
+            .returning(api_keys.c.client_id)
+        )
+        return result.first() is not None
+
+    async def all(self) -> list[StoredApiKey]:
+        result = await self._session().execute(select(api_keys))
+        return [_api_key_from(row) for row in result]
+
+
 class SqlUnitOfWork:
     """One AsyncSession per `async with`. Leaving it discards whatever was not committed."""
 
@@ -369,6 +522,8 @@ class SqlUnitOfWork:
         self.turns: TurnRepository = _Turns(self._session)
         self.model_errors: ModelErrorRepository = _ModelErrors(self._session)
         self.questionnaires: QuestionnaireRepository = _Questionnaires(self._session)
+        self.web_sessions: WebSessionRepository = _WebSessions(self._session)
+        self.api_keys: ApiKeyRepository = _ApiKeys(self._session)
 
     async def __aenter__(self) -> Self:
         self._open = self._session_factory()

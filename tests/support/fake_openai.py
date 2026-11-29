@@ -38,11 +38,15 @@ class FakeReply:
     prompt_tokens: int = 10
     # A non-stream reply's whole JSON body, sent as is instead of one built from the fields.
     body: dict[str, Any] | None = None
+    # With a 3xx `status`, the Location of a redirect.
+    location: str | None = None
 
 
 @dataclass
 class FakeOpenAIServer:
     requests: list[dict[str, Any]] = field(default_factory=list)
+    # The methods of the requests that reached `redirect_url`.
+    redirected: list[str] = field(default_factory=list)
     _replies: list[FakeReply] = field(default_factory=list)
     _server: uvicorn.Server | None = None
     _task: asyncio.Task[None] | None = None
@@ -52,6 +56,11 @@ class FakeOpenAIServer:
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self._port}/v1"
 
+    @property
+    def redirect_url(self) -> str:
+        """Where a scripted redirect can send a client, to see whether it follows."""
+        return f"http://127.0.0.1:{self._port}/redirected"
+
     def queue(self, *replies: FakeReply) -> None:
         self._replies.extend(replies)
 
@@ -60,6 +69,7 @@ class FakeOpenAIServer:
             routes=[
                 Route("/health", self._health),
                 Route("/v1/chat/completions", self._completions, methods=["POST"]),
+                Route("/redirected", self._redirected, methods=["GET", "POST"]),
             ]
         )
         sock = socket.socket()
@@ -89,6 +99,10 @@ class FakeOpenAIServer:
     async def _health(self, request: Request) -> Response:
         return Response("ok")
 
+    async def _redirected(self, request: Request) -> Response:
+        self.redirected.append(request.method)
+        return Response("followed")
+
     async def _completions(self, request: Request) -> Response:
         body = await request.json()
         self.requests.append(body)
@@ -97,6 +111,8 @@ class FakeOpenAIServer:
         reply = self._replies.pop(0)
         if reply.first_delay and (reply.status != 200 or not body.get("stream")):
             await asyncio.sleep(reply.first_delay)
+        if reply.location is not None:
+            return Response(status_code=reply.status, headers={"Location": reply.location})
         if reply.status != 200:
             return _error(reply.status, f"scripted error {reply.status}")
         if body.get("stream"):

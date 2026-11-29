@@ -26,7 +26,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-import pytest_asyncio
 import uvicorn
 from fastapi import FastAPI
 
@@ -63,24 +62,42 @@ class EndlessCounselor:
             yield "x" * 65536
 
 
-@pytest_asyncio.fixture
+class Keeper:
+    """The asyncgen finalizer: keeps the unfinished async generators the collector finds,
+    unclosed, until the end of the test. Cleanup that relies on finalization does not
+    happen while it is installed."""
+
+    def __init__(self) -> None:
+        self.kept: list[AsyncGenerator[object, object]] = []
+
+    def __call__(self, generator: AsyncGenerator[object, object]) -> None:
+        self.kept.append(generator)
+
+
+@asynccontextmanager
 async def no_asyncgen_finalization() -> AsyncIterator[None]:
-    """Async generators the collector finds unfinished are kept, not closed, until the
-    end of the test: cleanup that relies on finalization does not happen in it."""
-    kept: list[AsyncGenerator[object, object]] = []
+    """Install the keeper from inside the running test. A fixture would not do: pytest-asyncio
+    restores the hooks of the loop it runs the test in, after the fixtures are set up."""
+    keeper = Keeper()
     previous = sys.get_asyncgen_hooks()
-    sys.set_asyncgen_hooks(firstiter=previous.firstiter, finalizer=kept.append)
+    sys.set_asyncgen_hooks(firstiter=previous.firstiter, finalizer=keeper)
     try:
         yield
     finally:
         sys.set_asyncgen_hooks(firstiter=previous.firstiter, finalizer=previous.finalizer)
-        for generator in kept:
+        for generator in keeper.kept:
             with suppress(BaseException):
                 await generator.aclose()
 
 
 @asynccontextmanager
 async def serving(app: FastAPI) -> AsyncIterator[tuple[uvicorn.Server, int]]:
+    async with no_asyncgen_finalization(), _serving(app) as served:
+        yield served
+
+
+@asynccontextmanager
+async def _serving(app: FastAPI) -> AsyncIterator[tuple[uvicorn.Server, int]]:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -105,6 +122,7 @@ async def first_token(
     port: int, session_id: UUID
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     """Post a first turn on a raw socket and read until the first token arrives."""
+    assert isinstance(sys.get_asyncgen_hooks().finalizer, Keeper)  # the guard is on
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(
         f"POST /api/v1/sessions/{session_id}/turns HTTP/1.1\r\nHost: test\r\n"
@@ -139,7 +157,6 @@ async def assert_released_and_next_turn_runs(api: ApiSetup, port: int, session_i
     assert (await api.setup.stored(session_id)).turn_count == 1
 
 
-@pytest.mark.usefixtures("no_asyncgen_finalization")
 async def test_disconnect_while_waiting_for_the_counselor_releases_the_lease(
     api: ApiSetup,
 ) -> None:
@@ -151,7 +168,6 @@ async def test_disconnect_while_waiting_for_the_counselor_releases_the_lease(
         await assert_released_and_next_turn_runs(api, port, session.id)
 
 
-@pytest.mark.usefixtures("no_asyncgen_finalization")
 async def test_disconnect_while_writes_are_paused_releases_the_lease(api: ApiSetup) -> None:
     session = await api.put()
     app = api.app(counselor=EndlessCounselor(chunks=True))

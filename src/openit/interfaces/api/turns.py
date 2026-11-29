@@ -22,8 +22,8 @@ from pydantic import BaseModel
 
 from openit.application.events import Done, Failed, Token, TurnEvent, Waiting
 from openit.domain.types import PatientId
-from openit.interfaces.api.auth import current_patient
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.auth import api_patient
+from openit.interfaces.api.services import ServicesDep
 
 router = APIRouter(prefix="/api/v1/sessions")
 
@@ -35,10 +35,13 @@ class TurnRequest(BaseModel):
 async def turn_events(
     session_id: UUID,
     body: TurnRequest,
-    patient: Annotated[PatientId, Depends(current_patient)],
-    services: Annotated[Services, Depends(get_services)],
+    patient: Annotated[PatientId, Depends(api_patient)],
+    services: ServicesDep,
 ) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
-    """Begin the turn (its errors become problems), then hold its stream for the request."""
+    """Begin the turn (its errors become problems), then hold its stream for the request.
+
+    The rate limit comes first: a refused turn must not take the session's lease."""
+    services.rate_limits.check("turn", patient)
     ticket = await services.turns.begin(patient, session_id, body.utterance)
     async with contextlib.aclosing(services.turns.stream(ticket)) as events:
         yield events

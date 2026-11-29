@@ -180,6 +180,8 @@ class FaultyUnitOfWork:
         self.turns = inner.turns
         self.model_errors = inner.model_errors
         self.questionnaires = inner.questionnaires
+        self.web_sessions = inner.web_sessions
+        self.api_keys = inner.api_keys
 
     async def commit(self) -> None:
         self._faults.check("commit")

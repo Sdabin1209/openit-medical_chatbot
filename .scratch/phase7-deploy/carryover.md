@@ -1,0 +1,103 @@
+# Carried over to phase 7 (deploy and operations)
+
+Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 7" notes of the phase 4 final review (`.scratch/phase5-accounts-security/carryover.md`). Read this before designing phase 7. The ASVS rows phase 7 owns are listed at the end; turn each into 충족 or 예외 in `docs/security/asvs-5-l2.md`.
+
+## Release gates
+
+Until these two tests exist and pass, the deployment is open; do not release without them.
+
+- The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Caddy" below).
+- The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
+
+## Rate limits at the proxy (ruling R22; ASVS 2.4.1, 6.1.1, 6.3.1)
+
+- Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
+- Limit by address on `auth.<domain>`: the login and OTP form posts (`/realms/openit/login-actions/*`), registration, and the token endpoint (API-key client secrets are not covered by brute-force protection either).
+- **Decide how first.** Standard Caddy has no rate-limit module (`docs/research/asvs-5-l2-checklist.md`); a third-party module means a custom build, which collides with "no custom installer". Choose between a Caddy build that includes the module and another standard proxy that limits rates, and record why. This may need the user.
+- Write the configured values into appendix B of the checklist.
+
+## Caddy
+
+- Two hosts (Q84, ASVS 3.5.4): `auth.<domain>` goes to Keycloak, `<domain>` to the app.
+- **Block `DELETE` on both `/realms/openit/account/credentials/*` and `/realms/openit/account/v1alpha1/credentials/*`, each with and without a trailing slash,** on `auth.<domain>` (7.5.1, ruling R23). Keycloak serves the same account REST API under both, and removes an OTP credential there without re-authentication. A deploy test sends each of the four paths through the proxy; `tests/deploy/test_keycloak_realm.py::test_account_rest_removes_otp_without_reauthentication` lists them (the versioned one with a trailing slash answers 404 today; block it anyway). Matching only the unversioned path leaves the gap open. The re-review found `;` parameters and percent-encoded variants answered 400 by Keycloak; check how the proxy normalizes paths before matching. The account console UI does not call these (26.8.2 removes credentials through `kc_action=delete_credential`, which re-authenticates); on a Keycloak upgrade, look for new version segments.
+- Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
+- No response buffering for `text/event-stream`, and forward client disconnects to the app.
+- A request body size limit (`request_body max_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
+- HSTS (one year, subdomains) and the security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy`, CSP `frame-ancestors 'none'`, and `sandbox` or a `Sec-Fetch-*` rule for API responses (3.2.1, 3.4.x).
+- Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.
+- TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x).
+
+## The app container
+
+- **Exactly one app process** (ADR 0004). The turn queue, `clear_all_locks` at startup, the rate limits, the login cache and the API-key lock (ruling R6) all live in it. No replicas, no overlapping rolling update. If that ever changes, the orphan sweep needs a grace period instead of the lock.
+- Run `openit-serve --host 0.0.0.0` (there is no workers flag; keep it that way).
+- **`OPENIT_FORWARDED_ALLOW_IPS` is Caddy's address**, with a deploy test. Otherwise every client shares Caddy's address and one `bearer` and `auth` bucket, so a second patient is refused (requirements §6).
+- **Migrations:** the app refuses a DB behind head, so compose needs a one-shot `openit-admin db upgrade` before the app starts. That is the 갱신 command (§9).
+- **No HTTP proxy variables.** The app's httpx clients and Authlib honour `HTTP_PROXY`. The app container sets none, or sets `NO_PROXY` for Keycloak and vLLM, so client secrets and patient words stay inside.
+- **Never start the app against an empty, new or foreign database while Keycloak holds keys:** the startup cleanup deletes them. This includes the middle of a restore (wider than ruling R19's "older backup").
+- **Add a guard in code first (phase 5 final re-review, ruling R30):** run the row-less client sweep only when at least one key row's `client_id` is among the listed clients. A key client with no row cannot authenticate to the app, so keeping it is harmless, while a recreated, half-restored or foreign database would otherwise delete every patient's key. `db upgrade` as a one-shot compose service makes that route realistic.
+- **Health checks:** the container healthcheck calls `/healthz`. `/readyz` (DB, Keycloak, vLLM) is for readiness and monitoring only: vLLM being down must not restart the app.
+- **Shutdown:** set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.
+- **Settings:** `database_url` as `SecretStr`; bounds on settings: `turn_concurrency >= 1`, positive budgets and session lifetimes, `stale_lock_seconds` above the longest turn, `model_error_retention_days >= 1`.
+- **Metrics:** keep FastAPI's OpenTelemetry module off (`FASTAPI_OTEL_AUTO_CONFIGURE` unset) unless it is chosen as the "API 서버 표준 라이브러리의 기본 HTTP 지표" of §9; check that it records no exception messages. Architecture design §5 names `prometheus-fastapi-instrumentator`. Metrics are not exposed outside.
+- Image: no `.git`, no tests or development dependencies, no debug or reload (13.4.1, 13.4.2, 15.2.3).
+
+## Keycloak
+
+- **Compose must refuse to start Keycloak** unless `OPENIT_PUBLIC_BASE_URL`, `OPENIT_WEB_CLIENT_SECRET` and `OPENIT_BACKEND_CLIENT_SECRET` are set and non-empty, with a deploy test that no literal `${` reaches a client secret (ruling R7). An unset value stays as the public string `${OPENIT_WEB_CLIENT_SECRET}` and the import still succeeds.
+- `start`, not `start-dev`. `KC_HOSTNAME` is the public `https://auth.<domain>`.
+- **Behind Caddy, Keycloak needs its proxy settings** (`KC_PROXY_HEADERS`, `KC_HTTP_ENABLED`). Without them its events record Caddy's address, not the client's.
+- **App and Keycloak clocks** must agree: a Keycloak clock more than 30 s behind the app refuses every login (`auth:callback:StaleAuthentication`).
+- **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
+- **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
+- **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):
+  - An event retention (`eventsExpiration`); events, with usernames and IP addresses, grow without limit today.
+  - Consider `sslRequired: all` behind Caddy.
+  - Phase 5 already set `max_auth_age=0`, turned recovery codes and the `account` client's flow off, made the RSA keys 3072 and narrowed `openit-web`. The file now names `requiredActions` and the key providers, and naming any replaces all of Keycloak's defaults: after a Keycloak upgrade, add new default required actions to the file.
+- Consider scoping `openit-backend`'s `manage-clients` with fine-grained admin permissions v2 (ADR 0010, residual risk 3).
+- **Password blocklist for production:** mount it at `data/password-blacklists/openit-common-passwords.txt`. At least the top 3,000 passwords that fit the policy (15 or more), an offline breached list, and the context words of the checklist's appendix C (6.2.4, 6.2.11, 6.2.12). The committed file is five test entries.
+- **Check the blocklist's false-positive rate** once the production list is mounted. Keycloak's blocklist is a Bloom filter: with the 5-line test file, the final review saw an ordinary passphrase ("a brand new long passphrase") refused as blacklisted, as were 2 of 300 random strings.
+
+## Install and the first admin
+
+- **Generate `session_secret` and the client secrets as random values at install;** the settings accept any non-empty string.
+- The first admin is made at install, with the password shown once (Q59). Admins need OTP (Q83): put the user in `openit-admins` and check that the first login demands the OTP setup.
+- Delete the bootstrap admin of the master realm afterwards (6.3.2). The master realm is outside Q83; decide how the operator protects it.
+
+## Operator runbook
+
+- **After disabling an account, end its sessions** (Sessions, Logout all sessions). Disabling refuses it at once but keeps the SSO session, which works again if the account is enabled again (7.4.2).
+- **Before re-approving a compromised account, remove its API keys** (ruling R27, ADR 0010 risk 4). Removing the `patient` role or disabling the account only pauses them: the same secrets work again afterwards. Keycloak does not show whose a `key-<uuid>` client is.
+  - Find them in the app DB: `SELECT client_id, client_uuid, label, created_at FROM api_keys WHERE owner_sub = '<the user's ID in the admin console>';`.
+  - Delete each client in Keycloak. The `openit-admins` role cannot (no `manage-clients`), and the master bootstrap admin is deleted at install: use the Admin REST API with `openit-backend`'s client credentials, `DELETE /admin/realms/openit/clients/{client_uuid}`. The runbook must give the exact commands.
+  - Or the patient deletes them first. That works only while the patient is approved and enabled (`/account/api-keys` refuses otherwise), so before the role is removed.
+  - A row left behind opens nothing; it stays in the patient's list and counts towards the five until the patient revokes it.
+  - **Pending the user:** revoke keys on password reset, or add an `openit-admin` command that lists and removes a patient's keys.
+- **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
+- One realm must not serve two app databases: each would delete the other's `key-` clients.
+- **After granting admin, log that user out** (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`). Otherwise the SSO session opens the admin console without OTP (ADR 0010, residual risk 2).
+- Temporary password (Q42, Q85): a random value, handed over directly, with "Temporary" on. Identity check before removing someone's OTP (6.4.4).
+- Watch the cleanup logs: `cleanup:idp_unavailable` and `cleanup:all_owners_missing` mean that run removed nothing, neither a row nor a client (rulings R20, R28). An owner check that always fails stalls the whole cleanup, as do rows that all belong to deleted patients when there are two or more of them. A row of a deleted patient whose client is already gone is never removed by the cleanup.
+- Secret rotation (checklist appendix G): client secrets, `session_secret`, DB password, HF token; yearly and on suspected leak.
+- How an API user gets a token (client credentials) and calls `/api/v1`.
+- When upgrading `limits`, recheck `RateLimits.purge` (it uses `MemoryStorage.locks`). When upgrading Keycloak, rerun the container tests: the introspection behaviour the app relies on is not documented.
+
+## Backups, logs, supply chain
+
+- **One DB account per service** (app, Keycloak): today one DB password has three holders (11.1.1, 13.2.2).
+- Choose the log processor and the Keycloak log format (16.2.4), and list every layer in the inventory before calling 16.2.3 met.
+- Access control on backups; they hold health data and plaintext session tokens. Revisit encrypting the tokens in the DB (design §5).
+- Fill the log inventory (appendix K) for Caddy, PostgreSQL and vLLM, with retention and access (16.1.1, 16.4.2). Host clock sync (16.2.2). A copy off the server is the operator's job (16.4.3).
+- DB accounts with least privilege, no default credentials, secrets mounted per service, file permissions on the settings file, internal network only, outbound allowlist (13.2.x, 13.3.x, 12.3.3).
+- SBOM from `uv.lock` and the images, a dependency vulnerability check before deploy, and remediation times (15.1.1, 15.1.2, 15.2.1).
+
+## Carried from earlier phases
+
+- The GPU e2e needs an overall time limit (phase 4 §15.19).
+- R12 interference to observe on the GPU run.
+
+## ASVS rows owned by phase 7
+
+2.4.1, 3.2.1, 3.4.1, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
+
+Exceptions with a deployment part: 12.3.1 (TLS for the weights download), 12.3.3, 13.3.1.

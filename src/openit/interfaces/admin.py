@@ -22,7 +22,7 @@ from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.application.model_errors import ModelErrorService
 from openit.domain.types import StoredModelError
-from openit.interfaces.settings import DatabaseSettings
+from openit.interfaces.settings import DatabaseSettings, problem_lines
 
 KST = ZoneInfo("Asia/Seoul")
 EXIT_OK = 0
@@ -142,8 +142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = DatabaseSettings()  # type: ignore[call-arg]  # read from the environment
     except ValidationError as error:
-        names = ", ".join(f"OPENIT_{str(e['loc'][0]).upper()}" for e in error.errors() if e["loc"])
-        print(f"invalid or missing settings: {names}", file=sys.stderr)
+        print("\n".join(problem_lines(error)), file=sys.stderr)
         return EXIT_USAGE
     return asyncio.run(_run(args, settings))
 

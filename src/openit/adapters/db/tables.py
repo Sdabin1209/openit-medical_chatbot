@@ -105,4 +105,38 @@ model_errors = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, index=True),
 )
 
-__all__ = ["metadata", "model_errors", "questionnaire_versions", "sessions", "turns"]
+# Web sessions and API keys belong to identity-provider subjects, not to `sessions`
+# rows, so neither table has a foreign key (phase 5 design §5).
+web_sessions = Table(
+    "web_sessions",
+    metadata,
+    Column("id_hash", Text, primary_key=True),
+    Column("sub", Text, nullable=False, index=True),
+    Column("access_token", Text, nullable=False),
+    Column("refresh_token", Text, nullable=False),
+    Column("id_token", Text, nullable=True),
+    Column("access_expires_at", DateTime(timezone=True), nullable=False),
+    Column("csrf_token", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+)
+
+api_keys = Table(
+    "api_keys",
+    metadata,
+    Column("client_id", Text, primary_key=True),
+    Column("client_uuid", Text, nullable=False, unique=True),
+    Column("owner_sub", Text, nullable=False, index=True),
+    Column("label", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+__all__ = [
+    "api_keys",
+    "metadata",
+    "model_errors",
+    "questionnaire_versions",
+    "sessions",
+    "turns",
+    "web_sessions",
+]

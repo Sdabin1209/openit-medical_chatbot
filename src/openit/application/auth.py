@@ -1,0 +1,218 @@
+"""Authentication on every request (phase 5 design §5, §6, §15.10, §15.18; ADR 0005).
+
+- An API-key bearer token names a key client, not a patient. The patient is the key's
+  owner in our table, whose account and live roles are checked at the identity
+  provider on every call; the key token's own subject is never trusted.
+- A web session is a server-side row under the SHA-256 of its cookie value. Each call
+  checks its idle and maximum age, refreshes an expired access token, and introspects
+  it: introspection gives the roles now, so a revoked role blocks at once. Only a
+  request that passes counts as activity for the idle limit.
+
+Nothing is cached, and an unreachable identity provider fails closed. Each step opens
+its own short unit of work, so no transaction stays open across a provider call.
+"""
+
+import hashlib
+import hmac
+import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+
+from pydantic import BaseModel, ConfigDict
+
+from openit.application.errors import (
+    CsrfMismatch,
+    IdentityUnavailable,
+    NotApproved,
+    NotAuthenticated,
+)
+from openit.domain.ports import Clock, IdentityProvider, IdentityProviderError, UnitOfWorkFactory
+from openit.domain.types import PatientId, StoredWebSession, Tokens
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class WebIdentity(_Frozen):
+    patient: PatientId
+    csrf_token: str
+
+
+class NewSession(_Frozen):
+    """`session_id` is the cookie value; only its hash is stored."""
+
+    session_id: str
+    csrf_token: str
+
+
+def _id_hash(session_id: str) -> str:
+    return hashlib.sha256(session_id.encode()).hexdigest()
+
+
+@contextmanager
+def _reaching_idp() -> Iterator[None]:
+    try:
+        yield
+    except IdentityProviderError as error:
+        raise IdentityUnavailable() from error
+
+
+class AuthService:
+    def __init__(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        idp: IdentityProvider,
+        clock: Clock,
+        *,
+        patient_role: str = "patient",
+        idle: timedelta = timedelta(minutes=30),
+        max_age: timedelta = timedelta(hours=12),
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._idp = idp
+        self._clock = clock
+        self._patient_role = patient_role
+        self._idle = idle
+        self._max_age = max_age
+
+    async def authenticate_bearer(self, token: str) -> PatientId:
+        """The owner of the API key the token belongs to (design §6.1, §15.10)."""
+        with _reaching_idp():
+            introspection = await self._idp.introspect(token)
+        if not introspection.active:
+            raise NotAuthenticated("inactive")
+        key = None
+        if introspection.client_id is not None:
+            async with self._uow_factory() as uow:
+                key = await uow.api_keys.get(introspection.client_id)
+        if key is None:
+            raise NotAuthenticated("unknown_key")
+        with _reaching_idp():
+            owner = await self._idp.user_status(key.owner_sub)
+        if owner is None or not owner.enabled:
+            raise NotAuthenticated("inactive")
+        if self._patient_role not in owner.roles:
+            raise NotApproved()
+        return PatientId(key.owner_sub)
+
+    async def authenticate_session(self, session_id: str) -> WebIdentity:
+        """The patient of a live, approved web session (design §6.2)."""
+        id_hash = _id_hash(session_id)
+        session = await self._load(id_hash)
+        if session is None:
+            raise NotAuthenticated("unknown_session")
+        now = self._clock.now()
+        if now - session.last_seen_at > self._idle or now - session.created_at > self._max_age:
+            await self._delete(id_hash)
+            raise NotAuthenticated("session_expired")
+        tokens = session.tokens
+        if tokens.access_expires_at <= now:
+            tokens = await self._refreshed(id_hash, session)
+        with _reaching_idp():
+            introspection = await self._idp.introspect(tokens.access_token)
+        # A subject other than the one that logged in, or none, is not this session.
+        if not introspection.active or introspection.sub != session.sub:
+            await self._delete(id_hash)
+            raise NotAuthenticated("inactive")
+        if self._patient_role not in introspection.roles:
+            # The row stays: the patient may be approved again, and logout must work.
+            raise NotApproved()
+        async with self._uow_factory() as uow:
+            await uow.web_sessions.touch(id_hash, now)
+            await uow.commit()
+        return WebIdentity(patient=PatientId(session.sub), csrf_token=session.csrf_token)
+
+    async def session_for_logout(self, session_id: str) -> StoredWebSession | None:
+        """The stored session, without any approval or expiry check (design §15.1)."""
+        return await self._load(_id_hash(session_id))
+
+    async def start_session(
+        self, tokens: Tokens, sub: str, replace_session_id: str | None
+    ) -> NewSession:
+        """A new session for a completed login; the session it replaces, if any, goes
+        first (ASVS 7.2.4)."""
+        session_id = secrets.token_urlsafe(32)
+        csrf_token = secrets.token_urlsafe(32)
+        now = self._clock.now()
+        async with self._uow_factory() as uow:
+            if replace_session_id is not None:
+                await uow.web_sessions.delete(_id_hash(replace_session_id))
+            await uow.web_sessions.add(
+                StoredWebSession(
+                    id_hash=_id_hash(session_id),
+                    sub=sub,
+                    tokens=tokens,
+                    csrf_token=csrf_token,
+                    created_at=now,
+                    last_seen_at=now,
+                )
+            )
+            await uow.commit()
+        return NewSession(session_id=session_id, csrf_token=csrf_token)
+
+    async def end_session(self, session_id: str) -> bool:
+        """End the provider's session as best effort, then delete the row regardless.
+
+        False when the provider did not end its session, so the caller can log it: a
+        misconfiguration must not look like a successful logout (ruling R9)."""
+        id_hash = _id_hash(session_id)
+        session = await self._load(id_hash)
+        if session is None:
+            return True
+        try:
+            await self._idp.end_session(session.tokens.refresh_token)
+        except IdentityProviderError:
+            return False
+        finally:
+            await self._delete(id_hash)
+        return True
+
+    @staticmethod
+    def verify_csrf(expected: str, given: str | None) -> None:
+        """Compare in constant time; CsrfMismatch when `given` is missing or differs."""
+        # "surrogatepass" encodes any str, so odd input is a mismatch and never an error.
+        if given is None or not hmac.compare_digest(
+            expected.encode(errors="surrogatepass"), given.encode(errors="surrogatepass")
+        ):
+            raise CsrfMismatch()
+
+    async def idp_ping(self) -> bool:
+        """Whether the identity provider answers, for readiness; never raises (ruling R1)."""
+        return await self._idp.ping()
+
+    async def purge_sessions(self) -> int:
+        """Delete the sessions past their idle or maximum age; the number deleted."""
+        now = self._clock.now()
+        async with self._uow_factory() as uow:
+            purged = await uow.web_sessions.purge(now - self._idle, now - self._max_age)
+            await uow.commit()
+        return purged
+
+    async def _refreshed(self, id_hash: str, session: StoredWebSession) -> Tokens:
+        """New tokens for a session whose access token has expired. A refresh is not
+        activity, so `last_seen_at` stays; only an approved request touches it."""
+        used = session.tokens.refresh_token
+        with _reaching_idp():
+            refreshed = await self._idp.refresh(used)
+        if refreshed is None:
+            current = await self._load(id_hash)
+            if current is not None and current.tokens.refresh_token != used:
+                # Another request refreshed first and, with rotation, used up the token.
+                return current.tokens
+            await self._delete(id_hash)
+            raise NotAuthenticated("inactive")
+        async with self._uow_factory() as uow:
+            await uow.web_sessions.update_tokens(id_hash, refreshed, session.last_seen_at)
+            await uow.commit()
+        return refreshed
+
+    async def _load(self, id_hash: str) -> StoredWebSession | None:
+        async with self._uow_factory() as uow:
+            return await uow.web_sessions.get(id_hash)
+
+    async def _delete(self, id_hash: str) -> None:
+        async with self._uow_factory() as uow:
+            await uow.web_sessions.delete(id_hash)
+            await uow.commit()

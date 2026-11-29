@@ -35,3 +35,59 @@ class QuestionnaireVersionConflict(Exception):
 
 class NoActiveQuestionnaire(Exception):
     """No questionnaire version has been activated yet."""
+
+
+# --- Accounts and security (phase 5 design §6, §7, §15.4). Messages are fixed English:
+# no sub, token or user name ever goes into one (requirements §9). ---
+
+
+class NotAuthenticated(Exception):
+    """No usable credentials. `reason` is one of `no_credentials`, `inactive`,
+    `unknown_session`, `session_expired` or `unknown_key`."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"not authenticated: {reason}")
+        self.reason = reason
+
+
+class NotApproved(Exception):
+    """The patient role is missing now: not yet approved, or revoked."""
+
+    def __init__(self) -> None:
+        super().__init__("the account is not approved")
+
+
+class CsrfMismatch(Exception):
+    """The request's CSRF token is missing or differs from the session's."""
+
+    def __init__(self) -> None:
+        super().__init__("the CSRF token does not match")
+
+
+class IdentityUnavailable(Exception):
+    """The identity provider could not be reached; authentication fails closed."""
+
+    def __init__(self) -> None:
+        super().__init__("the identity provider is unavailable")
+
+
+class RateLimited(Exception):
+    """Too many requests; `retry_after` is the seconds to wait."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"rate limited; retry after {retry_after} seconds")
+        self.retry_after = retry_after
+
+
+class ApiKeyLimitReached(Exception):
+    """The patient already holds the most API keys allowed."""
+
+    def __init__(self) -> None:
+        super().__init__("the API key limit is reached")
+
+
+class ApiKeyNotFound(Exception):
+    """The API key does not exist, or belongs to another patient."""
+
+    def __init__(self) -> None:
+        super().__init__("the API key does not exist")

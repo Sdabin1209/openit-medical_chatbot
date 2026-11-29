@@ -27,7 +27,10 @@ uv run lint-imports                             # layer dependency direction
 uv run openit-serve                             # run the app
 uv run openit-admin errors list                 # operator commands on the server
 uv run openit-admin db upgrade                  # apply migrations
+uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
 ```
+
+The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL` and `OPENIT_SESSION_SECRET` (`src/openit/interfaces/settings.py`).
 
 ## Data and path rules
 

@@ -22,12 +22,17 @@ from openit.domain.types import (
     QuestionnaireVersion,
     SessionState,
     SessionStatus,
+    StoredApiKey,
     StoredModelError,
     StoredSession,
     StoredTurn,
+    StoredWebSession,
+    Tokens,
 )
 
 __all__ = [
+    "test_contract_api_key_get_list_delete_all",
+    "test_contract_api_key_limit",
     "test_contract_clear_all_locks",
     "test_contract_delete_cascades",
     "test_contract_delete_refused_while_locked",
@@ -44,6 +49,8 @@ __all__ = [
     "test_contract_try_lock_refuses_other_owner_and_inactive",
     "test_contract_turns_ordered_and_seq_unique",
     "test_contract_uncommitted_changes_roll_back",
+    "test_contract_web_session_purge_by_idle_and_age",
+    "test_contract_web_session_roundtrip_touch_update_delete",
 ]
 
 T0 = datetime(2026, 11, 29, 9, 0, tzinfo=UTC)
@@ -596,3 +603,206 @@ async def test_contract_overlapping_units_keep_both_commits(
         assert [turn.seq for turn in await uow.turns.list_for(second.id)] == [1]
         assert await uow.questionnaires.get(version_id) is not None
         assert await uow.questionnaires.get(new_version_id) is not None
+
+
+# --- Web sessions and API keys (phase 5 design §5, §7, §15.10) ---
+
+SUB = "sub-1"
+OTHER_SUB = "sub-2"
+
+
+def _tokens(tag: str, expires_at: datetime = T0 + timedelta(minutes=5)) -> Tokens:
+    return Tokens(
+        access_token=f"access-{tag}",
+        refresh_token=f"refresh-{tag}",
+        id_token=f"id-{tag}",
+        access_expires_at=expires_at,
+    )
+
+
+def _web_session(
+    id_hash: str, created_at: datetime = T0, last_seen_at: datetime = T0
+) -> StoredWebSession:
+    return StoredWebSession(
+        id_hash=id_hash,
+        sub=SUB,
+        tokens=_tokens(id_hash),
+        csrf_token=f"csrf-{id_hash}",
+        created_at=created_at,
+        last_seen_at=last_seen_at,
+    )
+
+
+def _api_key(
+    number: int,
+    owner_sub: str = SUB,
+    created_at: datetime | None = None,
+    label: str = "label",
+) -> StoredApiKey:
+    # Distinct creation times by default: the port orders by them, so list tests need no ties.
+    if created_at is None:
+        created_at = T0 + timedelta(seconds=number)
+    return StoredApiKey(
+        client_id=f"key-{number}",
+        client_uuid=f"uuid-{number}",
+        owner_sub=owner_sub,
+        label=label,
+        created_at=created_at,
+    )
+
+
+async def _get_web_session(uow_factory: UnitOfWorkFactory, id_hash: str) -> StoredWebSession | None:
+    async with uow_factory() as uow:
+        return await uow.web_sessions.get(id_hash)
+
+
+@pytest.mark.asyncio
+async def test_contract_web_session_roundtrip_touch_update_delete(
+    uow_factory: UnitOfWorkFactory,
+) -> None:
+    stored = _web_session("a" * 64)
+    async with uow_factory() as uow:
+        await uow.web_sessions.add(stored)
+        await uow.commit()
+    assert await _get_web_session(uow_factory, stored.id_hash) == stored
+    assert await _get_web_session(uow_factory, "b" * 64) is None
+
+    touched_at = T0 + timedelta(minutes=1)
+    async with uow_factory() as uow:
+        await uow.web_sessions.touch(stored.id_hash, touched_at)
+        await uow.commit()
+    touched = await _get_web_session(uow_factory, stored.id_hash)
+    assert touched == stored.model_copy(update={"last_seen_at": touched_at})
+
+    # A new token set comes with activity, so it moves `last_seen_at` too.
+    refreshed_at = T0 + timedelta(minutes=6)
+    new_tokens = Tokens(
+        access_token="access-new",
+        refresh_token="refresh-new",
+        id_token=None,
+        access_expires_at=T0 + timedelta(minutes=11),
+    )
+    async with uow_factory() as uow:
+        await uow.web_sessions.update_tokens(stored.id_hash, new_tokens, refreshed_at)
+        await uow.commit()
+    updated = await _get_web_session(uow_factory, stored.id_hash)
+    assert updated == stored.model_copy(update={"tokens": new_tokens, "last_seen_at": refreshed_at})
+
+    # Writes to an unknown session do nothing; uncommitted writes roll back.
+    async with uow_factory() as uow:
+        await uow.web_sessions.touch("b" * 64, refreshed_at)
+        await uow.web_sessions.update_tokens("b" * 64, new_tokens, refreshed_at)
+        await uow.commit()
+    assert await _get_web_session(uow_factory, "b" * 64) is None
+    async with uow_factory() as uow:
+        await uow.web_sessions.touch(stored.id_hash, T0 + timedelta(hours=1))
+        assert await uow.web_sessions.delete(stored.id_hash)
+    assert await _get_web_session(uow_factory, stored.id_hash) == updated
+
+    async with uow_factory() as uow:
+        assert await uow.web_sessions.delete(stored.id_hash)
+        assert not await uow.web_sessions.delete(stored.id_hash)
+        await uow.commit()
+    assert await _get_web_session(uow_factory, stored.id_hash) is None
+
+
+@pytest.mark.asyncio
+async def test_contract_web_session_purge_by_idle_and_age(
+    uow_factory: UnitOfWorkFactory,
+) -> None:
+    idle_before = T0 + timedelta(hours=2)
+    created_before = T0 + timedelta(hours=1)
+    fresh = _web_session(
+        "fresh",
+        created_at=T0 + timedelta(hours=1, minutes=30),
+        last_seen_at=T0 + timedelta(hours=3),
+    )
+    # Both limits are strict: a row exactly at them stays.
+    at_limits = _web_session("at-limits", created_at=created_before, last_seen_at=idle_before)
+    idle = _web_session(
+        "idle",
+        created_at=T0 + timedelta(hours=1, minutes=30),
+        last_seen_at=idle_before - timedelta(seconds=1),
+    )
+    old = _web_session(
+        "old",
+        created_at=created_before - timedelta(seconds=1),
+        last_seen_at=T0 + timedelta(hours=3),
+    )
+    async with uow_factory() as uow:
+        for stored in (fresh, at_limits, idle, old):
+            await uow.web_sessions.add(stored)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert await uow.web_sessions.purge(idle_before, created_before) == 2
+        await uow.commit()
+
+    for kept in (fresh, at_limits):
+        assert await _get_web_session(uow_factory, kept.id_hash) == kept
+    for gone in (idle, old):
+        assert await _get_web_session(uow_factory, gone.id_hash) is None
+    async with uow_factory() as uow:
+        assert await uow.web_sessions.purge(idle_before, created_before) == 0
+
+
+@pytest.mark.asyncio
+async def test_contract_api_key_limit(uow_factory: UnitOfWorkFactory) -> None:
+    async with uow_factory() as uow:
+        assert await uow.api_keys.add_if_under_limit(_api_key(1), 2)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        # This unit's own pending add counts toward the limit.
+        assert await uow.api_keys.add_if_under_limit(_api_key(2), 2)
+        assert not await uow.api_keys.add_if_under_limit(_api_key(3), 2)
+        # Another owner is counted apart.
+        assert await uow.api_keys.add_if_under_limit(_api_key(4, OTHER_SUB), 2)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert not await uow.api_keys.add_if_under_limit(_api_key(5), 2)
+        assert await uow.api_keys.get("key-3") is None
+        assert await uow.api_keys.get("key-5") is None
+        assert [key.client_id for key in await uow.api_keys.list_for(SUB)] == ["key-1", "key-2"]
+        # A deleted key frees its place.
+        assert await uow.api_keys.delete("key-1")
+        assert await uow.api_keys.add_if_under_limit(_api_key(6), 2)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert [key.client_id for key in await uow.api_keys.list_for(SUB)] == ["key-2", "key-6"]
+
+
+@pytest.mark.asyncio
+async def test_contract_api_key_get_list_delete_all(uow_factory: UnitOfWorkFactory) -> None:
+    later = _api_key(1, created_at=T0 + timedelta(minutes=2), label="later")
+    earlier = _api_key(2, created_at=T0 + timedelta(minutes=1), label="earlier")
+    other = _api_key(3, OTHER_SUB, created_at=T0)
+    async with uow_factory() as uow:
+        for key in (later, earlier, other):
+            assert await uow.api_keys.add_if_under_limit(key, 5)
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert await uow.api_keys.get(later.client_id) == later
+        assert await uow.api_keys.get("key-unknown") is None
+        assert await uow.api_keys.list_for(SUB) == [earlier, later]
+        assert await uow.api_keys.list_for(OTHER_SUB) == [other]
+        assert await uow.api_keys.list_for("sub-unknown") == []
+        everything = await uow.api_keys.all()
+        assert sorted(everything, key=lambda key: key.client_id) == [later, earlier, other]
+
+    async with uow_factory() as uow:
+        assert await uow.api_keys.delete(earlier.client_id)
+        assert not await uow.api_keys.delete(earlier.client_id)
+        assert not await uow.api_keys.delete("key-unknown")
+        # Not committed yet: other units still see the key.
+        async with uow_factory() as reader:
+            assert await reader.api_keys.get(earlier.client_id) == earlier
+        await uow.commit()
+
+    async with uow_factory() as uow:
+        assert await uow.api_keys.get(earlier.client_id) is None
+        assert await uow.api_keys.list_for(SUB) == [later]
+        assert sorted(await uow.api_keys.all(), key=lambda key: key.client_id) == [later, other]
