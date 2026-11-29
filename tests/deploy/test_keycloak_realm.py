@@ -631,6 +631,57 @@ def test_password_change_goes_through_after_the_password(keycloak: KeycloakRealm
     keycloak.user_token(username, new_password)
 
 
+def test_temporary_password_is_changed_during_the_login(keycloak: KeycloakRealm) -> None:
+    """Q42, Q85, ASVS 6.4.1: the forced change of the browser flow can be finished, and
+    the login goes on to a code. `UPDATE_PASSWORD`'s max_auth_age 0 does not send it back
+    to the password, however long the form takes."""
+    username = _name("temporary")
+    user_id = keycloak.make_user(username, PASSWORD)
+    temporary, chosen = "temporary-password-for-you", "another fifteen letters"
+    keycloak.admin.set_user_password(user_id, temporary, temporary=True)
+    _, challenge = pkce_pair()
+
+    with FormBrowser(keycloak.url) as browser:
+        asked = _browser_login(keycloak, browser, username, temporary, challenge)
+        assert callback_code(asked) is None
+        _age_the_login()
+        sent = browser.submit(
+            asked,
+            "kc-passwd-update-form",
+            {"password-new": chosen, "password-confirm": chosen},
+        )
+        landed = browser.settle(sent)
+
+    assert callback_code(landed) is not None, landed.text
+    keycloak.user_token(username, chosen)
+    _refusal(partial(keycloak.user_token, username, temporary))
+
+
+def test_first_admin_finishes_the_totp_setup(keycloak: KeycloakRealm) -> None:
+    """Q59, Q83: an admin without OTP can finish the setup the login forces, and the
+    login goes on to a code."""
+    username = _name("first-admin")
+    user_id = keycloak.make_user(username, PASSWORD, groups=(ADMIN_GROUP,))
+    _, challenge = pkce_pair()
+
+    with FormBrowser(keycloak.url) as browser:
+        asked = _browser_login(keycloak, browser, username, PASSWORD, challenge)
+        assert callback_code(asked) is None
+        hidden = page_forms(asked.text).hidden["kc-totp-settings-form"]
+        # The page's secret is the HMAC key itself; an app shows it in base32.
+        secret = base64.b32encode(hidden["totpSecret"].encode()).decode("ascii")
+        _age_the_login()
+        sent = browser.submit(
+            asked,
+            "kc-totp-settings-form",
+            {**hidden, "totp": totp(secret), "userLabel": "phone"},
+        )
+        landed = browser.settle(sent)
+
+    assert callback_code(landed) is not None, landed.text
+    assert "otp" in {c["type"] for c in keycloak.admin.get_credentials(user_id)}
+
+
 def test_removing_a_credential_asks_for_the_password_again(keycloak: KeycloakRealm) -> None:
     """ASVS 6.2.3, 7.5.1."""
     username, otp_secret = _name("remover"), new_otp_secret()

@@ -7,7 +7,7 @@ ASVS 5.0.0 6.3.3(L2) 원문은 다음과 같다.
 요구사항은 OTP를 원하는 사람만 쓰게 한다(Q16). 그래서 환자는 비밀번호 하나로도 들어올 수 있고, 이 요구를 완화한다. 원문의 마지막 문장이 요구하는 근거와 보완 통제를 여기에 남긴다(요구사항 §10, Q71).
 
 - **환자:** OTP는 선택이다(Q16). 계정 화면에서 켠 사람에게는 로그인할 때 묻는다.
-- **관리자:** OTP가 필수다(Q83). `deploy/keycloak/openit-realm.json`의 조건부 브라우저 흐름 `openit browser`가 `realm-management.manage-users` 역할을 가진 사용자에게 OTP를 요구하고, 설정이 없으면 먼저 설정하게 한다(`openit browser admin OTP`). password grant 흐름 `openit direct grant`에도 같은 조건을 두었고, password grant를 여는 client는 없다(`admin-cli`도 끔). 시험: `tests/deploy/test_keycloak_realm.py`의 `test_admin_needs_totp_setup`, `test_admin_with_otp_finishes_login_after_the_code`.
+- **관리자:** OTP가 필수다(Q83). `deploy/keycloak/openit-realm.json`의 조건부 브라우저 흐름 `openit browser`가 `realm-management.manage-users` 역할을 가진 사용자에게 OTP를 요구하고, 설정이 없으면 먼저 설정하게 한다(`openit browser admin OTP`). password grant 흐름 `openit direct grant`에도 같은 조건을 두었고, password grant를 여는 client는 없다(`admin-cli`도 끔). 시험: `tests/deploy/test_keycloak_realm.py`의 `test_admin_needs_totp_setup`, `test_first_admin_finishes_the_totp_setup`, `test_admin_with_otp_finishes_login_after_the_code`.
 
 ## 근거
 

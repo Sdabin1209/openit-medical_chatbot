@@ -251,6 +251,8 @@ class _Forms(HTMLParser):
         super().__init__()
         self.actions: dict[str, str] = {}
         self.inputs: dict[str, list[str]] = {}
+        # The hidden inputs' values, which a browser sends back with the form.
+        self.hidden: dict[str, dict[str, str]] = {}
         self._current: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -259,8 +261,11 @@ class _Forms(HTMLParser):
             self._current = values.get("id") or ""
             self.actions[self._current] = values.get("action") or ""
             self.inputs[self._current] = []
+            self.hidden[self._current] = {}
         elif tag == "input" and self._current is not None and values.get("name"):
             self.inputs[self._current].append(values["name"] or "")
+            if values.get("type") == "hidden":
+                self.hidden[self._current][values["name"] or ""] = values.get("value") or ""
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "form":

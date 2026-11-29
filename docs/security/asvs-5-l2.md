@@ -221,7 +221,7 @@
 | 6.3.2 | L1 | 기본 계정(root, admin, sa 등) 없음 또는 비활성 | B | Keycloak 설정 | 7단계 몫 | 넘김: master realm의 bootstrap admin은 설치 때 생기므로 삭제는 7단계 설치 절차다. openit realm의 사용자는 `openit-backend` 서비스 계정뿐이다(`deploy/keycloak/openit-realm.json`). |
 | 6.3.3 | L2 | 다중 인증 또는 단일 인증 수단 조합 필수(L3는 하드웨어 요소) | B | Keycloak 설정 | 예외 | 환자 OTP는 선택(Q16, Q71). 근거와 보완 통제는 [ADR 0010](../adr/0010-asvs-6-3-3-optional-otp.md). |
 | 6.3.4 | L2 | 다중 인증 경로에 문서에 없는 경로가 없고 강도 일관 | A5 | 앱 5단계 | 7단계 몫 | 넘김: 문서에 없는 경로는 없다(부록 D). 앱에는 자체 로그인이 없고, realm 파일의 어느 client도 password grant를 열지 않으며(`deploy/test_keycloak_realm::test_admin_needs_totp_setup`), `account` client는 로그인을 받지 않는다(`deploy/test_keycloak_realm::test_account_client_cannot_start_a_login` (통합)). 강도가 같지 않은 곳 둘은 7단계의 절차가 닫는다: 관리자 권한을 받기 전의 SSO 세션은 OTP 없이 관리 화면에 들어가고(ADR 0010 남은 위험 2), master realm의 bootstrap 관리자에는 MFA가 없다(설치 때 지움). API 키는 기계 자격 증명이라 OTP가 적용되지 않는다(부록 D). (판정 R24) |
-| 6.4.1 | L1 | 시스템이 만든 초기 비밀번호는 무작위, 정책 준수, 짧은 시간 또는 첫 사용 뒤 만료 | B | Keycloak 설정 | 예외 | 임시 비밀번호는 관리자가 정하고(Q42) 다음 로그인 때 반드시 바꾼다(`deploy/test_keycloak_realm::test_admin_can_grant_revoke_unlock_and_set_temporary_password`, 통합). 만료 시각은 없다. 남은 위험은 ADR 0010(Q85). 무작위 값과 직접 전달은 7단계 운영 절차. |
+| 6.4.1 | L1 | 시스템이 만든 초기 비밀번호는 무작위, 정책 준수, 짧은 시간 또는 첫 사용 뒤 만료 | B | Keycloak 설정 | 예외 | 임시 비밀번호는 관리자가 정하고(Q42) 다음 로그인 때 반드시 바꾼다(`deploy/test_keycloak_realm::test_admin_can_grant_revoke_unlock_and_set_temporary_password`, `deploy/test_keycloak_realm::test_temporary_password_is_changed_during_the_login`, 통합). 만료 시각은 없다. 남은 위험은 ADR 0010(Q85). 무작위 값과 직접 전달은 7단계 운영 절차. |
 | 6.4.2 | L1 | 비밀번호 힌트, 지식 기반 질문 없음 | B | Keycloak 설정 | 충족 | Keycloak에는 비밀번호 힌트와 지식 질문이 없다. 가입 화면은 아이디와 비밀번호만 받는다(`deploy/test_keycloak_realm::test_username_password_signup_can_log_in`, 통합). |
 | 6.4.3 | L2 | 분실 비밀번호 재설정이 MFA를 우회하지 않음 | B | Keycloak 설정 | 충족 | `deploy/keycloak/openit-realm.json`의 `resetPasswordAllowed` false. 임시 비밀번호로 들어와도 OTP를 설정한 사람에게는 OTP를 먼저 묻는다(실측 K6, 흐름 `openit browser optional OTP`). |
 | 6.4.4 | L2 | MFA 요소 분실 시 등록 때와 같은 수준의 신원 확인 | B | Keycloak 설정 | 7단계 몫 | 넘김: OTP를 잃은 사람의 OTP를 지우기 전에 본인을 확인하는 것은 사람이 하는 운영 절차라 7단계 운영 문서에 둔다. |
@@ -504,7 +504,7 @@
 | 웹 로그인(`openit-web`, 코드 + PKCE, `prompt=login`, `auth_time` 확인) | 비밀번호, OTP를 설정했으면 OTP | 비밀번호 정책, 계정 잠금. 속도 제한은 없다(부록 B) |
 | Keycloak 계정 화면(`account-console`) | 위와 같은 브라우저 흐름. SSO 세션이 있으면 다시 묻지 않는다 | 비밀번호·OTP 변경과 삭제는 다시 인증(`max_auth_age=0`). 내장 `account` client는 로그인을 받지 않는다 |
 | Keycloak 계정 REST API(계정 화면의 토큰) | 위 토큰 | 비밀번호는 바꾸지 못한다. OTP 삭제는 재인증 없이 된다(7.5.1, 7단계에서 프록시가 막음) |
-| Keycloak 관리 화면(`security-admin-console`) | 비밀번호 + OTP 필수(Q83) | 흐름 `openit browser admin OTP`. 남은 틈은 ADR 0010 |
+| Keycloak 관리 화면(`security-admin-console`) | 비밀번호 + OTP 필수(Q83) | 흐름 `openit browser admin OTP`(OTP가 없으면 로그인 중에 설정: `deploy/test_keycloak_realm::test_first_admin_finishes_the_totp_setup`). 남은 틈은 ADR 0010 |
 | API 키(키마다 client, client credentials) | Keycloak이 만든 client secret(실측 86자) | 발급·폐기는 웹 세션만. 토큰 5분, 범위는 audience 하나, 요청마다 주인의 승인 확인. 환자의 OTP는 적용되지 않는다(기계 자격 증명). 비밀번호를 바꿔도 남는다(ADR 0010) |
 | 앱 backend(`openit-backend`, client credentials) | client secret | 서비스 계정 권한만(introspection, Admin REST) |
 | master realm 관리자(bootstrap) | Keycloak 기본 | Q83 밖이다. 7단계에서 첫 관리자를 만든 뒤 지운다 |
