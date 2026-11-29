@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +31,24 @@ class AppSettings(DatabaseSettings):
     first_token_budget_seconds: float = 20.0
     turn_concurrency: int = 1
     stale_lock_seconds: float = 300.0
+    # Accounts and security (phase 5 design §15.5). Secrets are SecretStr, so a repr or a
+    # validation error never shows them.
+    # The browser's Keycloak address, which `iss` is based on, and the one the server calls.
+    keycloak_public_url: str
+    keycloak_internal_url: str
+    keycloak_realm: str = "openit"
+    web_client_id: str = "openit-web"
+    web_client_secret: SecretStr
+    backend_client_id: str = "openit-backend"
+    backend_client_secret: SecretStr
+    # The app's own public address; the login redirect URI is this plus /auth/callback.
+    public_base_url: str
+    session_secret: SecretStr
+    session_idle_minutes: int = 30
+    session_max_hours: int = 12
+    expose_api_docs: bool = False
+    forwarded_allow_ips: str = "127.0.0.1"
+    patient_role: str = "patient"
 
 
 def problem_lines(error: ValidationError) -> list[str]:

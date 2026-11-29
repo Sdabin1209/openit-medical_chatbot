@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import Header
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
@@ -50,6 +51,9 @@ FIRST_ANSWER = next_turn(
     "Q1.D01", *(answered(field.key, False) for field in NATIONAL.item("Q1.D01").fields)
 )
 BROKEN_JSON = "{not json"
+# The patient dependency is swapped, so the identity provider is never reached:
+# nothing listens on port 1.
+UNREACHED_IDP = "http://127.0.0.1:1"
 
 
 async def _patient(x_test_patient: str = Header(default=PATIENT)) -> PatientId:
@@ -108,6 +112,12 @@ def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> App
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=models.a.base_url,
         vllm_b_url=models.b.base_url,
+        keycloak_public_url=UNREACHED_IDP,
+        keycloak_internal_url=UNREACHED_IDP,
+        web_client_secret=SecretStr("test-web-secret"),
+        backend_client_secret=SecretStr("test-backend-secret"),
+        public_base_url="http://test",
+        session_secret=SecretStr("test-session-secret"),
     )
 
 

@@ -170,6 +170,10 @@ class AuthService:
         if given is None or not hmac.compare_digest(expected.encode(), given.encode()):
             raise CsrfMismatch()
 
+    async def idp_ping(self) -> bool:
+        """Whether the identity provider answers, for readiness; never raises (ruling R1)."""
+        return await self._idp.ping()
+
     async def purge_sessions(self) -> int:
         """Delete the sessions past their idle or maximum age; the number deleted."""
         now = self._clock.now()

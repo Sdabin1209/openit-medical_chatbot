@@ -56,6 +56,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **override: s
         "OPENIT_PROMPTS_DIR": str(tmp_path),
         "OPENIT_VLLM_A_URL": "http://a",
         "OPENIT_VLLM_B_URL": "http://b",
+        "OPENIT_KEYCLOAK_PUBLIC_URL": "https://login.example.test",
+        "OPENIT_KEYCLOAK_INTERNAL_URL": "http://keycloak:8080",
+        "OPENIT_WEB_CLIENT_SECRET": "web-secret",
+        "OPENIT_BACKEND_CLIENT_SECRET": "backend-secret",
+        "OPENIT_PUBLIC_BASE_URL": "https://openit.example.test",
+        "OPENIT_SESSION_SECRET": "session-secret",
         **override,
     }
     for name in [n for n in os.environ if n.startswith("OPENIT_")]:

@@ -5,6 +5,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Final
 
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from openit.adapters.clock import SystemClock
 from openit.adapters.db.migrate import is_at_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.keycloak.provider import KeycloakIdentityProvider
 from openit.adapters.llm.a_schema import build_a_schema
 from openit.adapters.llm.counselor import VllmCounselor
 from openit.adapters.llm.interpreter import VllmInterpreter
@@ -25,6 +27,8 @@ from openit.adapters.llm.timed_counselor import TimedCounselor
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.adapters.queue.local import LocalTurnSlots
+from openit.application.api_keys import ApiKeyService
+from openit.application.auth import AuthService, WebIdentity
 from openit.application.errors import QuestionnaireVersionConflict
 from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
@@ -32,7 +36,8 @@ from openit.application.sessions import SessionService
 from openit.application.turns import TurnService
 from openit.domain.ports import Ports
 from openit.domain.types import PatientId, QuestionnaireContent
-from openit.interfaces.api.auth import current_patient
+from openit.interfaces.api.auth import api_patient, web_patient
+from openit.interfaces.api.cache_control import NoStoreMiddleware
 from openit.interfaces.api.health import router as health_router
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.request_id import RequestIdMiddleware
@@ -89,15 +94,28 @@ def create_api(
     services: Services | None = None,
     *,
     patient_dependency: Callable[..., Awaitable[PatientId]] | None = None,
+    web_identity_dependency: Callable[..., Awaitable[WebIdentity]] | None = None,
     lifespan: Lifespan | None = None,
+    expose_api_docs: bool = False,
 ) -> FastAPI:
-    """Build the app. Without `services`, the lifespan must set `app.state.services`."""
-    app = FastAPI(lifespan=logging_lifespan(lifespan))
+    """Build the app. Without `services`, the lifespan must set `app.state.services`.
+
+    The two dependency arguments replace the credential checks, for tests only. The API
+    docs are served only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
+    app = FastAPI(
+        lifespan=logging_lifespan(lifespan),
+        docs_url="/docs" if expose_api_docs else None,
+        redoc_url="/redoc" if expose_api_docs else None,
+        openapi_url="/openapi.json" if expose_api_docs else None,
+    )
     if services is not None:
         app.state.services = services
     if patient_dependency is not None:
-        app.dependency_overrides[current_patient] = patient_dependency
+        app.dependency_overrides[api_patient] = patient_dependency
+    if web_identity_dependency is not None:
+        app.dependency_overrides[web_patient] = web_identity_dependency
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(NoStoreMiddleware)
     register_problem_handlers(app)
     app.include_router(health_router)
     app.include_router(sessions_router)
@@ -223,6 +241,15 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
 
     http = httpx.AsyncClient(timeout=_HEALTH_TIMEOUT_SECONDS)
     stack.push_async_callback(http.aclose)
+    idp = KeycloakIdentityProvider(
+        settings.keycloak_internal_url,
+        settings.keycloak_realm,
+        settings.web_client_id,
+        settings.web_client_secret.get_secret_value(),
+        settings.backend_client_id,
+        settings.backend_client_secret.get_secret_value(),
+    )
+    stack.push_async_callback(idp.close)
     app.state.services = Services(
         sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
         turns=TurnService(
@@ -233,6 +260,15 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
             first_token_budget=settings.first_token_budget_seconds,
             stale_lock_seconds=settings.stale_lock_seconds,
         ),
+        auth=AuthService(
+            uow_factory,
+            idp,
+            clock,
+            patient_role=settings.patient_role,
+            idle=timedelta(minutes=settings.session_idle_minutes),
+            max_age=timedelta(hours=settings.session_max_hours),
+        ),
+        api_keys=ApiKeyService(uow_factory, idp, clock),
         readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
     )
 
@@ -268,7 +304,11 @@ def create_app(
                 raise
             yield
 
-    return create_api(patient_dependency=patient_dependency, lifespan=lifespan)
+    return create_api(
+        patient_dependency=patient_dependency,
+        lifespan=lifespan,
+        expose_api_docs=settings.expose_api_docs,
+    )
 
 
 def create_app_from_env() -> FastAPI:

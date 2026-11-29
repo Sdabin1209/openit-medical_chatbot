@@ -16,6 +16,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
@@ -43,6 +44,8 @@ ROOT = Path(__file__).resolve().parents[3]
 QUESTIONNAIRE_DIR = ROOT / "questionnaires" / "national-health-screening"
 PROMPTS_DIR = ROOT / "model-prompts" / "national-health-screening-1118"
 LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
+# Nothing listens on port 1, so the identity provider is down in these tests.
+UNREACHED_IDP = "http://127.0.0.1:1"
 
 
 def test_vllm_health_url_strips_v1() -> None:
@@ -59,6 +62,12 @@ def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> Ap
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=a.base_url,
         vllm_b_url=b.base_url,
+        keycloak_public_url=UNREACHED_IDP,
+        keycloak_internal_url=UNREACHED_IDP,
+        web_client_secret=SecretStr("test-web-secret"),
+        backend_client_secret=SecretStr("test-backend-secret"),
+        public_base_url="http://test",
+        session_secret=SecretStr("test-session-secret"),
     )
 
 
@@ -213,7 +222,12 @@ async def test_readyz_reports_vllm_down(postgres_url: str) -> None:
             response = await client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": True, "vllm_a": True, "vllm_b": False}
+    assert response.json()["checks"] == {
+        "database": True,
+        "vllm_a": True,
+        "vllm_b": False,
+        "keycloak": False,
+    }
 
 
 class _HangingEngine:
@@ -248,6 +262,12 @@ def _offline_settings() -> AppSettings:
         prompts_dir=PROMPTS_DIR,
         vllm_a_url="http://127.0.0.1:1/v1",
         vllm_b_url="http://127.0.0.1:1/v1",
+        keycloak_public_url=UNREACHED_IDP,
+        keycloak_internal_url=UNREACHED_IDP,
+        web_client_secret=SecretStr("test-web-secret"),
+        backend_client_secret=SecretStr("test-backend-secret"),
+        public_base_url="http://test",
+        session_secret=SecretStr("test-session-secret"),
     )
 
 

@@ -6,6 +6,8 @@ from typing import cast
 
 from fastapi import Request
 
+from openit.application.api_keys import ApiKeyService
+from openit.application.auth import AuthService
 from openit.application.sessions import SessionService
 from openit.application.turns import TurnService
 
@@ -14,6 +16,8 @@ from openit.application.turns import TurnService
 class Services:
     sessions: SessionService
     turns: TurnService
+    auth: AuthService
+    api_keys: ApiKeyService
     readiness: Callable[[], Awaitable[dict[str, bool]]]
 
 

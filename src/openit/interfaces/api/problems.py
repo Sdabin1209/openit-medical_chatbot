@@ -9,16 +9,22 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from openit.application.errors import (
+    CsrfMismatch,
+    IdentityUnavailable,
     InvalidUtterance,
     NoActiveQuestionnaire,
+    NotApproved,
+    NotAuthenticated,
     QuestionnaireVersionConflict,
+    RateLimited,
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
 )
-from openit.interfaces.api.auth import Unauthenticated
+from openit.interfaces.api.auth import SESSION_COOKIE
 
 log = structlog.get_logger("openit.api")
+_auth_log = logging.getLogger(__name__)
 
 
 def problem(status: int, title: str, detail: str) -> JSONResponse:
@@ -29,9 +35,46 @@ def problem(status: int, title: str, detail: str) -> JSONResponse:
     )
 
 
-async def _unauthenticated(_request: Request, _exc: Exception) -> JSONResponse:
-    response = problem(401, "인증 필요", "로그인이 필요합니다.")
+def _auth_failure(kind: str) -> None:
+    """One line per failure, naming its kind only: never a sub, token or cookie (design §9)."""
+    _auth_log.warning("authentication failed", extra={"error_kind": f"auth:{kind}"})
+
+
+async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, NotAuthenticated)
+    _auth_failure(exc.reason)
+    response = problem(401, "로그인이 필요함", "로그인이 필요합니다.")
     response.headers["WWW-Authenticate"] = "Bearer"
+    # A stale or unknown session cookie goes too (design §15.18).
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    return response
+
+
+async def _not_approved(_request: Request, _exc: Exception) -> JSONResponse:
+    # Pending approval and revoked look the same: the account's state is not told.
+    _auth_failure("not_approved")
+    return problem(403, "승인되지 않음", "이 기능을 쓸 권한이 없습니다.")
+
+
+async def _csrf_mismatch(_request: Request, _exc: Exception) -> JSONResponse:
+    _auth_failure("csrf")
+    return problem(
+        403, "승인되지 않음", "요청을 확인할 수 없습니다. 화면을 새로 고친 뒤 다시 시도하세요."
+    )
+
+
+async def _identity_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
+    _auth_failure("idp_unavailable")
+    return problem(
+        503, "인증 서버 응답 없음", "인증 서버가 응답하지 않습니다. 잠시 후 다시 시도하세요."
+    )
+
+
+async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RateLimited)
+    _auth_failure("rate_limited")
+    response = problem(429, "요청이 너무 많음", "잠시 후 다시 시도하세요.")
+    response.headers["Retry-After"] = str(exc.retry_after)
     return response
 
 
@@ -86,7 +129,11 @@ async def _internal(_request: Request, exc: Exception) -> JSONResponse:
 
 
 def register_problem_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(Unauthenticated, _unauthenticated)
+    app.add_exception_handler(NotAuthenticated, _not_authenticated)
+    app.add_exception_handler(NotApproved, _not_approved)
+    app.add_exception_handler(CsrfMismatch, _csrf_mismatch)
+    app.add_exception_handler(IdentityUnavailable, _identity_unavailable)
+    app.add_exception_handler(RateLimited, _rate_limited)
     app.add_exception_handler(SessionNotFound, _not_found)
     app.add_exception_handler(SessionBusy, _busy)
     app.add_exception_handler(SessionNotActive, _not_active)
