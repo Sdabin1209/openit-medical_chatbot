@@ -9,7 +9,11 @@ import { KeysPage } from "./KeysPage";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function show(list: ReturnType<typeof key>[], extra?: (call: Call) => Response | undefined) {
+function show(
+  list: ReturnType<typeof key>[],
+  extra?: (call: Call) => Response | undefined,
+  path = "/keys",
+) {
   const calls = fakeFetch((call) => {
     const own = extra?.(call);
     if (own) return own;
@@ -21,7 +25,7 @@ function show(list: ReturnType<typeof key>[], extra?: (call: Call) => Response |
       { path: "/keys", element: <KeysPage /> },
       { path: "/", element: <p>목록 화면</p> },
     ],
-    { initialEntries: ["/keys"] },
+    { initialEntries: [path] },
   );
   const view = render(
     <SessionContext.Provider value={{ csrf: "tok", accountUrl: "https://kc.example/account" }}>
@@ -182,7 +186,57 @@ describe("KeysPage", () => {
       call.method === "POST" ? problem(403, "/problems/reauthentication-required") : undefined,
     );
     await issue("내 키");
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("/auth/login?next=/keys"));
+    // The way back carries a flag, and nothing of the name.
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/auth/login?next=%2Fkeys%3Fagain%3D1"));
+  });
+
+  it("says after the new login why it was asked for, and to press issue again", async () => {
+    show([], issueOk, "/keys?again=1");
+    const box = await screen.findByRole("textbox", { name: /이름/ });
+    const why = screen.getByText(/다시 로그인했습니다/);
+    expect(why).toHaveTextContent("「키 발급」을 다시 눌러 주세요");
+    expect(box).toHaveFocus();
+    expect(box).toHaveAccessibleDescription(why.textContent!);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    expect(screen.queryByText(/다시 로그인했습니다/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing of a new login otherwise", async () => {
+    show([]);
+    await screen.findByText("발급한 키가 없습니다.");
+    expect(screen.queryByText(/다시 로그인했습니다/)).not.toBeInTheDocument();
+  });
+
+  // The key may have been made although its answer was lost: it has to be seen to be revoked.
+  it.each([
+    ["the answer is lost", () => Promise.reject(new TypeError("network")) as unknown as Response],
+    ["the server fails", () => problem(500, "about:blank")],
+    ["the limit is reached", () => problem(409, "/problems/api-key-limit")],
+  ])("reads the list again when %s", async (_, failure) => {
+    let made = false;
+    show([], (call) => {
+      if (call.method === "POST") {
+        made = true;
+        return failure();
+      }
+      return made ? json([key("key-lost", "내 키")]) : undefined;
+    });
+    await issue("내 키");
+    expect(await screen.findByText("key-lost")).toBeVisible();
+    expect(screen.getByRole("alert")).toBeVisible();
+  });
+
+  it("keeps the list it had when it cannot be read again", async () => {
+    let failed = false;
+    show([key("k1", "첫 키")], (call) => {
+      if (call.method === "POST") failed = true;
+      return failed ? problem(500, "about:blank") : undefined;
+    });
+    await screen.findAllByRole("listitem");
+    await issue("내 키");
+    expect(await screen.findByRole("alert")).toHaveTextContent("키를 만들지 못했습니다");
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("tells that keys stay after a password change, and how to cut off a device after removing OTP", async () => {

@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { useSearchParams } from "react-router";
 import { ApiProblem, api } from "../api/client";
 import type { ApiKeyView, IssuedKey } from "../api/types";
 import { useSession } from "../auth";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { PageTitle } from "../PageTitle";
+import { loginHref } from "./loginLink";
 import { kst } from "../time";
 import "./pages.css";
 
 const KEY_LIMIT = "/problems/api-key-limit";
 const REAUTHENTICATION = "/problems/reauthentication-required";
 const MAX_LABEL = 64;
+/** Marks the way back from the login asked for before a key is issued. */
+const AGAIN = "again";
 
 type Load = { kind: "loading" } | { kind: "ready"; keys: ApiKeyView[] } | { kind: "failed" };
 
@@ -45,6 +49,9 @@ export function KeysPage() {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const secretHeading = useRef<HTMLHeadingElement>(null);
   const labelBox = useRef<HTMLInputElement>(null);
+  const [params] = useSearchParams();
+  /** True until a key is issued, after the login that issuing asked for. */
+  const [returned, setReturned] = useState(() => params.has(AGAIN));
 
   useEffect(() => {
     let current = true;
@@ -55,6 +62,11 @@ export function KeysPage() {
       current = false;
     };
   }, []);
+
+  // The patient came back to press "issue" again: the name box says why.
+  useEffect(() => {
+    if (params.has(AGAIN)) labelBox.current?.focus();
+  }, [params]);
 
   useEffect(() => {
     if (removed > 0) listHeading.current?.focus();
@@ -93,19 +105,34 @@ export function KeysPage() {
       setSecret({ clientId: view.client_id, label: view.label, secret: value });
       setCopied(null);
       setLabel("");
+      setReturned(false);
       setLoad((was) => (was.kind === "ready" ? { kind: "ready", keys: [...was.keys, view] } : was));
     } catch (error) {
       if (error instanceof ApiProblem && error.type === REAUTHENTICATION) {
-        window.location.assign("/auth/login?next=/keys");
+        // The name is not carried: it would end up in addresses and their logs.
+        window.location.assign(loginHref(`/keys?${AGAIN}=1`));
         return;
       }
       if (error instanceof ApiProblem && error.type === KEY_LIMIT) {
         setProblem("키를 더 만들 수 없습니다. 쓰지 않는 키를 폐기한 뒤에 다시 시도해 주세요.");
       } else {
-        setProblem("키를 만들지 못했습니다. 잠시 뒤에 다시 시도해 주세요.");
+        setProblem(
+          "키를 만들지 못했습니다. 아래 목록에 방금 적은 이름의 키가 있으면 비밀값을 받지 못한 것이니 폐기해 주세요. 잠시 뒤에 다시 시도해 주세요.",
+        );
       }
+      // The key may have been made although its answer was lost: it has to be seen to be revoked.
+      await reload();
     } finally {
       setIssuing(false);
+    }
+  }
+
+  async function reload() {
+    try {
+      const keys = await api<ApiKeyView[]>("/account/api-keys");
+      setLoad({ kind: "ready", keys });
+    } catch {
+      // The list shown stays.
     }
   }
 
@@ -156,6 +183,10 @@ export function KeysPage() {
         {accountUrl !== null && <a href={accountUrl}>계정 설정으로 가기</a>}
       </p>
 
+      {returned && (
+        <p id="key-returned">보안을 위해 다시 로그인했습니다. 키 이름을 적고 「키 발급」을 다시 눌러 주세요.</p>
+      )}
+
       <form className="key-form" onSubmit={(event) => void issue(event)} noValidate>
         <label htmlFor="key-label">키 이름 (1자에서 64자)</label>
         <input
@@ -165,7 +196,7 @@ export function KeysPage() {
           value={label}
           maxLength={MAX_LABEL}
           autoComplete="off"
-          aria-describedby={problem !== null ? "key-problem" : undefined}
+          aria-describedby={problem !== null ? "key-problem" : returned ? "key-returned" : undefined}
           onChange={(event) => setLabel(event.target.value)}
         />
         <button type="submit" className="button" aria-disabled={issuing || load.kind !== "ready"}>
