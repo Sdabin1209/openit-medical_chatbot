@@ -39,7 +39,7 @@
 ## 2. 포커스 순서와 표시 (2.4.3, 2.4.7, 2.4.11)
 
 - **확인:** 위 키보드 시험이 닿은 조작 요소마다 테두리(outline)가 그려지는 것을 본다(로그인 화면은 Keycloak의 것이라 보지 않음). 대비 있는 3px 테두리는 `web/src/styles/base.css`의 `:focus-visible`.
-- **확인:** 사라지는 요소의 포커스는 갈 곳이 있다: 삭제·폐기 뒤 목록 제목, 키 발급 뒤 비밀값 제목, 닫기 뒤 이름 칸, 보내기 뒤 입력칸, 문진이 끝나면 끝 안내(`web/src/pages/*.test.tsx`).
+- **확인:** 사라지는 요소의 포커스는 갈 곳이 있다: 없어진 문진의 안내 제목, 삭제·폐기 뒤 목록 제목, 키 발급 뒤 비밀값 제목, 닫기 뒤 이름 칸, 보내기 뒤 입력칸, 문진이 끝나면 끝 안내(`web/src/pages/*.test.tsx`).
 - **사람 확인 필요:** 화면마다 Tab 순서가 읽는 순서와 맞는지. 좁은 화면에서 위에 붙는 탭 줄이 포커스를 가리지 않는지(2.4.11). 900px 경계를 넘어 창 크기를 바꾸면 대화 칸이 다시 만들어져 포커스와 조합 중인 글자를 잃을 수 있다(알려진 것).
 
 ## 3. 확대 200%와 320px 폭 (1.4.4, 1.4.10)
@@ -50,7 +50,7 @@
 
 ## 4. 화면 낭독기로 대화와 문진표 읽기 (1.3.1, 4.1.2, 4.1.3)
 
-- **확인(구조만):** 상담원 말은 조각마다가 아니라 끝난 뒤 한 번 알림 영역에 들어간다(`web/src/pages/SessionPage.test.tsx::test_live_region_announces_after_done_only`, 브라우저 시험). 말풍선마다 숨은 "나:", "상담원:"이 있다. 문진표는 행·열 머리가 있는 표이고, 선택한 칸에는 숨은 "선택됨"이 있다(`web/src/questionnaire/QuestionnaireForm.test.tsx`). 대기, 실패, 끝남은 `status`·`alert`로 알린다.
+- **확인(구조만):** 상담원 말은 조각마다가 아니라 끝난 뒤 한 번 알림 영역에 들어간다(`web/src/pages/SessionPage.test.tsx::test_live_region_announces_after_done_only`, 브라우저 시험). 말풍선마다 숨은 "나:", "상담원:"이 있다. 문진표는 행·열 머리가 있는 표이고, 선택한 칸에는 숨은 "선택됨"이 있고 ☐/☑ 글자는 낭독기에 숨긴다(`aria-hidden`)(`web/src/questionnaire/QuestionnaireForm.test.tsx`). 대기, 실패, 끝남은 `status`·`alert`로 알린다.
 - **사람 확인 필요:** NVDA(Windows), VoiceOver(macOS, iOS), TalkBack(Android)으로 한 문진을 처음부터 끝까지. 답이 한 번만 읽히는지, 문진표에서 행과 열 이름이 들리는지, 좁은 화면의 겹쳐 쌓는 표(`display: block`)가 표로 읽히는지.
 
 ## 5. 목표 크기 (2.5.8)
