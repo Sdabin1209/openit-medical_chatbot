@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import timedelta
 from typing import Annotated
 from unittest.mock import MagicMock
 
@@ -39,6 +40,7 @@ def _services(readiness: Callable[[], Awaitable[dict[str, bool]]] | None = None)
         api_keys=ApiKeyService(factory, idp, clock),
         readiness=readiness or ok,
         rate_limits=RateLimits(MemoryStorage()),
+        api_key_issue_max_session=timedelta(minutes=10),
     )
 
 

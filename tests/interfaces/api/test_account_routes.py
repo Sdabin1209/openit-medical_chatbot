@@ -2,6 +2,7 @@
 ruling R14). Web sessions only, CSRF on every change, JSON bodies only."""
 
 import dataclasses
+import json
 from datetime import datetime, timedelta
 
 import httpx
@@ -11,10 +12,11 @@ from limits import RateLimitItemPerHour
 from limits.storage import MemoryStorage
 
 from openit.application.auth import NewSession
-from openit.domain.types import PatientId
+from openit.domain.types import PatientId, Tokens
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.auth import CSRF_HEADER, SESSION_COOKIE
 from openit.interfaces.api.rate_limit import RateLimits
+from openit.interfaces.logging import configure_logging
 from tests.interfaces.api.conftest import ROLE, ApiSetup, client_for
 
 pytestmark = pytest.mark.asyncio
@@ -257,22 +259,40 @@ async def test_api_key_issue_limited_per_patient(api: ApiSetup) -> None:
     assert sorted(key["label"] for key in listed.json()) == ["k0", "k1"]
 
 
-async def test_issue_needs_a_recent_login(api: ApiSetup) -> None:
+async def test_issue_needs_a_recent_login(
+    api: ApiSetup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging()
     session = await _session(api)
     headers = _headers(session)
+    refreshes: list[str] = []
+    real_refresh = api.idp.refresh
+
+    async def spy(refresh_token: str) -> Tokens | None:
+        refreshes.append("refreshed")
+        return await real_refresh(refresh_token)
+
+    monkeypatch.setattr(api.idp, "refresh", spy)
     async with client_for(api.authenticating_app()) as client:
+        # Past the access token's life, so this request refreshes the tokens.
         api.setup.clock.current += timedelta(minutes=9)
         recent = await client.post(KEYS, json={"label": "a"}, headers=headers)
-        # A token refresh in between is no new login.
+        refreshed_before_old = list(refreshes)
+        capsys.readouterr()
         api.setup.clock.current += timedelta(minutes=2)
-        refreshed = await client.get("/account/session", headers=headers)
         old = await client.post(KEYS, json={"label": "b"}, headers=headers)
         listed = await client.get(KEYS, headers=headers)
 
     assert recent.status_code == 201
-    assert refreshed.status_code == 200
+    # A token refresh happened since the login, and it did not renew the login.
+    assert refreshed_before_old == ["refreshed"]
     assert old.status_code == 403
     assert old.json()["type"] == "/problems/reauthentication-required"
+    assert "auth:reauthentication" in [
+        json.loads(line)["error_kind"]
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("{") and "error_kind" in line
+    ]
     assert [key["label"] for key in listed.json()] == ["a"]
 
 

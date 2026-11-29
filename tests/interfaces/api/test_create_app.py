@@ -410,6 +410,7 @@ async def test_create_app_wires_the_services_from_settings(
             "patient_role": "member",
             "session_idle_minutes": 7,
             "session_max_hours": 3,
+            "api_key_issue_max_session_minutes": 4,
         }
     )
     app = create_app(settings)
@@ -424,6 +425,9 @@ async def test_create_app_wires_the_services_from_settings(
         assert closed == []
 
     assert closed == [True]
+    assert app.state.services.api_key_issue_max_session == timedelta(minutes=4)
+    # From the public address and the realm, not the internal address.
+    assert app.state.account_console_url == "https://auth.example.test/realms/realm-2/account"
     assert provider_args == [
         (UNREACHED_IDP, "realm-2", "web-2", "test-web-secret", "backend-2", "test-backend-secret")
     ]

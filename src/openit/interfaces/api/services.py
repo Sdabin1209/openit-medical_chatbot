@@ -23,7 +23,7 @@ class Services:
     readiness: Callable[[], Awaitable[dict[str, bool]]]
     rate_limits: RateLimits
     # How recent the web login must be to issue an API key (ASVS 7.5.1).
-    api_key_issue_max_session: timedelta = timedelta(minutes=10)
+    api_key_issue_max_session: timedelta
 
 
 def get_services(request: Request) -> Services:
