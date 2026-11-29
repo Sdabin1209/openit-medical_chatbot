@@ -7,19 +7,25 @@ real ports. `Proxy.raw` sends a path exactly as written, which httpx would tidy.
 
 `Operator` is the Admin API through the second listener (8443), as the master realm's
 service account. The logins drive Keycloak's own forms.
+
+`browsers_on` starts browsers that reach the proxy by its real names and ports; the
+`page_*` helpers drive the login form and the admin console in them.
 """
 
 import http.client
 import socket
 import ssl
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
+from playwright.async_api import Page, expect
 
 from tests.deploy.compose_support import AUTH_DOMAIN, DOMAIN, Bundle
+from tests.support.browser import browser_server_on
 from tests.support.keycloak import (
     ADMIN_GROUP,
     CONFIG_CLIENT_ID,
@@ -37,6 +43,7 @@ AUTH = f"https://{AUTH_DOMAIN}"
 MASTER = f"https://{AUTH_DOMAIN}:8443"
 REALM_URL = f"{AUTH}/realms/{REALM}"
 ACCOUNT_CONSOLE = f"{REALM_URL}/account/"
+ADMIN_CONSOLE = f"{AUTH}/admin/{REALM}/console/"
 PASSWORD: Final = "correct horse battery staple"
 # The body of every answer nginx makes itself (`server_tokens off`).
 NGINX_PAGE: Final = b"<center>nginx</center>"
@@ -259,3 +266,32 @@ def account_token(client: httpx.Client, username: str, otp_secret: str) -> str:
     assert parse_qs(urlsplit(landed.headers["location"]).query)["state"] == ["state"]
     token: str = exchanged.json()["access_token"]
     return token
+
+
+@contextmanager
+def browsers_on(running: Bundle) -> Iterator[str]:
+    """A browser server on the proxy's public network, where both names are the proxy's
+    address and 443 and 8443 are its own ports; its websocket endpoint."""
+    network = f"{running.project}_public"
+    address = running.containers()["proxy"]["NetworkSettings"]["Networks"][network]["IPAddress"]
+    with browser_server_on(network, {DOMAIN: address, AUTH_DOMAIN: address}) as endpoint:
+        yield endpoint
+
+
+async def page_sign_in(page: Page, username: str, password: str = PASSWORD) -> None:
+    await page.fill("#username", username)
+    await page.fill("#password", password)
+    await page.click("#kc-login")
+
+
+async def page_open(page: Page, test_id: str, path: str) -> None:
+    """Click in the admin console, and wait for it to read `path`."""
+    async with page.expect_response(lambda r: path in r.url):
+        await page.get_by_test_id(test_id).click()
+
+
+async def page_open_user(page: Page, username: str) -> None:
+    await page_open(page, "nav-item-users", "/ui-ext/brute-force-user")
+    await page.locator("tbody a", has_text=username).click()
+    await expect(page.get_by_test_id("view-header")).to_contain_text(username)
+    await page.wait_for_load_state("networkidle")

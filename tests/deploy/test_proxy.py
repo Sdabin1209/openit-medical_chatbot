@@ -26,19 +26,22 @@ from playwright.async_api import Page, Response, async_playwright, expect
 from tests.deploy.compose_support import AUTH_DOMAIN, DOMAIN, Bundle, bundle
 from tests.deploy.proxy_support import (
     ACCOUNT_CONSOLE,
+    ADMIN_CONSOLE,
     APP,
     AUTH,
     MASTER,
-    PASSWORD,
     REALM_URL,
     Answer,
     Operator,
     Proxy,
     account_token,
+    browsers_on,
+    page_open,
+    page_open_user,
+    page_sign_in,
     submit,
     web_login,
 )
-from tests.support.browser import browser_server_on
 from tests.support.docker_probe import docker_unreachable
 from tests.support.keycloak import new_otp_secret, totp
 
@@ -834,7 +837,6 @@ def test_the_proxy_keeps_no_access_log(running: Bundle, proxy: Proxy) -> None:
 
 # --- The consoles in a browser -------------------------------------------------------------
 
-_ADMIN_CONSOLE: Final = f"{AUTH}/admin/openit/console/"
 _BROWSER_TIMEOUT_MS: Final = 30_000
 # What Chromium writes when a content policy refuses something.
 _CSP_REFUSAL: Final = re.compile("content security policy", re.IGNORECASE)
@@ -842,12 +844,7 @@ _CSP_REFUSAL: Final = re.compile("content security policy", re.IGNORECASE)
 
 @pytest.fixture(scope="module")
 def browsers(running: Bundle) -> Iterator[str]:
-    """A browser server on the proxy's public network, where both names are the proxy's
-    address and 443 and 8443 are its own ports."""
-    networks = running.containers()["proxy"]["NetworkSettings"]["Networks"]
-    address = networks[f"{running.project}_public"]["IPAddress"]
-    hosts = {DOMAIN: address, AUTH_DOMAIN: address}
-    with browser_server_on(f"{running.project}_public", hosts) as endpoint:
+    with browsers_on(running) as endpoint:
         yield endpoint
 
 
@@ -874,27 +871,8 @@ async def _page(endpoint: str) -> AsyncIterator[tuple[Page, list[Response]]]:
             await browser.close()
 
 
-async def _sign_in(page: Page, username: str) -> None:
-    await page.fill("#username", username)
-    await page.fill("#password", PASSWORD)
-    await page.click("#kc-login")
-
-
 def _refused(seen: list[Response]) -> list[str]:
     return [f"{r.status} {r.request.method} {r.url}" for r in seen if r.status >= 400]
-
-
-async def _open(page: Page, test_id: str, path: str) -> None:
-    """Click, and wait for the console to read `path`."""
-    async with page.expect_response(lambda r: path in r.url):
-        await page.get_by_test_id(test_id).click()
-
-
-async def _open_user(page: Page, username: str) -> None:
-    await _open(page, "nav-item-users", "/ui-ext/brute-force-user")
-    await page.locator("tbody a", has_text=username).click()
-    await expect(page.get_by_test_id("view-header")).to_contain_text(username)
-    await page.wait_for_load_state("networkidle")
 
 
 @pytest.mark.asyncio
@@ -917,14 +895,14 @@ async def test_an_openit_admin_works_in_the_console_from_outside(
     assert operator.get(lock)["disabled"] is True
 
     async with _page(browsers) as (page, seen):
-        await page.goto(_ADMIN_CONSOLE)
-        await _sign_in(page, admin)
+        await page.goto(ADMIN_CONSOLE)
+        await page_sign_in(page, admin)
         await page.fill("#otp", totp(secret))
         await page.click("#kc-login")
         await expect(page.get_by_test_id("nav-item-users")).to_be_visible()
 
         # Unlock.
-        await _open_user(page, locked)
+        await page_open_user(page, locked)
         switch = page.get_by_test_id("user-locked-switch")
         await expect(switch).to_be_checked()
         async with page.expect_response(lambda r: r.request.method == "PUT") as saved:
@@ -933,10 +911,10 @@ async def test_an_openit_admin_works_in_the_console_from_outside(
         assert operator.get(lock)["disabled"] is False
 
         # Approve.
-        await _open_user(page, pending)
-        await _open(page, "role-mapping-tab", f"/users/{pending_id}/role-mappings")
+        await page_open_user(page, pending)
+        await page_open(page, "role-mapping-tab", f"/users/{pending_id}/role-mappings")
         await page.get_by_test_id("add-role-mapping-button").click()
-        await _open(page, "roles-role", "/role-mappings/realm/available")
+        await page_open(page, "roles-role", "/role-mappings/realm/available")
         row = page.get_by_role("dialog").locator("tbody tr", has_text="patient")
         await row.get_by_role("checkbox").check()
         async with page.expect_response(lambda r: r.request.method == "POST") as assigned:
@@ -946,7 +924,7 @@ async def test_an_openit_admin_works_in_the_console_from_outside(
         assert "patient" in {role["name"] for role in roles}
 
         # A temporary password.
-        await _open(page, "credentials", f"/users/{pending_id}/credentials")
+        await page_open(page, "credentials", f"/users/{pending_id}/credentials")
         await page.get_by_test_id("resetPasswordBtn").click()
         for field in ("passwordField", "passwordConfirmationField"):
             await page.get_by_test_id(field).fill("one temporary passphrase")
@@ -965,11 +943,11 @@ async def test_an_openit_admin_works_in_the_console_from_outside(
             ("user-consents-tab", "/consents"),
             ("identity-provider-links-tab", "/federated-identity"),
         ):
-            await _open(page, tab, f"/users/{pending_id}{path}")
-        await _open(page, "nav-item-groups", "/admin/realms/openit/groups")
-        await _open(page, "nav-item-roles", "/admin/realms/openit/roles")
-        await _open(page, "nav-item-user-federation", "/admin/realms/openit/components")
-        await _open(page, "nav-item-realm-settings", "/admin/realms/openit/")
+            await page_open(page, tab, f"/users/{pending_id}{path}")
+        await page_open(page, "nav-item-groups", "/admin/realms/openit/groups")
+        await page_open(page, "nav-item-roles", "/admin/realms/openit/roles")
+        await page_open(page, "nav-item-user-federation", "/admin/realms/openit/components")
+        await page_open(page, "nav-item-realm-settings", "/admin/realms/openit/")
         await page.wait_for_load_state("networkidle")
 
     assert _refused(seen) == []
@@ -990,7 +968,7 @@ async def test_a_patients_account_console_works_from_outside(
 
     async with _page(browsers) as (page, seen):
         await page.goto(ACCOUNT_CONSOLE)
-        await _sign_in(page, username)
+        await page_sign_in(page, username)
         for path, read in (
             ("account-security/signing-in", "/account/credentials"),
             ("account-security/device-activity", "/account/sessions/devices"),
@@ -1014,10 +992,10 @@ async def test_the_master_console_works_on_the_second_listener(
 
     async with _page(browsers) as (page, seen):
         await page.goto(f"{MASTER}/admin/")
-        await _sign_in(page, username)
-        await _open(page, "nav-item-realms", "/admin/realms")
+        await page_sign_in(page, username)
+        await page_open(page, "nav-item-realms", "/admin/realms")
         await page.locator("a", has_text="openit").first.click()
-        await _open(page, "nav-item-users", "/admin/realms/openit/ui-ext/brute-force-user")
+        await page_open(page, "nav-item-users", "/admin/realms/openit/ui-ext/brute-force-user")
         await page.wait_for_load_state("networkidle")
 
     assert _refused(seen) == []

@@ -31,6 +31,7 @@ from tests.support.keycloak import (
     PUBLIC_BASE_URL,
     REALM,
     REALM_FILE,
+    SCREEN_POLICY,
     WEB_CLIENT_ID,
     ApplyError,
     BundleKeycloak,
@@ -453,6 +454,51 @@ def test_applying_the_same_files_puts_the_files_values_back(keycloak: BundleKeyc
     realm = keycloak.admin().get_realm(REALM)
     assert realm["bruteForceProtected"] is True
     assert realm["eventsExpiration"] == 180 * 24 * 60 * 60
+
+
+def test_the_screens_carry_the_policy_and_keycloaks_other_headers(
+    keycloak: BundleKeycloak,
+) -> None:
+    """ASVS 3.4.3, 3.4.6. Only the policy differs from Keycloak's own headers, which the
+    master realm keeps: nothing changes them there, so a default that a Keycloak upgrade
+    changes shows here. The file names every header, so an update returns each to its
+    value."""
+
+    def realms_headers(realm: str) -> dict[str, str]:
+        headers: dict[str, str] = keycloak.admin(realm).get_realm(realm)["browserSecurityHeaders"]
+        return headers
+
+    default = realms_headers("master")
+    changed_by_hand = default | {"xFrameOptions": "ALLOWALL"}
+    keycloak.admin().update_realm(REALM, {"browserSecurityHeaders": changed_by_hand})
+    assert realms_headers(REALM) == changed_by_hand
+
+    keycloak.apply()
+
+    expected = default | {"contentSecurityPolicy": SCREEN_POLICY}
+    assert realms_headers(REALM) == expected
+    for path, status in (
+        (f"/realms/{REALM}/account/", 200),
+        (f"/realms/{REALM}/protocol/openid-connect/logout", 200),
+        (f"/realms/{REALM}/protocol/openid-connect/auth?client_id=no-such-client", 400),
+        (f"/admin/{REALM}/console/", 200),
+    ):
+        page = httpx.get(
+            f"{keycloak.url}{path}",
+            headers={"X-Forwarded-Host": AUTH_DOMAIN, "X-Forwarded-Proto": "https"},
+            timeout=_TIMEOUT,
+        )
+        assert page.status_code == status, (path, page.text[:500])
+        for name, header in (
+            ("contentSecurityPolicy", "Content-Security-Policy"),
+            ("xContentTypeOptions", "X-Content-Type-Options"),
+            ("xFrameOptions", "X-Frame-Options"),
+            ("referrerPolicy", "Referrer-Policy"),
+            ("xRobotsTag", "X-Robots-Tag"),
+            ("strictTransportSecurity", "Strict-Transport-Security"),
+        ):
+            assert page.headers.get_list(header) == [expected[name]], (path, header)
+        assert "content-security-policy-report-only" not in page.headers, path
 
 
 def test_the_realm_file_suits_the_admin_api() -> None:
