@@ -52,6 +52,8 @@ async function open(extra: (call: Call) => Response | undefined = () => undefine
   });
   render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/"] })} />);
   await screen.findByText("Last words");
+  // The gate listens from effects, which may not have run yet when the content shows.
+  await act(async () => {});
   return calls;
 }
 

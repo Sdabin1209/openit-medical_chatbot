@@ -181,6 +181,8 @@ describe("AuthGate", () => {
     });
     renderGate();
     expect(await screen.findByText(/화면 내용/)).toBeVisible();
+    // The gate listens from an effect, which may not have run yet when the content shows.
+    await act(async () => {});
 
     await act(async () => {
       await api("/account/sessions").catch(() => undefined);
