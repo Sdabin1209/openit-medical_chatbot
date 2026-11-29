@@ -855,3 +855,83 @@ def test_keycloak_cookie_attributes(keycloak: KeycloakRealm) -> None:
     digest = hashlib.sha384(jwt_claims(tokens["access_token"])["sid"].encode()).digest()
     assert seen["KEYCLOAK_SESSION"][0] == base64.urlsafe_b64encode(digest).decode()
     assert seen["KC_AUTH_SESSION_HASH"][0] == base64.b64encode(digest).decode()
+
+
+def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> None:
+    """ASVS 10.4.11. The app reads `sub` and the realm roles of a web token, nothing
+    else. (API-key clients: adapters/keycloak/test_provider.py.)"""
+    for client_id, default in (
+        (WEB_CLIENT_ID, {"basic", "roles", AUDIENCE_SCOPE}),
+        (BACKEND_CLIENT_ID, {"basic", "roles", "kc-admin-api"}),
+    ):
+        client_uuid = keycloak.admin.get_client_id(client_id)
+        assert client_uuid is not None
+        client = keycloak.admin.get_client(client_uuid)
+        assert set(client["defaultClientScopes"]) == default, client_id
+        assert client["optionalClientScopes"] == [], client_id
+
+
+def test_account_rest_removes_otp_without_reauthentication(keycloak: KeycloakRealm) -> None:
+    """A gap the checklist records (ASVS 7.5.1): max_auth_age covers the account
+    console's own screens, not Keycloak's account REST API. Phase 7 blocks the request
+    at the proxy. The password cannot be changed or removed this way (ASVS 6.2.3).
+    If this fails after a Keycloak upgrade, update the checklist row."""
+    username, otp_secret = _name("rest"), new_otp_secret()
+    user_id = keycloak.make_user(username, PASSWORD, otp_secret=otp_secret)
+    console = _account_console(keycloak)
+    with FormBrowser(keycloak.url) as browser:
+        tokens = _console_login(keycloak, browser, username, PASSWORD, otp_secret)
+    _age_the_login()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}", "Accept": "application/json"}
+    stored = {c["type"]: c["id"] for c in keycloak.admin.get_credentials(user_id)}
+
+    changed = httpx.post(
+        f"{console}credentials/password",
+        headers=headers,
+        json={"newPassword": "another fifteen letters"},
+        timeout=_TIMEOUT,
+    )
+    assert changed.status_code in (404, 405), changed.text
+    removed = httpx.delete(
+        f"{console}credentials/{stored['password']}", headers=headers, timeout=_TIMEOUT
+    )
+    assert removed.status_code == 400, removed.text
+
+    otp = httpx.delete(f"{console}credentials/{stored['otp']}", headers=headers, timeout=_TIMEOUT)
+    assert otp.status_code == 204, otp.text
+    assert [c["type"] for c in keycloak.admin.get_credentials(user_id)] == ["password"]
+
+
+def test_disabling_keeps_the_sso_session_and_deleting_ends_it(keycloak: KeycloakRealm) -> None:
+    """The grounds of ASVS 7.4.2. A disabled account is refused at once, but its session
+    comes back if it is enabled again, so the operator ends the sessions too."""
+    disabled = keycloak.make_user(_name("disabled"), PASSWORD)
+    username = keycloak.admin.get_user(disabled)["username"]
+    tokens = keycloak.user_token(username, PASSWORD)
+
+    def refresh(refresh_token: str) -> int:
+        return httpx.post(
+            keycloak.token_endpoint,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": TEST_CLIENT_ID,
+                "refresh_token": refresh_token,
+            },
+            timeout=_TIMEOUT,
+        ).status_code
+
+    keycloak.admin.update_user(disabled, {"enabled": False})
+    assert refresh(tokens["refresh_token"]) == 400
+    assert keycloak.introspect(tokens["access_token"])["active"] is False
+    keycloak.admin.update_user(disabled, {"enabled": True})
+    assert refresh(tokens["refresh_token"]) == 200
+    # Ending the user's sessions is what closes it for good.
+    keycloak.admin.user_logout(disabled)
+    assert refresh(tokens["refresh_token"]) == 400
+
+    deleted_name = _name("deleted")
+    deleted = keycloak.make_user(deleted_name, PASSWORD)
+    tokens = keycloak.user_token(deleted_name, PASSWORD)
+    keycloak.admin.delete_user(deleted)
+    assert refresh(tokens["refresh_token"]) == 400
+    assert keycloak.introspect(tokens["access_token"])["active"] is False

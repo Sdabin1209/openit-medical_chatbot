@@ -1424,10 +1424,7 @@
       },
       "defaultClientScopes": [
         "basic",
-        "acr",
-        "profile",
         "roles",
-        "web-origins",
         "openit-backend-audience"
       ],
       "optionalClientScopes": []
