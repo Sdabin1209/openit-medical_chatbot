@@ -751,7 +751,9 @@ async def test_everything_works_with_the_keyboard_alone(
 async def test_an_idle_screen_clears_itself_without_asking_the_server(
     engine: str, browser_server: str, site: Site, web_dist: Path, postgres_url: str
 ) -> None:
-    """The browser's clock is moved past the server's 30 idle minutes (ASVS 14.3.1)."""
+    """The browser's clock is moved towards and past the server's 30 idle minutes. The
+    screen warns first, and going on starts them anew (WCAG 2.2.1); then it clears itself
+    (ASVS 14.3.1)."""
     username, password = f"idle-{secrets.token_hex(6)}", _password()
     site.keycloak.make_user(username, password, [PATIENT_ROLE])
     await upgrade_to_head(postgres_url)
@@ -773,6 +775,15 @@ async def test_an_idle_screen_clears_itself_without_asking_the_server(
                     await expect(greeting).to_be_visible()
                     # The form is read again after the turn; then the screen is at rest.
                     await expect(page.get_by_role("button", name="보내기")).to_be_disabled()
+                    await page.wait_for_load_state("networkidle")
+
+                    go_on = page.get_by_role("button", name="계속 이용")
+                    await expect(go_on).to_have_count(0)
+                    await page.clock.fast_forward(26 * 60 * 1000)
+                    await expect(page.get_by_role("alert")).to_contain_text(KOREAN_HALF_DAY)
+                    await watch.screen("idle-warning")
+                    await go_on.click()
+                    await expect(go_on).to_have_count(0)
                     await page.wait_for_load_state("networkidle")
                     asked: list[str] = []
                     page.on("request", lambda request: asked.append(request.url))

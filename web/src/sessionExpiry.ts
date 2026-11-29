@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { expiryHeld, setActivityListener, setReleaseListener } from "./api/activity";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 
@@ -12,6 +12,15 @@ export interface Lifetime {
   endsAt: number;
 }
 
+/** The login's coming end, while it is near. `final`: the maximum age, which nothing extends. */
+export interface Warning {
+  at: number;
+  final: boolean;
+}
+
+/** How long before the end the patient is warned (WCAG 2.2.1). */
+const WARN_MS = 5 * 60_000;
+
 /**
  * A timer does not count the time the computer sleeps and runs late in a hidden tab, so no wait is
  * longer than this, and the clock is read again after each.
@@ -22,8 +31,11 @@ const MAX_WAIT_MS = 30_000;
  * Calls `expired` when the server would stop accepting the login, without asking it. Times are of
  * sending, so the screen is never later than the server. The deadline is also checked when the tab
  * is shown or gets the focus. A streaming turn holds the idle limit, never the maximum age.
+ * Returns the warning to show, or null.
  */
-export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void): void {
+export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void): Warning | null {
+  const [warning, setWarning] = useState<Warning | null>(null);
+
   useEffect(() => {
     if (lifetime === null) return;
     const { login, idleMs, endsAt } = lifetime;
@@ -35,16 +47,23 @@ export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void)
       window.clearTimeout(timer);
       if (over) return;
       const now = Date.now();
-      const left = Math.min(seenAt + idleMs, endsAt) - now;
-      if (left > 0) {
-        timer = window.setTimeout(check, Math.min(left, MAX_WAIT_MS));
-      } else if (now >= endsAt || !expiryHeld()) {
+      const idleAt = seenAt + idleMs;
+      // A streaming turn is not cut: past the idle limit only the maximum age is left for it,
+      // and its end checks again.
+      const at = now >= idleAt && expiryHeld() ? endsAt : Math.min(idleAt, endsAt);
+      const left = at - now;
+      if (left <= 0) {
         over = true;
         expired();
-      } else {
-        // A streaming turn is not cut; its end checks again, and the maximum age still holds.
-        timer = window.setTimeout(check, Math.min(endsAt - now, MAX_WAIT_MS));
+        return;
       }
+      const final = at === endsAt;
+      setWarning((was) => {
+        if (left > WARN_MS) return null;
+        return was?.at === at && was.final === final ? was : { at, final };
+      });
+      const next = left > WARN_MS ? left - WARN_MS : left;
+      timer = window.setTimeout(check, Math.min(next, MAX_WAIT_MS));
     };
 
     setActivityListener((sentAt) => {
@@ -76,4 +95,7 @@ export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void)
       window.removeEventListener("focus", check);
     };
   }, [lifetime, expired]);
+
+  // A login that is over has no warning left to give.
+  return lifetime === null ? null : warning;
 }

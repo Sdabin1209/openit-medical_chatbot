@@ -1,6 +1,7 @@
 /** The screen clears itself when the login ends without this tab asking the server (ASVS 14.3.1). */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holdExpiry } from "./api/activity";
@@ -231,5 +232,104 @@ describe("other tabs", () => {
     await act(delivery);
     expect(expired()).toBeVisible();
     expect(heard).toContainEqual({ type: "expired", login: "tok" });
+  });
+});
+
+const keepOn = () => screen.queryByRole("button", { name: "계속 이용" });
+const warning = () => screen.queryByRole("alert");
+const sessionReads = (calls: Call[]) => calls.filter((call) => call.path === "/account/session").length;
+const press = () => userEvent.click(screen.getByRole("button", { name: "계속 이용" }));
+
+// WCAG 2.2.1: a time limit is announced ahead of time and can be extended.
+describe("the warning before the login runs out", () => {
+  it("comes five minutes ahead, says when, and is announced", async () => {
+    vi.setSystemTime(new Date("2026-11-29T05:00:00Z")); // 14:00 in Korea.
+    await open();
+    await later(24);
+    expect(warning()).not.toBeInTheDocument();
+    await later(1.5);
+    // Node writes the half of the day in English, browsers in Korean.
+    expect(warning()).toHaveTextContent(/(오후|PM) 2:30에 로그인이 끝나고/);
+    expect(keepOn()).toBeVisible();
+    expect(content()).toBeInTheDocument();
+  });
+
+  it("asks the server when the patient chooses to go on, and starts the idle limit anew", async () => {
+    const calls = await open();
+    await later(26);
+    const before = sessionReads(calls);
+    await press();
+    await waitFor(() => expect(warning()).not.toBeInTheDocument());
+    expect(sessionReads(calls)).toBe(before + 1);
+    await later(24);
+    expect(content()).toBeInTheDocument();
+    expect(warning()).not.toBeInTheDocument();
+    await later(7);
+    expect(expired()).toBeVisible();
+  });
+
+  it("goes when another tab of the login did something", async () => {
+    await open();
+    await later(26);
+    expect(warning()).toBeVisible();
+    await fromAnotherTab({ type: "seen", login: "tok", at: Date.now() });
+    expect(warning()).not.toBeInTheDocument();
+  });
+
+  it("stays and says so when going on did not reach the server", async () => {
+    let down = false;
+    await open((call) =>
+      down && call.path === "/account/session" ? problem(503, "/problems/identity-unavailable") : undefined,
+    );
+    await later(26);
+    down = true;
+    await press();
+    expect(await screen.findByText("연장하지 못했습니다. 다시 눌러 주세요.")).toBeVisible();
+    expect(keepOn()).toBeVisible();
+    down = false;
+    await press();
+    await waitFor(() => expect(warning()).not.toBeInTheDocument());
+  });
+
+  it("leaves the focus and the typed words alone", async () => {
+    fakeFetch((call) => {
+      if (call.path === "/account/session") return json(INFO);
+      if (call.path === "/account/api-keys") return json([]);
+      return undefined;
+    });
+    render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/keys"] })} />);
+    const box = await screen.findByRole("textbox", { name: /이름/ });
+    await userEvent.type(box, "적던 이름");
+    await later(26);
+    expect(warning()).toBeVisible();
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("적던 이름");
+  });
+
+  it("only warns before the maximum age, which nothing extends", async () => {
+    await open(undefined, { ...INFO, expires_in_seconds: 20 * 60 });
+    await later(14);
+    expect(warning()).not.toBeInTheDocument();
+    await later(1.5);
+    expect(warning()).toHaveTextContent("연장할 수 없습니다");
+    expect(keepOn()).not.toBeInTheDocument();
+  });
+
+  it("warns of the maximum age while a turn streams past the idle limit", async () => {
+    await open(undefined, { ...INFO, expires_in_seconds: 40 * 60 });
+    const release = holdExpiry();
+    await later(31);
+    expect(warning()).not.toBeInTheDocument();
+    await later(5);
+    expect(warning()).toHaveTextContent("연장할 수 없습니다");
+    act(() => release());
+  });
+
+  it("has no axe violations", async () => {
+    await open();
+    await later(26);
+    vi.useRealTimers();
+    const found = await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
+    expect(found.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 });

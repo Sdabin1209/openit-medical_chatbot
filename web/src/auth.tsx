@@ -12,6 +12,7 @@ import { NotApprovedPage } from "./pages/NotApprovedPage";
 import { PageTitle } from "./PageTitle";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 import { useSessionExpiry, type Lifetime } from "./sessionExpiry";
+import { SessionWarning } from "./SessionWarning";
 
 export interface Session {
   csrf: string;
@@ -92,7 +93,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setState({ kind: "expired" });
   }, [login]);
 
-  useSessionExpiry(lifetime, expired);
+  const warning = useSessionExpiry(lifetime, expired);
 
   useEffect(() => {
     if (login === null) return;
@@ -166,7 +167,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     case "ready":
       return (
         <LogoutContext.Provider value={leave}>
-          <SessionContext.Provider value={state.session}>{children}</SessionContext.Provider>
+          <SessionContext.Provider value={state.session}>
+            {warning !== null && <SessionWarning warning={warning} />}
+            {children}
+          </SessionContext.Provider>
         </LogoutContext.Provider>
       );
   }
