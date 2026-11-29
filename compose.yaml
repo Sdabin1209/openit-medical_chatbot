@@ -31,6 +31,8 @@ x-one-shot: &one-shot
   restart: "no"
   logging: *logging
 
+x-postgres-image: &postgres-image postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+
 x-keycloak-image: &keycloak-image quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
 
 # The app image, built from the Dockerfile here by `app`, also runs the migrations.
@@ -84,7 +86,7 @@ x-vllm: &vllm
 services:
   postgres:
     <<: *service
-    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    image: *postgres-image
     environment:
       POSTGRES_PASSWORD: ${OPENIT_POSTGRES_PASSWORD:?the PostgreSQL administrator password}
       OPENIT_APP_DB_PASSWORD: ${OPENIT_APP_DB_PASSWORD:?the app's database password}
@@ -108,6 +110,42 @@ services:
       retries: 12
       start_period: 60s
     stop_grace_period: 30s
+    networks: [internal]
+
+  # Both databases, every day at OPENIT_BACKUP_TIME (Korean time), into OPENIT_BACKUP_DIR:
+  # deploy/backup/backup.sh says what a round is. `docker compose exec backup
+  # /opt/openit/backup.sh now` makes one at once. It depends on a healthy postgres and on
+  # nothing else, and nothing depends on it: a failed round, or a service that stops at
+  # once on a bad setting, holds back no other service. bash runs the script, so no mode
+  # of the mounted file can make the container fail to start (a failed start would stop
+  # compose starting the services still waiting).
+  backup:
+    <<: *service
+    image: *postgres-image
+    # So a stop reaches the script, which is not the first process.
+    init: true
+    entrypoint: ["bash", "/opt/openit/backup.sh"]
+    command: ["schedule"]
+    environment:
+      # Read by pg_dump: in no command line and no log. The service's only secret.
+      PGPASSWORD: ${OPENIT_POSTGRES_PASSWORD:?the PostgreSQL administrator password}
+      PGHOST: postgres
+      PGUSER: postgres
+      # For the script to refuse a path that is not absolute.
+      OPENIT_BACKUP_DIR: ${OPENIT_BACKUP_DIR:?the directory the backups go into}
+      OPENIT_BACKUP_TIME: ${OPENIT_BACKUP_TIME:-03:00}
+    volumes:
+      - ./deploy/backup/backup.sh:/opt/openit/backup.sh:ro
+      - ${OPENIT_BACKUP_DIR:?the directory the backups go into}:/backups
+    healthcheck:
+      # Unhealthy while the last round failed.
+      test: ["CMD", "test", "!", "-e", "/tmp/openit-backup.failed"]
+      interval: 10s
+      timeout: 5s
+      retries: 1
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks: [internal]
 
   db-upgrade:

@@ -1,0 +1,418 @@
+"""The daily backup (phase 7 part 3, Q27): the service `backup` and deploy/backup/backup.sh.
+
+A round is `<OPENIT_BACKUP_DIR>/<YYYYMMDD-HHMMSS>/{openit.dump,keycloak.dump}`, Korean time,
+`pg_dump -Fc`, root's and readable by root only. It is made under a temporary name and
+renamed only when both dumps are complete, so a failed or interrupted round never looks
+finished; after a successful round, rounds older than 14 days are removed.
+
+The script's own functions (the next run, the settings it refuses) run here in bash, with
+no Docker. The rest starts postgres and backup only, under a project name of its own, and
+removes them, their volume and the rounds they wrote.
+"""
+
+import re
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from tests.deploy.compose_support import (
+    COMPOSE_FILE,
+    ROOT,
+    TEST_OVERRIDE,
+    Bundle,
+    bundle,
+    clean_environment,
+)
+from tests.support.docker_probe import docker_unreachable
+
+SCRIPT = ROOT / "deploy" / "backup" / "backup.sh"
+SEOUL = ZoneInfo("Asia/Seoul")
+ROUND = re.compile(r"[0-9]{8}-[0-9]{6}")
+DUMPS = ("openit.dump", "keycloak.dump")
+# A table made in each database before the rounds, so a dump shows it holds that database.
+MARKERS = {"openit": "backup_marker_openit", "keycloak": "backup_marker_keycloak"}
+
+
+# --- The script's functions, in bash -----------------------------------------------------
+
+
+def _sourced(call: str, *args: str, tz: str = "UTC") -> subprocess.CompletedProcess[str]:
+    """`call` in a bash that has sourced the script (which then runs nothing itself)."""
+    return subprocess.run(
+        ["bash", "-c", f'source "$1" && shift && {call}', "bash", str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={"PATH": "/usr/bin:/bin", "TZ": tz},
+    )
+
+
+def _kst(year: int, month: int, day: int, hour: int, minute: int, second: int = 0) -> datetime:
+    return datetime(year, month, day, hour, minute, second, tzinfo=SEOUL)
+
+
+@pytest.mark.parametrize(
+    ("now", "at", "expected"),
+    [
+        (_kst(2026, 11, 30, 2, 59, 59), "03:00", _kst(2026, 11, 30, 3, 0)),
+        # The time itself is not after itself: the round that just ran is not run again.
+        (_kst(2026, 11, 30, 3, 0, 0), "03:00", _kst(2026, 12, 1, 3, 0)),
+        (_kst(2026, 11, 30, 3, 0, 1), "03:00", _kst(2026, 12, 1, 3, 0)),
+        (_kst(2026, 11, 30, 23, 59, 30), "00:00", _kst(2026, 12, 1, 0, 0)),
+        (_kst(2026, 11, 30, 0, 0, 0), "23:59", _kst(2026, 11, 30, 23, 59)),
+        (_kst(2026, 12, 31, 4, 0, 0), "03:00", _kst(2027, 1, 1, 3, 0)),
+        (_kst(2028, 2, 28, 23, 40, 0), "23:30", _kst(2028, 2, 29, 23, 30)),
+        # The night New York moves its clocks: Korean time does not.
+        (_kst(2026, 3, 8, 15, 30, 0), "16:00", _kst(2026, 3, 8, 16, 0)),
+        (_kst(2026, 11, 1, 15, 30, 0), "15:00", _kst(2026, 11, 2, 15, 0)),
+    ],
+)
+@pytest.mark.parametrize("tz", ["UTC", "America/New_York", "Asia/Seoul"])
+def test_the_next_round_is_the_first_set_time_in_korea_after_now(
+    now: datetime, at: str, expected: datetime, tz: str
+) -> None:
+    result = _sourced('next_run "$1" "$2"', str(int(now.timestamp())), at, tz=tz)
+
+    assert result.returncode == 0, result.stderr
+    assert datetime.fromtimestamp(int(result.stdout), SEOUL) == expected
+
+
+@pytest.mark.parametrize("value", ["00:00", "03:00", "09:05", "23:59"])
+def test_a_backup_time_of_hours_and_minutes_is_taken(value: str) -> None:
+    result = _sourced('check_time "$1"', value)
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "24:00", "25:00", "3:00", "03:60", "0300", "03:00 ", " 03:00", "03:00:00", "noon",
+     "+3:00", "\u0660\u0663:\u0660\u0660", "03:0"],
+)  # fmt: skip
+def test_an_invalid_backup_time_is_refused_by_name(value: str) -> None:
+    result = _sourced('check_time "$1"', value)
+    assert result.returncode != 0
+    assert "OPENIT_BACKUP_TIME" in result.stderr
+
+
+@pytest.mark.parametrize("value", ["", "backups", "./backups", "~/backups", "srv/backups"])
+def test_a_backup_directory_that_is_not_absolute_is_refused_by_name(value: str) -> None:
+    result = _sourced('check_dir "$1"', value)
+    assert result.returncode != 0
+    assert "OPENIT_BACKUP_DIR" in result.stderr
+
+
+def test_an_absolute_backup_directory_is_taken() -> None:
+    result = _sourced('check_dir "$1"', "/srv/openit-backups")
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+def test_the_script_is_executable_in_the_repository() -> None:
+    """`docker compose exec backup /opt/openit/backup.sh now` runs the mounted file."""
+    staged = subprocess.run(
+        ["git", "ls-files", "--stage", "--", str(SCRIPT.relative_to(ROOT))],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert staged.stdout.split()[:1] == ["100755"], staged.stdout
+
+
+def test_the_script_puts_no_password_on_a_command_line() -> None:
+    """pg_dump reads PGPASSWORD from the environment compose gives the service."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert not re.search(r"PGPASSWORD=|password=|--password|\s-W\b", text, re.I)
+    assert "--no-password" in text
+
+
+# --- The service -------------------------------------------------------------------------
+
+
+def _require_docker() -> None:
+    unreachable = docker_unreachable()
+    if unreachable is not None:
+        pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
+
+
+def _until(condition: Callable[[], bool], what: str, seconds: float = 90.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, f"not within {seconds} s: {what}"
+        time.sleep(1.0)
+
+
+def _backups(install: Bundle) -> Path:
+    return Path(install.values["OPENIT_BACKUP_DIR"])
+
+
+def _names(install: Bundle) -> set[str]:
+    """What the backup directory holds, as the host sees it."""
+    return {entry.name for entry in _backups(install).iterdir()}
+
+
+def _round(install: Bundle, *env: str) -> subprocess.CompletedProcess[str]:
+    """One round at once, as the operator runs it; `env` adds NAME=VALUE to its run."""
+    options = [option for pair in env for option in ("--env", pair)]
+    return install.compose(
+        "exec", "--no-TTY", *options, "backup", "/opt/openit/backup.sh", "now", check=False
+    )
+
+
+def _inside(install: Bundle, script: str, *args: str) -> str:
+    """A shell script as root in the backup service; its output."""
+    return install.exec("backup", "sh", "-c", script, "sh", *args).stdout
+
+
+def _healthy(install: Bundle) -> bool:
+    check = install.config()["services"]["backup"]["healthcheck"]["test"]
+    assert check[0] == "CMD"
+    return install.exec("backup", *check[1:], check=False).returncode == 0
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(SEOUL).strftime("%Y%m%d-%H%M%S")
+
+
+def _up_backup(install: Bundle) -> None:
+    install.compose(
+        "up", "--detach", "--wait", "--wait-timeout", "180", "--force-recreate", "--no-deps",
+        "backup",
+    )  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def unstarted(tmp_path_factory: pytest.TempPathFactory) -> Bundle:
+    _require_docker()
+    return bundle(tmp_path_factory.mktemp("backup-config"))
+
+
+@pytest.mark.integration
+def test_the_backup_service_reads_the_database_and_nothing_waits_for_it(
+    unstarted: Bundle,
+) -> None:
+    services = unstarted.config(override=False)["services"]
+    backup = services["backup"]
+
+    # The server's own pg_dump, pinned: and the image restore runs pg_restore in.
+    assert backup["image"] == services["postgres"]["image"]
+    assert re.fullmatch(r"postgres:18\.7-trixie@sha256:[0-9a-f]{64}", backup["image"])
+    assert set(backup["networks"]) == {"internal"}
+    assert not backup.get("ports")
+    assert backup["restart"] == "unless-stopped"
+    assert {name: d["condition"] for name, d in backup["depends_on"].items()} == {
+        "postgres": "service_healthy"
+    }
+    for name, service in services.items():
+        assert "backup" not in service.get("depends_on", {}), name
+    # bash runs the script: a mounted file without its execute bit cannot keep the
+    # container from starting, and so cannot hold back the services started after it.
+    assert backup["init"] is True
+    assert backup["entrypoint"][0] == "bash"
+    assert backup["environment"] == {
+        "PGPASSWORD": unstarted.values["OPENIT_POSTGRES_PASSWORD"],
+        "PGHOST": "postgres",
+        "PGUSER": "postgres",
+        "OPENIT_BACKUP_DIR": unstarted.values["OPENIT_BACKUP_DIR"],
+        "OPENIT_BACKUP_TIME": "03:00",
+    }
+    (mount,) = [v for v in backup["volumes"] if v["target"] == "/backups"]
+    assert (mount["type"], mount["source"]) == ("bind", unstarted.values["OPENIT_BACKUP_DIR"])
+    assert not mount.get("read_only")
+
+
+@pytest.mark.integration
+def test_the_backup_time_reaches_the_service_when_it_is_set(unstarted: Bundle) -> None:
+    unstarted.write_env({**unstarted.values, "OPENIT_BACKUP_TIME": "04:30"})
+    try:
+        backup = unstarted.config(override=False)["services"]["backup"]
+    finally:
+        unstarted.write_env(unstarted.values)
+    assert backup["environment"]["OPENIT_BACKUP_TIME"] == "04:30"
+
+
+@pytest.fixture(scope="module")
+def running(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Bundle]:
+    """postgres and backup, with a marker table in each database."""
+    _require_docker()
+    with bundle(tmp_path_factory.mktemp("backup")) as install:
+        install.compose("up", "--detach", "--wait", "--wait-timeout", "300", "backup")
+        for database, table in MARKERS.items():
+            install.exec(
+                "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
+                "-c", f"CREATE TABLE {table} (id integer)",
+            )  # fmt: skip
+        yield install
+
+
+@pytest.mark.integration
+def test_one_round_now_holds_both_databases_in_korean_time(running: Bundle) -> None:
+    before = _names(running)
+    started = datetime.now(SEOUL)
+
+    result = _round(running)
+
+    assert result.returncode == 0, result.stderr
+    name = result.stdout.strip()
+    assert ROUND.fullmatch(name), result.stdout
+    assert _names(running) - before == {name}
+    taken = datetime.strptime(name, "%Y%m%d-%H%M%S").replace(tzinfo=SEOUL)
+    assert started - timedelta(seconds=5) <= taken <= datetime.now(SEOUL)
+    assert sorted(_inside(running, 'ls -A "/backups/$1"', name).split()) == sorted(DUMPS)
+    for database, table in MARKERS.items():
+        listed = running.exec("backup", "pg_restore", "--list", f"/backups/{name}/{database}.dump")
+        assert f"TABLE public {table} postgres" in listed.stdout, database
+
+
+@pytest.mark.integration
+def test_a_round_is_roots_and_readable_by_root_only(running: Bundle) -> None:
+    result = _round(running)
+    assert result.returncode == 0, result.stderr
+    name = result.stdout.strip()
+
+    folder = (_backups(running) / name).stat()  # as the host sees it
+    assert (folder.st_mode & 0o7777, folder.st_uid) == (0o700, 0)
+    files = _inside(running, 'stat -c "%a %u %g %n" "/backups/$1"/*', name).splitlines()
+    assert sorted(files) == sorted(f"600 0 0 /backups/{name}/{dump}" for dump in DUMPS)
+
+
+@pytest.mark.integration
+def test_no_password_reaches_the_log(running: Bundle) -> None:
+    assert _round(running).returncode == 0
+    logs = running.logs(["backup"], tail=2000)
+    assert running.values["OPENIT_POSTGRES_PASSWORD"] not in logs
+
+
+@pytest.mark.integration
+def test_rounds_older_than_14_days_go_and_nothing_else_is_touched(running: Bundle) -> None:
+    now = datetime.now(SEOUL)
+    old = _stamp(now - timedelta(days=14, hours=1))
+    older = "20000101-000000"
+    kept = _stamp(now - timedelta(days=14) + timedelta(hours=1))
+    others = {"notes.txt", f"{older}.copy", f"{older}-x", "20000102-000000"}
+    _inside(
+        running,
+        'cd /backups && mkdir "$1" "$2" "$3" "$4.copy" "$4-x" && touch "$1/openit.dump" '
+        "notes.txt 20000102-000000",
+        old, older, kept, older,
+    )  # fmt: skip
+
+    result = _round(running)
+
+    assert result.returncode == 0, result.stderr
+    names = _names(running)
+    assert old not in names and older not in names
+    assert {kept, result.stdout.strip(), *others} <= names
+    _inside(running, 'cd /backups && rm -r "$1" "$2.copy" "$2-x" notes.txt 20000102-000000',
+            kept, older)  # fmt: skip
+
+
+@pytest.mark.integration
+def test_a_failed_round_leaves_nothing_and_removes_nothing(running: Bundle) -> None:
+    old = "20000101-000000"
+    _inside(running, 'mkdir "/backups/$1"', old)
+    before = _names(running)
+
+    result = _round(running, "PGPASSWORD=not-the-password")
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "password authentication failed" in result.stderr, result.stderr
+    assert _names(running) == before  # no round, no temporary one, the old one kept
+    assert not _healthy(running)
+
+    assert _round(running).returncode == 0
+    assert _healthy(running)
+    assert old not in _names(running)
+
+
+@pytest.mark.integration
+def test_an_interrupted_round_never_looks_finished(running: Bundle) -> None:
+    """The container is killed while the second dump runs: what is left has a name no
+    round has, and the next round removes it."""
+    _inside(
+        running,
+        "mkdir -p /tmp/slow && printf '%s\\n' '#!/bin/sh' "
+        "'case \" $* \" in *keycloak*) sleep 600;; esac' 'exec /usr/bin/pg_dump \"$@\"' "
+        "> /tmp/slow/pg_dump && chmod 755 /tmp/slow/pg_dump",
+    )
+    path = _inside(running, 'printf %s "$PATH"')
+    before = _names(running)
+    command = ["docker", "compose", "--project-name", running.project]
+    command += ["--env-file", str(running.env_file)]
+    command += ["--file", str(COMPOSE_FILE), "--file", str(TEST_OVERRIDE)]
+    command += ["exec", "--no-TTY", "--env", f"PATH=/tmp/slow:{path}", "backup"]
+    halfway = subprocess.Popen(
+        [*command, "/opt/openit/backup.sh", "now"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=clean_environment(),
+    )
+    try:
+
+        def first_dump_written() -> bool:
+            listing = _inside(running, "ls -A /backups/.[!.]*/ 2>/dev/null || true")
+            return "openit.dump" in listing
+
+        _until(first_dump_written, "the first dump is written")
+        running.compose("kill", "backup")
+    finally:
+        halfway.wait(timeout=60)
+    assert halfway.returncode != 0
+
+    left = _names(running) - before
+    assert len(left) == 1 and not any(ROUND.fullmatch(name) for name in left), left
+    (leftover,) = left
+    assert leftover.startswith(".")
+
+    running.compose("up", "--detach", "--wait", "--wait-timeout", "180", "backup")
+    result = _round(running)
+    assert result.returncode == 0, result.stderr
+    assert _names(running) - before == {result.stdout.strip()}
+
+
+@pytest.mark.integration
+def test_an_invalid_backup_time_stops_the_service_by_name(running: Bundle) -> None:
+    running.write_env({**running.values, "OPENIT_BACKUP_TIME": "25:00"})
+    try:
+        running.compose("up", "--detach", "--force-recreate", "--no-deps", "backup")
+
+        def stopped() -> bool:
+            state = running.containers()["backup"]["State"]
+            return state["Status"] in {"exited", "restarting"} and state["ExitCode"] != 0
+
+        _until(stopped, "the backup service stops")
+        logs = running.logs(["backup"], tail=50)
+        assert "OPENIT_BACKUP_TIME" in logs, logs
+        assert running.containers()["postgres"]["State"]["Health"]["Status"] == "healthy"
+    finally:
+        running.write_env(running.values)
+        _up_backup(running)
+
+
+@pytest.mark.integration
+def test_the_daily_round_runs_at_the_set_time(running: Bundle) -> None:
+    at = datetime.now(SEOUL).replace(second=0, microsecond=0) + timedelta(minutes=2)
+    running.write_env({**running.values, "OPENIT_BACKUP_TIME": at.strftime("%H:%M")})
+    try:
+        _up_backup(running)
+        before = _names(running)
+
+        def ran() -> bool:
+            return any(ROUND.fullmatch(name) for name in _names(running) - before)
+
+        _until(ran, "the scheduled round", seconds=240)
+        (name,) = _names(running) - before
+        assert name.startswith(_stamp(at)[:13]), name  # at that minute
+        assert sorted(_inside(running, 'ls -A "/backups/$1"', name).split()) == sorted(DUMPS)
+        assert running.containers()["backup"]["State"]["Health"]["Status"] == "healthy"
+    finally:
+        running.write_env(running.values)
+        _up_backup(running)

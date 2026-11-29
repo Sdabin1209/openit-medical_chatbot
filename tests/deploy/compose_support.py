@@ -1,11 +1,12 @@
 """The bundle under test: `docker compose` over compose.yaml and tests/deploy/compose.test.yaml.
 
 `bundle(directory)` writes a throwaway install into `directory` (a `.env` with random
-secrets, a self-signed certificate for the two test domains, a password list and a
-weights directory without weights) under a project name of its own. `up()` starts it;
-leaving the `with` block (or `down()`) removes its containers, networks, volumes and app
-image. proxy_support.py reaches its proxy. `root` names a copy of the repository to run
-the install from, for a test that changes its files.
+secrets, a self-signed certificate for the two test domains, a password list, a weights
+directory without weights and an empty backup directory) under a project name of its own.
+`up()` starts it; leaving the `with` block (or `down()`) removes its containers, networks,
+volumes and app image, and the backups it wrote. proxy_support.py reaches its proxy.
+`root` names a copy of the repository to run the install from, for a test that changes
+its files.
 
 The test override replaces the model servers with fake_vllm.py. Nothing the operator or
 the developer has set reaches compose: `OPENIT_*` and `COMPOSE_*` are taken out of the
@@ -61,11 +62,12 @@ REQUIRED = (
     "OPENIT_ADDRESS_LIMITS",
     "OPENIT_TLS_CERT_FILE",
     "OPENIT_TLS_KEY_FILE",
+    "OPENIT_BACKUP_DIR",
 )
 
 # compose.yaml's services, by kind.
 ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master", "models-fetch")
-LONG_RUNNING = ("postgres", "keycloak", "app", "proxy", "vllm-a", "vllm-b")
+LONG_RUNNING = ("postgres", "backup", "keycloak", "app", "proxy", "vllm-a", "vllm-b")
 
 _UP_TIMEOUT_S = 1200
 _WAIT_TIMEOUT_S = 600
@@ -129,6 +131,9 @@ def _default_values(directory: Path) -> dict[str, str]:
         directory / "passwords.txt", b"passwordpassword\nqwertyuiopasdfgh\n", 0o644
     )
     models = _model_folders(directory / "models")
+    # Made here, so it is the test's own: the backup service writes root-owned rounds in it.
+    backups = directory / "backups"
+    backups.mkdir(mode=0o700, exist_ok=True)
     return {
         "OPENIT_DOMAIN": DOMAIN,
         "OPENIT_AUTH_DOMAIN": AUTH_DOMAIN,
@@ -141,6 +146,7 @@ def _default_values(directory: Path) -> dict[str, str]:
         "OPENIT_TLS_KEY_FILE": str(key_file),
         # Weights already on this computer, so models-fetch downloads nothing.
         "OPENIT_MODELS_DIR": str(models),
+        "OPENIT_BACKUP_DIR": str(backups),
         # A network of this install's own: the proxy has a fixed address on `edge`, and
         # Docker refuses a second network on the same subnet.
         "OPENIT_EDGE_SUBNET_PREFIX": f"10.{64 + secrets.randbelow(64)}.{secrets.randbelow(256)}",
@@ -269,8 +275,21 @@ class Bundle:
             "logs", "--no-color", "--tail", str(tail), *services, check=False
         ).stdout
 
+    def remove_backups(self) -> None:
+        """Empty the backup directory. Its rounds are root's, readable by root only, so
+        root in the backup service's image removes them."""
+        backups = Path(self.values.get("OPENIT_BACKUP_DIR", ""))
+        if not backups.is_absolute() or not backups.is_dir() or not any(backups.iterdir()):
+            return
+        self.compose(
+            "run", "--rm", "--no-deps", "--entrypoint", "find", "backup",
+            "/backups", "-mindepth", "1", "-delete",
+            check=False,
+        )  # fmt: skip
+
     def down(self) -> None:
-        """Remove the containers, networks, volumes and the app image."""
+        """Remove the containers, networks, volumes, backups and the app image."""
+        self.remove_backups()
         self.compose("down", "--volumes", "--remove-orphans", "--timeout", "10", check=False)
         subprocess.run(
             ["docker", "image", "rm", "--force", self.app_image],
