@@ -156,13 +156,15 @@ class KeycloakIdentityProvider:
             return UserStatus(enabled=enabled, roles=_roles([role["name"] for role in listed]))
 
     async def create_key_client(self, owner_sub: str, label: str) -> CreatedClient:
+        """A new key client named by its clientId. `owner_sub` and `label` are not sent
+        to Keycloak: ownership and label live only in our api_keys table (ruling R8)."""
         endpoint = "admin clients"
         client_id = f"{KEY_PREFIX}{uuid4()}"
         # No protocolMappers: without manage-realm Keycloak refuses them with 403 (KC
         # note §3.1). The audience comes from the client scope attached below.
         body = {
             "clientId": client_id,
-            "name": label,
+            "name": client_id,
             "enabled": True,
             "protocol": "openid-connect",
             "publicClient": False,
@@ -171,7 +173,6 @@ class KeycloakIdentityProvider:
             "standardFlowEnabled": False,
             "implicitFlowEnabled": False,
             "directAccessGrantsEnabled": False,
-            "attributes": {"openit.owner_sub": owner_sub},
         }
         made = await self._admin("POST", "/clients", endpoint, json=body)
         with _reading(endpoint):
@@ -263,9 +264,11 @@ class KeycloakIdentityProvider:
             data={"refresh_token": refresh_token},
             auth=self._web,
         )
-        # 400: the session has already ended or the token is not one; either way, done.
+        # 400 invalid_grant: the session has already ended, so it is done (ruling R9).
         with _reading(endpoint):
-            _expect(response, 204, 400)
+            if response.status_code == 400 and _json(response).get("error") == "invalid_grant":
+                return
+            _expect(response, 204)
 
     async def ping(self) -> bool:
         try:

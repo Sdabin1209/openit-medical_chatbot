@@ -225,10 +225,13 @@ async def test_key_client_create_use_delete(
     created = await provider.create_key_client(owner, label)
     try:
         assert created.client_id.startswith("key-")
-        assert label not in created.client_id
         stored = keycloak.admin.get_client(created.client_uuid)
         assert stored["clientId"] == created.client_id
-        assert stored["name"] == label
+        # Ruling R8: ownership and label live only in our table, not at Keycloak.
+        assert stored["name"] == created.client_id
+        assert label not in json.dumps(stored)
+        assert "openit.owner_sub" not in stored.get("attributes", {})
+        assert owner not in json.dumps(stored)
         assert stored["serviceAccountsEnabled"] is True
         assert stored["standardFlowEnabled"] is False
         assert stored["directAccessGrantsEnabled"] is False
@@ -534,5 +537,48 @@ async def test_create_key_client_body_and_compensation() -> None:
     assert (method, path) == ("POST", "/admin/realms/openit/clients")
     assert "protocolMappers" not in body
     assert body["clientId"].startswith("key-")
-    assert body["name"] == "label"
+    assert body["name"] == body["clientId"]
+    assert "label" not in json.dumps(body)
+    assert "owner-sub" not in json.dumps(body)
     assert ("DELETE", "/admin/realms/openit/clients/the-uuid", None) in sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (204, None),
+        (400, {"error": "invalid_grant", "error_description": "Session not active"}),
+    ],
+)
+async def test_end_session_done_on_204_or_ended_session(status: int, body: Any) -> None:
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body))
+    )
+    idp = KeycloakIdentityProvider(
+        _BASE, "openit", WEB_CLIENT_ID, "w", BACKEND_CLIENT_ID, "b", http=http
+    )
+    async with http:
+        await idp.end_session("a-refresh-token")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (400, {"error": "invalid_request", "error_description": "a-refresh-token"}),
+        (400, None),
+        (401, {"error": "unauthorized_client"}),
+    ],
+)
+async def test_end_session_raises_on_unexpected_answers(status: int, body: Any) -> None:
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body))
+    )
+    idp = KeycloakIdentityProvider(
+        _BASE, "openit", WEB_CLIENT_ID, "w", BACKEND_CLIENT_ID, "b", http=http
+    )
+    async with http:
+        with pytest.raises(IdentityProviderError) as raised:
+            await idp.end_session("a-refresh-token")
+    assert str(raised.value) == "the identity provider gave an unusable answer: logout"
