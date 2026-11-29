@@ -187,6 +187,8 @@ def _admin_token(keycloak: KeycloakRealm, username: str, password: str, otp_secr
     )
     assert exchanged.status_code == 200, exchanged.text
     access: str = exchanged.json()["access_token"]
+    # A lightweight token: the built-in client's full scope puts no role in it.
+    assert {"realm_access", "resource_access"}.isdisjoint(jwt_claims(access))
     return access
 
 
@@ -1125,6 +1127,21 @@ def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> 
     ).json()
     assert [r["name"] for r in mapped["realmMappings"]] == [PATIENT_ROLE]
     assert mapped.get("clientMappings", {}) == {}
+
+    # openit-backend keeps full scope, of a service account that holds only what the
+    # backend uses (`query-groups` comes with `view-users`).
+    backend = jwt_claims(
+        keycloak.client_token(BACKEND_CLIENT_ID, keycloak.backend_client_secret)["access_token"]
+    )
+    assert "realm_access" not in backend
+    assert set(backend["resource_access"]) == {"realm-management"}
+    assert set(backend["resource_access"]["realm-management"]["roles"]) == {
+        "create-client",
+        "manage-clients",
+        "view-users",
+        "query-users",
+        "query-groups",
+    }
 
 
 def test_web_token_carries_the_patient_role_and_nothing_else(keycloak: KeycloakRealm) -> None:
