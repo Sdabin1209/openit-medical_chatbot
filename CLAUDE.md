@@ -29,7 +29,17 @@ uv run openit-admin errors list                 # operator commands on the serve
 uv run openit-admin db upgrade                  # apply migrations
 uv run openit-admin keys revoke --owner <id>    # delete all of one patient's API keys (Q86)
 uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
+uv run pytest -q -m integration tests/browser/<file>  # browser tests (browsers in Docker); OPENIT_TEST_PLAYWRIGHT_IMAGE overrides the image
+
+npm --prefix web ci                             # web app (React) dependencies, from the lockfile only
+npm --prefix web test                           # component tests (Vitest)
+npm --prefix web run lint && npm --prefix web run typecheck
+npm --prefix web run build                      # writes web/dist
+npm --prefix web run check:api                  # generated API types match web/openapi.json
+uv run python -m openit.interfaces.export_openapi web/openapi.json  # after an API change, then gen:api
 ```
+
+Every commit must also pass the web tests, lint and typecheck. Add npm dependencies with `--before=<date 7 days ago>`: npm older than 11.10 ignores `min-release-age`. Serve the web screens by setting `OPENIT_WEB_DIR` to the built `web/dist`.
 
 The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL` and `OPENIT_SESSION_SECRET` (`src/openit/interfaces/settings.py`).
 
@@ -50,8 +60,8 @@ These come from requirements §0, §5, and §11. Each one constrains several mod
 - **The framework, not model A, decides the next item.** A's `next_item` is a model-building mistake: it stays in A's schema (to keep the trained output shape) but the service ignores it. The next item follows the questionnaire data's order and enable conditions (requirements §4 "다음 문항"). All questionnaire-specific rules (order, branching, wording) live in the questionnaire data file; none are hard-coded in the framework. The training data stays untouched.
 - **Call the models under training conditions:** `enable_thinking=false`, generation settings from the model folder's `generation_config.json`, the chat template from `chat_template.jinja`, and output caps of A = 800 tokens and B = 1.5 × the maximum output length measured in the training data.
 - **One domain module = one file = one LangGraph node function.** Each module has its own input and output schemas, sees only its own input, and has one reason to change. External systems (DB, model server) sit behind ports, and adapters live in the outer layer. Node modules never import each other; they meet only through their schemas. A pure function that several modules share lives in a shared pure-function module outside `openit/domain/turn/` (`enablement`, `progress`; design §9.4, requirements §11 supplement), and a shared constant or type lives in `types.py`. The lint-imports contract "Turn nodes do not import each other" checks this; add every new node module to it. Persistence and commit happen once, outside the graph, after it finishes. Types used by two or more modules live in a single shared-types file. Before relying on LangGraph's per-node input schema filtering, verify it against the installed version.
-- **Layer direction is enforced by `lint-imports`:** `interfaces` → (`application` | `adapters`) → `domain`, and `application`/`adapters` never import each other. When a phase adds an external I/O library (fastapi, sqlalchemy, openai, httpx, authlib, jinja2, ...), add it in the same commit to an import-linter `forbidden` contract for `openit.domain` (create that contract with the first such library).
-- **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice. `jinja2` was removed from the dependencies with the phrase layer; it returns in phase 6 for the server-rendered web (ADR 0002).
+- **Layer direction is enforced by `lint-imports`:** `interfaces` → (`application` | `adapters`) → `domain`, and `application`/`adapters` never import each other. When a phase adds an external I/O library (fastapi, sqlalchemy, openai, httpx, authlib, ...), add it in the same commit to an import-linter `forbidden` contract for `openit.domain` (create that contract with the first such library).
+- **Use one large standard tool for each job** (e.g., FastAPI) instead of composing small pieces, and never write a custom installer. Record the reason for every tool choice. `jinja2` was removed from the dependencies with the phrase layer and does not return: the web screens are a React app in `web/` (Q89, ADR 0013).
 
 ## Testing
 
