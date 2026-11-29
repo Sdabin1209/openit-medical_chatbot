@@ -326,7 +326,8 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         max_age=timedelta(hours=settings.session_max_hours),
     )
     api_keys = ApiKeyService(uow_factory, idp, clock)
-    rate_limits = RateLimits(MemoryStorage())
+    rate_limits = RateLimits(MemoryStorage(), address_limits=settings.address_limits == "on")
+    _log.info(f"address_limits_{settings.address_limits}")
     app.state.services = Services(
         sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
         turns=TurnService(

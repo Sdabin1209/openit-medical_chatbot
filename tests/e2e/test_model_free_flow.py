@@ -123,6 +123,7 @@ def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> App
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 

@@ -17,6 +17,7 @@ REQUIRED = {
     "OPENIT_BACKEND_CLIENT_SECRET": "backend-secret-value",
     "OPENIT_PUBLIC_BASE_URL": "https://openit.example.test",
     "OPENIT_SESSION_SECRET": "session-secret-value",
+    "OPENIT_ADDRESS_LIMITS": "on",
 }
 
 
@@ -128,3 +129,31 @@ def test_empty_secret_is_invalid(monkeypatch: pytest.MonkeyPatch, name: str) -> 
     with pytest.raises(ValidationError) as info:
         AppSettings(_env_file=None)  # type: ignore[call-arg]
     assert problem_lines(info.value) == [f"{name}: invalid"]
+
+
+def test_address_limits_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("OPENIT_ADDRESS_LIMITS")
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    assert problem_lines(info.value) == ["OPENIT_ADDRESS_LIMITS: missing"]
+
+
+@pytest.mark.parametrize("value", ["", "ON", "true", "1", "yes"])
+def test_address_limits_takes_only_on_or_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    for key, text in REQUIRED.items():
+        monkeypatch.setenv(key, text)
+    monkeypatch.setenv("OPENIT_ADDRESS_LIMITS", value)
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    lines = problem_lines(info.value)
+    assert lines == ["OPENIT_ADDRESS_LIMITS: invalid"]
+
+
+@pytest.mark.parametrize("value", ["on", "off"])
+def test_address_limits_loads_on_and_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    for key, text in REQUIRED.items():
+        monkeypatch.setenv(key, text)
+    monkeypatch.setenv("OPENIT_ADDRESS_LIMITS", value)
+    assert AppSettings(_env_file=None).address_limits == value  # type: ignore[call-arg]

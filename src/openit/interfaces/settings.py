@@ -1,6 +1,7 @@
 """Settings from `OPENIT_*` environment variables and `.env`, built only at the wiring point."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,10 @@ class AppSettings(KeycloakSettings):
     # The app's own public address; the login redirect URI is this plus /auth/callback.
     public_base_url: str
     session_secret: SecretStr = Field(min_length=1)
+    # Limits by client address: "off" where every client shows one address (Docker Desktop),
+    # since one attacker would then block everyone (ADR 0014). No default: the installer
+    # chooses.
+    address_limits: Literal["on", "off"]
     session_idle_minutes: int = 30
     session_max_hours: int = 12
     expose_api_docs: bool = False

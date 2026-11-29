@@ -114,6 +114,7 @@ def _settings(web_dir: Path) -> AppSettings:
         backend_client_secret=SecretStr("b"),
         public_base_url="http://test",
         session_secret=SecretStr("s"),
+        address_limits="on",
         web_dir=web_dir,
     )
 

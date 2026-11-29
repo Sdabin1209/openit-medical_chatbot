@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -80,6 +80,7 @@ def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> Ap
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 
@@ -280,6 +281,7 @@ def offline_settings() -> AppSettings:
         backend_client_secret=SecretStr("test-backend-secret"),
         public_base_url="http://test",
         session_secret=SecretStr("test-session-secret"),
+        address_limits="on",
     )
 
 
@@ -525,7 +527,12 @@ async def test_daily_maintenance_runs_every_job_though_one_fails(
     text = capsys.readouterr().err
     assert "text-that-must-not-be-logged" not in text
     lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
-    failures = {(line["level"], line.get("error_kind")) for line in lines}
+    # The startup line about the address limits is no failure.
+    failures = {
+        (line["level"], line.get("error_kind"))
+        for line in lines
+        if not line["event"].startswith("address_limits_")
+    }
     assert failures == {("warning", "internal:RuntimeError")}
 
 
@@ -533,3 +540,35 @@ def test_app_knows_the_account_console_url() -> None:
     app = create_app(offline_settings())
 
     assert app.state.account_console_url == f"{UNREACHED_IDP.rstrip('/')}/realms/openit/account"
+
+
+@pytest.mark.parametrize(("choice", "counts"), [("on", True), ("off", False)])
+@pytest.mark.asyncio
+async def test_address_limits_follow_the_setting_and_startup_logs_it(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    choice: Literal["on", "off"],
+    counts: bool,
+) -> None:
+    _start_without_database(monkeypatch)
+    app = create_app(offline_settings().model_copy(update={"address_limits": choice}))
+
+    async with app.router.lifespan_context(app):
+        limits = app.state.services.rate_limits
+        refused = False
+        try:
+            for _ in range(100):
+                limits.check("auth", "k")
+                limits.check("bearer", "k")
+        except RateLimited:
+            refused = True
+        for _ in range(30):
+            limits.check("turn", "p")
+        with pytest.raises(RateLimited):
+            limits.check("turn", "p")
+
+    assert refused is counts
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    events = {line["event"] for line in lines}
+    assert f"address_limits_{choice}" in events
+    assert f"address_limits_{'off' if choice == 'on' else 'on'}" not in events

@@ -38,13 +38,21 @@ DEFAULT_LIMITS: Final[Mapping[LimitName, RateLimitItem]] = MappingProxyType(
     }
 )
 
+# The limits keyed by client address; the installer can turn them off (ADR 0014).
+ADDRESS_LIMITS: Final[frozenset[LimitName]] = frozenset({"auth", "bearer"})
+
 
 class RateLimits:
     """Moving-window counts per limit name and key."""
 
     def __init__(
-        self, storage: MemoryStorage, overrides: Mapping[LimitName, RateLimitItem] | None = None
+        self,
+        storage: MemoryStorage,
+        overrides: Mapping[LimitName, RateLimitItem] | None = None,
+        *,
+        address_limits: bool = True,
     ) -> None:
+        self._address_limits = address_limits
         self._storage = storage
         self._limiter = MovingWindowRateLimiter(storage)
         self._limits = {**DEFAULT_LIMITS, **(overrides or {})}
@@ -53,6 +61,8 @@ class RateLimits:
 
     def check(self, name: LimitName, key: str) -> None:
         """Count one request; raise `RateLimited` when `key` is over the limit of `name`."""
+        if not self._address_limits and name in ADDRESS_LIMITS:
+            return
         item = self._limits[name]
         self._keys.add((name, key))
         # The name is part of the key: two limits of one size would share a count.

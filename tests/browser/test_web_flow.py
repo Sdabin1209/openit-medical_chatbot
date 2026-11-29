@@ -162,6 +162,7 @@ def _running_app(site: Site, database_url: str, web_dir: Path, models: Models) -
         backend_client_secret=SecretStr(keycloak.backend_client_secret),
         public_base_url=site.base_url,
         session_secret=SecretStr(secrets.token_urlsafe(32)),
+        address_limits="on",
         web_dir=web_dir,
     )
     with served(create_app(settings), port=site.port) as base:
