@@ -1,0 +1,163 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SessionContext } from "../auth";
+import { fakeFetch, json, key, problem, type Call } from "./accountServer";
+import { KeysPage } from "./KeysPage";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function show(list: ReturnType<typeof key>[], extra?: (call: Call) => Response | undefined) {
+  const calls = fakeFetch((call) => {
+    const own = extra?.(call);
+    if (own) return own;
+    if (call.method === "GET" && call.path === "/account/api-keys") return json(list);
+    return undefined;
+  });
+  const router = createMemoryRouter(
+    [
+      { path: "/keys", element: <KeysPage /> },
+      { path: "/", element: <p>목록 화면</p> },
+    ],
+    { initialEntries: ["/keys"] },
+  );
+  const view = render(
+    <SessionContext.Provider value={{ csrf: "tok", accountUrl: "https://kc.example/account" }}>
+      <RouterProvider router={router} />
+    </SessionContext.Provider>,
+  );
+  return { calls, router, ...view };
+}
+
+const issued = { ...key("k9", "내 키"), secret: "SECRET-VALUE" };
+const issueOk = (call: Call) => (call.method === "POST" ? json(issued, 201) : undefined);
+
+async function issue(label: string) {
+  await userEvent.type(await screen.findByRole("textbox", { name: /이름/ }), label);
+  await userEvent.click(screen.getByRole("button", { name: "키 발급" }));
+}
+
+describe("KeysPage", () => {
+  it("lists keys with label and time in Korean time", async () => {
+    show([key("k1", "첫 키")]);
+    const row = (await screen.findAllByRole("listitem"))[0]!;
+    expect(within(row).getByText("첫 키")).toBeVisible();
+    expect(within(row).getByText(/11\. 30\./)).toBeVisible();
+    expect(within(row).getByRole("button", { name: /폐기/ })).toBeVisible();
+  });
+
+  it("revokes only after the confirmation", async () => {
+    const { calls } = show([key("k1", "첫 키"), key("k2", "둘째 키")]);
+    await screen.findAllByRole("listitem");
+    await userEvent.click(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: /폐기/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await userEvent.click(within(dialog).getByRole("button", { name: "폐기" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    const sent = calls.find((c) => c.method === "DELETE")!;
+    expect(sent.path).toBe("/account/api-keys/k1");
+    expect(sent.csrf).toBe("tok");
+    expect(screen.getByRole("heading", { name: "발급한 키" })).toHaveFocus();
+  });
+
+  it("returns focus to the button when the revoke is cancelled", async () => {
+    show([key("k1", "첫 키")]);
+    await screen.findAllByRole("listitem");
+    const button = within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: /폐기/ });
+    await userEvent.click(button);
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "취소" }));
+    expect(button).toHaveFocus();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("issues a key with its label, shows the secret once with a copy button, and lists the key", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const { calls } = show([], issueOk);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await issue("내 키");
+    expect(await screen.findByText("SECRET-VALUE")).toBeVisible();
+    const sent = calls.find((c) => c.method === "POST")!;
+    expect(sent.path).toBe("/account/api-keys");
+    expect(sent.body).toEqual({ label: "내 키" });
+    expect(sent.csrf).toBe("tok");
+    await userEvent.click(screen.getByRole("button", { name: /복사/ }));
+    expect(writeText).toHaveBeenCalledWith("SECRET-VALUE");
+    expect(await screen.findByText(/복사했습니다/)).toBeVisible();
+    expect(within(screen.getByRole("list")).getByText("내 키")).toBeVisible();
+  });
+
+  it("drops the secret from the screen when the patient dismisses it, and when they leave", async () => {
+    const { router } = show([], issueOk);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    await userEvent.click(screen.getByRole("button", { name: /확인했습니다|닫기/ }));
+    expect(screen.queryByText("SECRET-VALUE")).not.toBeInTheDocument();
+
+    await issue("또 키");
+    await screen.findByText("SECRET-VALUE");
+    await router.navigate("/");
+    await screen.findByText("목록 화면");
+    await router.navigate("/keys");
+    await screen.findByRole("textbox", { name: /이름/ });
+    expect(screen.queryByText("SECRET-VALUE")).not.toBeInTheDocument();
+  });
+
+  it("does not store the secret in the browser", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    show([], issueOk);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("asks for a label of 1 to 64 characters", async () => {
+    const { calls } = show([], issueOk);
+    const box = await screen.findByRole("textbox", { name: /이름/ });
+    expect(box).toHaveAttribute("maxlength", "64");
+    await userEvent.click(screen.getByRole("button", { name: "키 발급" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(await screen.findByRole("alert")).toBeVisible();
+  });
+
+  it("explains the key limit on a 409", async () => {
+    show([], (call) => (call.method === "POST" ? problem(409, "/problems/api-key-limit") : undefined));
+    await issue("내 키");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/더 만들 수 없/);
+  });
+
+  it("sends the patient to log in again, back to the keys, when the login is too old", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    show([], (call) =>
+      call.method === "POST" ? problem(403, "/problems/reauthentication-required") : undefined,
+    );
+    await issue("내 키");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/auth/login?next=/keys"));
+  });
+
+  it("tells that keys stay after a password change, and how to cut off a device after removing OTP", async () => {
+    show([]);
+    await screen.findByRole("textbox", { name: /이름/ });
+    expect(screen.getByText(/비밀번호를 바꿔도/)).toBeVisible();
+    expect(screen.getByText(/기기 목록에서 로그아웃하세요/)).toBeVisible();
+    expect(screen.getByRole("link", { name: /계정/ })).toHaveAttribute("href", "https://kc.example/account");
+  });
+
+  it("has no axe violations, with the secret and the dialog showing", async () => {
+    const { container } = show([key("k1", "첫 키")], issueOk);
+    const check = async () =>
+      (await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations.map(
+        (v) => `${v.id}: ${v.help}`,
+      );
+    await screen.findAllByRole("listitem");
+    expect(await check()).toEqual([]);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    expect(await check()).toEqual([]);
+    await userEvent.click(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: /폐기/ }));
+    await screen.findByRole("dialog");
+    expect(await check()).toEqual([]);
+  });
+});

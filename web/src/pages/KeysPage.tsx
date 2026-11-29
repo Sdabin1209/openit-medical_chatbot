@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiProblem, api } from "../api/client";
+import type { ApiKeyView, IssuedKey } from "../api/types";
+import { useSession } from "../auth";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { kst } from "../time";
+import "./pages.css";
+
+const KEY_LIMIT = "/problems/api-key-limit";
+const REAUTHENTICATION = "/problems/reauthentication-required";
+const MAX_LABEL = 64;
+
+type Load = { kind: "loading" } | { kind: "ready"; keys: ApiKeyView[] } | { kind: "failed" };
+
+/** What the patient was shown when a key was issued. It lives in this component's state only. */
+interface Secret {
+  label: string;
+  secret: string;
+}
+
+/** The patient's API keys: list, issue (the secret shows once), revoke. */
+export function KeysPage() {
+  const { csrf, accountUrl } = useSession();
+  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const [label, setLabel] = useState("");
+  const [issuing, setIssuing] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [secret, setSecret] = useState<Secret | null>(null);
+  const [copied, setCopied] = useState<"none" | "done" | "failed">("none");
+  const [asking, setAsking] = useState<ApiKeyView | null>(null);
+  const [revoking, setRevoking] = useState(false);
+  const [removed, setRemoved] = useState(0);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const secretHeading = useRef<HTMLHeadingElement>(null);
+  const labelBox = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    api<ApiKeyView[]>("/account/api-keys")
+      .then((keys) => current && setLoad({ kind: "ready", keys }))
+      .catch(() => current && setLoad({ kind: "failed" }));
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (removed > 0) listHeading.current?.focus();
+  }, [removed]);
+
+  useEffect(() => {
+    if (secret !== null) secretHeading.current?.focus();
+  }, [secret]);
+
+  async function issue(event: FormEvent) {
+    event.preventDefault();
+    if (issuing) return;
+    setProblem(null);
+    if (label.length === 0 || label.length > MAX_LABEL) {
+      setProblem("이름은 1자에서 64자 사이로 적어 주세요.");
+      labelBox.current?.focus();
+      return;
+    }
+    setIssuing(true);
+    try {
+      const issued = await api<IssuedKey>("/account/api-keys", {
+        method: "POST",
+        body: { label },
+        csrf,
+      });
+      const { secret: value, ...view } = issued;
+      setSecret({ label: view.label, secret: value });
+      setCopied("none");
+      setLabel("");
+      setLoad((was) => (was.kind === "ready" ? { kind: "ready", keys: [...was.keys, view] } : was));
+    } catch (error) {
+      if (error instanceof ApiProblem && error.type === REAUTHENTICATION) {
+        window.location.assign("/auth/login?next=/keys");
+        return;
+      }
+      if (error instanceof ApiProblem && error.type === KEY_LIMIT) {
+        setProblem("키를 더 만들 수 없습니다. 쓰지 않는 키를 폐기한 뒤에 다시 시도해 주세요.");
+      } else {
+        setProblem("키를 만들지 못했습니다. 잠시 뒤에 다시 시도해 주세요.");
+      }
+    } finally {
+      setIssuing(false);
+    }
+  }
+
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied("done");
+    } catch {
+      setCopied("failed");
+    }
+  }
+
+  async function revoke(key: ApiKeyView) {
+    setRevoking(true);
+    setProblem(null);
+    try {
+      await api(`/account/api-keys/${encodeURIComponent(key.client_id)}`, { method: "DELETE", csrf });
+      setLoad((was) =>
+        was.kind === "ready" ? { kind: "ready", keys: was.keys.filter((k) => k.client_id !== key.client_id) } : was,
+      );
+      setRemoved((n) => n + 1);
+    } catch {
+      setProblem("키를 폐기하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.");
+    } finally {
+      setRevoking(false);
+      setAsking(null);
+    }
+  }
+
+  return (
+    <>
+      <h1>API 키</h1>
+      <p>
+        비밀번호를 바꿔도 만들어 둔 키는 그대로 남습니다. 키가 새어 나갔다면 아래에서 폐기하세요.
+      </p>
+      <p>
+        OTP는 계정 설정에서 켭니다. OTP를 지운 뒤에는 다른 기기에 남은 로그인이 없도록 계정 설정의 기기 목록에서
+        로그아웃하세요.{" "}
+        {accountUrl !== null && <a href={accountUrl}>계정 설정으로 가기</a>}
+      </p>
+
+      <form className="key-form" onSubmit={(event) => void issue(event)} noValidate>
+        <label htmlFor="key-label">키 이름 (1자에서 64자)</label>
+        <input
+          id="key-label"
+          ref={labelBox}
+          type="text"
+          value={label}
+          maxLength={MAX_LABEL}
+          autoComplete="off"
+          aria-describedby={problem !== null ? "key-problem" : undefined}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+        <button type="submit" className="button" disabled={issuing}>
+          키 발급
+        </button>
+      </form>
+      {problem !== null && (
+        <p id="key-problem" role="alert">
+          {problem}
+        </p>
+      )}
+
+      {secret !== null && (
+        <section className="secret" aria-labelledby="secret-title">
+          <h2 id="secret-title" ref={secretHeading} tabIndex={-1}>
+            새 키의 비밀값
+          </h2>
+          <p>「{secret.label}」 키의 비밀값입니다. 지금 한 번만 보이니 안전한 곳에 복사해 두세요.</p>
+          <code className="secret-value">{secret.secret}</code>
+          <div className="row-actions">
+            <button type="button" className="button" onClick={() => void copy(secret.secret)}>
+              복사
+            </button>
+            <button type="button" className="button button--quiet" onClick={() => setSecret(null)}>
+              닫기
+            </button>
+          </div>
+          <p role="status">
+            {copied === "done" && "복사했습니다."}
+            {copied === "failed" && "복사하지 못했습니다. 비밀값을 직접 선택해 복사해 주세요."}
+          </p>
+        </section>
+      )}
+
+      <h2 ref={listHeading} tabIndex={-1}>
+        발급한 키
+      </h2>
+      {load.kind === "loading" && <p role="status">불러오는 중입니다.</p>}
+      {load.kind === "failed" && <p role="alert">키 목록을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>}
+      {load.kind === "ready" && load.keys.length === 0 && <p>발급한 키가 없습니다.</p>}
+      {load.kind === "ready" && load.keys.length > 0 && (
+        <ul className="rows">
+          {load.keys.map((key) => (
+            <li key={key.client_id} className="row">
+              <p className="row-title">
+                <strong>{key.label}</strong>
+                <time dateTime={key.created_at}>{kst(key.created_at)}</time>
+              </p>
+              <div className="row-actions">
+                <button type="button" className="button button--quiet" onClick={() => setAsking(key)}>
+                  폐기<span className="visually-hidden"> ({key.label})</span>
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {asking !== null && (
+        <ConfirmDialog
+          title="이 키를 폐기할까요?"
+          confirmLabel="폐기"
+          busy={revoking}
+          onConfirm={() => void revoke(asking)}
+          onCancel={() => setAsking(null)}
+        >
+          <p>「{asking.label}」 키를 쓰는 프로그램은 더 이상 접속할 수 없고, 되돌릴 수 없습니다.</p>
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}

@@ -11,3 +11,5 @@ export type WaitingData = Schemas["WaitingData"];
 export type QuestionnairePage = Schemas["QuestionnairePage"];
 export type SessionSummary = Schemas["SessionSummary"];
 export type Message = Schemas["Message"];
+export type ApiKeyView = Schemas["ApiKeyView"];
+export type IssuedKey = Schemas["IssuedKey"];
