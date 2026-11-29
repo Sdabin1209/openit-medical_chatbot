@@ -435,22 +435,31 @@ _OTHER_SPELLINGS: Final = ("/x", "/init", "X")
 
 
 @pytest.mark.parametrize("page", FRAMED_PAGES)
-@pytest.mark.parametrize(("port", "realm"), [(443, "openit"), (8443, "master")])
+@pytest.mark.parametrize(
+    ("port", "realm"), [(443, "openit"), (443, "master"), (8443, "openit"), (8443, "master")]
+)
 def test_every_spelling_of_a_framed_page_carries_the_policy(
     proxy: Proxy, port: int, realm: str, page: str
 ) -> None:
     """A spelling Keycloak serves as the page gets the proxy's policy as well; the others
-    are not the page."""
+    are not the page. 8443 serves both realms; 443 refuses every spelling of master's
+    (Q94)."""
     base = f"/realms/{realm}/protocol/openid-connect/"
+    others = (
+        *(page + other for other in _OTHER_SPELLINGS),
+        page.upper(),
+        page.replace(".html", ".HTML"),
+    )
+    if (port, realm) == (443, "master"):
+        for spelling in (*(page + served for served in _SERVED_SPELLINGS), *others):
+            answer = proxy.raw("GET", AUTH_DOMAIN, base + spelling, port=port)
+            assert answer.status == 404 and answer.from_proxy, (spelling, answer.status)
+        return
     for spelling in _SERVED_SPELLINGS:
         answer = proxy.raw("GET", AUTH_DOMAIN, base + page + spelling, port=port)
         assert answer.status == 200, (spelling, answer.status)
         assert answer.all("Content-Security-Policy") == [FRAMED_POLICY, FRAMED_ANCESTORS], spelling
-    for spelling in (
-        *(page + other for other in _OTHER_SPELLINGS),
-        page.upper(),
-        page.replace(".html", ".HTML"),
-    ):
+    for spelling in others:
         answer = proxy.raw("GET", AUTH_DOMAIN, base + spelling, port=port)
         html = any("text/html" in value for value in answer.all("Content-Type"))
         policies = answer.all("Content-Security-Policy")

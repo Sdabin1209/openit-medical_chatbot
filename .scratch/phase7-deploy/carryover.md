@@ -188,6 +188,9 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 - **Compose version:** the bundle has only run on Docker Desktop's Compose 2.40.3 with Engine 28.5.1. No lower bound was found or tested. Either require 2.40.3 or later, or test an older one before naming it.
 - `OPENIT_ADDRESS_LIMITS`: `on` on plain Linux, `off` on Docker Desktop (ADR 0014), and what `off` leaves open.
 - The TLS certificate: publicly trusted, both names; after renewing it, run the update command (ASVS 12.2.2).
+- **Certificate renewal:** port 80 serves only the screens' redirects, so an HTTP-01 challenge cannot pass through the proxy. Use DNS-01, or the ACME client's standalone mode with hooks that stop the proxy before and start it after. `docker compose up -d --no-deps --force-recreate proxy` takes up a new certificate without reloading the models (untested, like the update command's, below).
+- **Master realm logins:** the master realm has no brute-force protection and 8443 has no rate limit. Turn on brute-force protection on master, or give a human master admin an OTP.
+- **The checkout's file modes:** the files mounted from `deploy/` must be readable by every user. A checkout made under umask 027 or 077 breaks Keycloak (the password list), config-cli (the realm file) and the PostgreSQL init script.
 - The master console: on the server, or through an SSH tunnel of port 8443, with the auth domain pointing at 127.0.0.1 in the hosts file of the computer that opens it. The master realm and its console are English (Q39 covers the openit realm).
 - Parent domain warning, log driver override, host clock sync (NTP), how to attach Prometheus (requirements §9), the production password list and its false-positive check, `OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES` and the setting bounds.
 - Weights: the three `OPENIT_HF_` settings for the private repository, or `OPENIT_MODELS_DIR`.
@@ -200,8 +203,10 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 - **Scope-mapping removals** (and other list entries config-cli's `no-delete` keeps) need their own step: taking them out of the realm file does not take them out of an installed realm (`deploy/keycloak/config-cli.settings` lists what is kept).
 - **The password list is checked only at Keycloak's start:** a list emptied while Keycloak runs is not caught until the next restart.
 - While the app is stopped or recreated, a request through the proxy waits nginx's 60 s connect timeout before its 504.
+- **Stopping the bundle fails running turns:** `docker compose stop` and `down` stop vllm-a and vllm-b first (they wait on models-fetch, which waits on the proxy), so a turn still running fails at the model servers. To let them end, stop the proxy first (`docker compose stop proxy`: nginx's SIGQUIT lets open connections end within its `stop_grace_period`), then the rest. Untested.
 - The update command recreates every container, so the container logs from before the update are gone (copy them off first if needed).
-- Keycloak's server log has WARN lines with the username and address of failed logins; the proxy's error lines (502, 504, 413) have the client address, referrer and the query string, OIDC `code` included (ASVS appendix K).
+- Every update with `--build` leaves the previous app image dangling: run `docker image prune` after it.
+- Keycloak's server log has no line for a failed login: both realms have no event listener (`eventsListeners` `[]`, `test_realm_apply.py::test_a_failed_login_is_stored_as_an_event_and_never_logged`), and the events, with username and address, are stored in Keycloak's database for 180 days. Adding a listener (`jboss-logging`) in the console brings the WARN lines back until the next update. The proxy's error lines (502, 504, 413) have the client address, referrer and the query string, OIDC `code` included (ASVS appendix K).
 
 ### GPU-server checklist (requirements §12; the user opens the server)
 
@@ -219,7 +224,7 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 - A client disconnect reaching the app through nginx.
 - The real host ports 80, 443 and 8443 (the tests publish on free loopback ports), and limits `on` on a real Linux host with outside clients.
 - A renewed TLS certificate taken up by the update command.
-- The master refusal on 443 after the update (checked before it only); no failure test for the `keycloak-master` one-shot.
+- ~~The master refusal on 443 after the update (checked before it only);~~ DONE (`test_bundle_flow.py` checks it after the update too). No failure test for the `keycloak-master` one-shot.
 - HTTP request smuggling: ASVS 4.2.1 stays 7단계 몫 until a test sends conflicting `Content-Length` and `Transfer-Encoding`, a bad chunked body, and an HTTP/2 length mismatch through the proxy.
 - Keycloak `/resources/` asked for a folder (ASVS 13.4.3 note).
 - Keycloak screens not driven in a browser under the content policy: security keys (webauthn), credential removal confirmation, profile verification, page expired, password or OTP change started from the account console, the OTP page with two or more OTPs.
@@ -236,4 +241,4 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 ### Found while recording
 
 - `deploy/openit.env.example` names the private weights repository as its example value (Hugging Face section). Replace it with a neutral example; the repository's name should not be in a committed file.
-- `docs/security/asvs-5-l2.md` K25 measured the Keycloak event log line on the master realm only; check it on the openit realm when convenient.
+- ~~`docs/security/asvs-5-l2.md` K25 measured the Keycloak event log line on the master realm only; check it on the openit realm when convenient.~~ DONE: the line was there on the openit realm too; both realms now have no event listener (`test_realm_apply.py::test_a_failed_login_is_stored_as_an_event_and_never_logged`).

@@ -30,7 +30,7 @@
 - **keycloak-config-cli는 지금의 realm 파일을 그대로 적용하지 못한다.** 두 가지 막힘이 있다(4.3절). 첫째 인증기 설정 별칭의 `:`를 Keycloak 26.8.2가 Admin API에서 거절한다. 둘째 `realm-management` client를 파일에 두면 비밀 읽기가 403이다. 별칭을 바꾸고 그 client를 빼면 적용되고, 고정 flow id와 `security-admin-console`의 바인딩이 그대로 남는다(실측).
 - config-cli는 `${...}` 자리표시자를 기본으로 바꾸지 않는다. 켜지 않으면 `${OPENIT_WEB_CLIENT_SECRET}` 글자 그대로 client 비밀이 된다(4.3절). 이것이 R7 시험이 막으려는 사고와 같은 종류다.
 - Keycloak 이미지에는 curl도 wget도 없다. 헬스체크는 bash의 `/dev/tcp`로 관리 포트 9000에 한다(실측 200).
-- 한 GPU에 vLLM 둘: `--gpu-memory-utilization` 0.45씩, A가 healthy가 된 뒤 B를 띄운다. 24 GB에서의 동시 기동은 이 PC에서 못 쟀다.
+- 한 GPU에 vLLM 둘: `--gpu-memory-utilization` 0.45씩, A가 답한 뒤 B를 띄운다(`deploy/vllm/wait_for.py`, 3절). 24 GB에서의 동시 기동은 이 PC에서 못 쟀다.
 - GPU 없는 PC에서는 vLLM 서비스를 가짜 OpenAI 서버로 바꾸는 compose 덮어쓰기 파일(`-f base -f fake`)로 시험한다. 단, 기본 파일의 `${VAR:?}`는 덮어써도 먼저 평가되므로 시험에서 더미 값을 줘야 한다(실측).
 
 ## 1. Compose 동작
@@ -62,7 +62,7 @@
 - 권장 순서:
   - `postgres` (healthy) → `db-upgrade` (`openit-admin db upgrade`, 일회성) → `app` (`db-upgrade`가 `service_completed_successfully`, `keycloak`이 `service_healthy`).
   - `postgres` (healthy) → `keycloak` (healthy) → `keycloak-config` (config-cli, 일회성) → `app`. app이 realm 적용 뒤에 뜨도록 한다. (`openit-web`, `openit-backend`가 있어야 앱이 동작한다.)
-  - `vllm-a` (healthy) → `vllm-b` (healthy) → `app`.
+  - `vllm-a` (healthy) → `vllm-b` (healthy) → `app`. 묶음은 이와 다르다: 앱은 모델 서버를 기다리지 않고, B는 `depends_on`이 아니라 `deploy/vllm/wait_for.py`로 A를 기다린다(3절).
   - `app` (healthy) → `proxy`.
 - `service_healthy`를 쓰는 서비스는 healthcheck가 있어야 한다. 없으면 `up`이 실패한다(공식 문서의 조건 정의, 이 PC에서 시험하지 않았다, 미검증).
 - 일회성 서비스에는 `restart: "no"`(기본)를 둔다. `restart: unless-stopped`를 주면 끝난 뒤 다시 도는 문제가 생긴다(문서의 정의에서 읽었고 시험하지 않았다, 미검증).
@@ -174,7 +174,7 @@
 `vllm-and-token-budgets.md` 4, 6장과 채택값(3단계 설계 §11)을 따른다. 채택값은 `--max-model-len` A 5120, B 4096이다(설정의 `a_max_model_len`, `b_max_model_len` 기본값). 아래 산술은 이전 노트의 2048/1024 기준과 다르므로 다시 계산해야 한다.
 
 - **메모리:** `--gpu-memory-utilization`은 **인스턴스별 상한**이고 `총 메모리 × 값`이다. 비워 두면 0.34.0에서는 1.0이 된다 [`vllm-and-token-budgets.md` 4장, 소스]. 두 서버 모두 값을 명시한다. 이전 노트의 산술: 가중치와 고정비가 인스턴스당 약 7.65 GiB(RTX 4070 SUPER, 12 GB, `max-model-len 2048`)이고, 24 GB에서 0.45씩이면 인스턴스당 KV가 약 2.9 GiB(약 21,000토큰)다. **채택 길이(5120, 4096)에서 KV가 한 시퀀스(A 5120토큰 = 약 720 MiB)를 담는지는 24 GB에서 재야 한다**(토큰당 144 KiB, 5120 × 144 KiB = 720 MiB). 합 0.90, 남는 10%(약 2.3 GiB)는 드라이버와 기타 몫이다. **24 GB에서의 동시 기동은 못 쟀다(미검증).** 첫 배포에서 기동 로그의 `GPU KV cache size`를 확인한다.
-- **순서:** 두 서버가 동시에 시작하면 각자 "현재 비어 있는 메모리"를 보고 예산을 잡는 방식과 부딪힐 수 있다. 0.34.0은 다른 프로세스가 나중에 메모리를 잡는 경우를 문서가 경고한다 [`vllm-and-token-budgets.md` 4장]. 그러므로 A가 healthy가 된 뒤에 B를 띄운다(`depends_on: vllm-a: {condition: service_healthy}`). 이 순서는 판단이고 두 서버 동시 기동을 실측하지 않았다(미검증). 기동 시간이 길어지는 대가가 있다. 이 PC에서 모델 하나의 기동은 44초(컴파일 18.8초 포함)였다.
+- **순서:** 두 서버가 동시에 시작하면 각자 "현재 비어 있는 메모리"를 보고 예산을 잡는 방식과 부딪힐 수 있다. 0.34.0은 다른 프로세스가 나중에 메모리를 잡는 경우를 문서가 경고한다 [`vllm-and-token-budgets.md` 4장]. 그러므로 A가 답한 뒤에 B를 띄운다. 묶음은 `depends_on`이 아니라 B의 진입점 `deploy/vllm/wait_for.py`로 한다: A의 `/v1/models`가 키에 답할 때까지 기다린 뒤 `vllm serve`가 된다. `depends_on`은 재부팅 뒤 Docker가 컨테이너를 다시 시작할 때 지켜지지 않기 때문이다. 이 순서는 판단이고 두 서버 동시 기동을 실측하지 않았다(미검증). 기동 시간이 길어지는 대가가 있다. 이 PC에서 모델 하나의 기동은 44초(컴파일 18.8초 포함)였다.
 - **공통 플래그:** `--served-model-name openit-a`/`openit-b`, `--api-key`(또는 `VLLM_API_KEY`, 앱의 `OPENIT_VLLM_API_KEY`와 같은 값), `--default-chat-template-kwargs '{"enable_thinking": false}'`, `--max-model-len`. 양자화 플래그는 없다. 포트는 컨테이너 안에서 둘 다 8000이어도 된다(서비스 이름으로 구분). 호스트 포트는 게시하지 않는다.
 - **컨테이너 인자:** 이미지의 ENTRYPOINT는 `vllm serve`다(Dockerfile v0.34.0). compose의 `command:`에는 모델과 플래그만 적는다. `command: ["/models/A", "--served-model-name", "openit-a", ...]`.
 - **공유 메모리:** 공식 예시는 `--ipc=host`다. `--shm-size`도 된다 [vD-docker]. 텐서 병렬이 아니면 크게 필요하지 않다. Compose에는 `ipc: host` 또는 `shm_size: 2gb`가 있다(shm 크기는 판단, 미검증).
@@ -271,13 +271,13 @@
 
 | 서비스 | 이미지(판 + digest 고정) | 비고 |
 |---|---|---|
-| `proxy` | `nginx:1.30.8-alpine-slim@sha256:e9eaa729…7ff0e` | 유일하게 호스트 포트(80, 443) 게시. 설정 템플릿 + `limits-on/off.conf`(1.1절) + 운영자의 인증서. `app`이 healthy가 된 뒤 시작 |
+| `proxy` | `nginx:1.30.8-alpine-slim@sha256:e9eaa729…7ff0e` | 유일하게 호스트 포트(80, 443) 게시. 설정 템플릿 + `limits-on/off.conf`(1.1절) + 운영자의 인증서. `app`이 healthy가 된 뒤 시작. 이미지의 진입점 스크립트 `10-listen-on-ipv6-by-default.sh`는 기본 `conf.d/default.conf`에 `listen [::]:80`을 더하지만, 그 뒤의 `20-envsubst-on-templates.sh`가 우리 템플릿으로 같은 파일을 바꿔 쓰므로 `[::]` 리스너는 실행 설정에 남지 않는다(스크립트를 읽어 확인) |
 | `app` | 자체 이미지, 기반 `python:3.12.16-slim-trixie@sha256:5b5fe805…15016`, 웹 빌드 단계 `node:24.22.3-trixie-slim@sha256:4d00acb4…9d4` | 프로세스 하나. `stop_grace_period: 90s`. `HTTP_PROXY` 없음. `OPENIT_FORWARDED_ALLOW_IPS`는 프록시 주소. 헬스체크는 `python3 -c urllib /healthz` |
 | `db-upgrade` | 앱 이미지, `openit-admin db upgrade` | 일회성. `postgres` healthy 뒤. `app`이 `service_completed_successfully`로 기다림 |
 | `keycloak` | `quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e…38b3` | `start`, `KC_HOSTNAME`, `KC_HTTP_ENABLED`, `KC_PROXY_HEADERS`, `KC_HEALTH_ENABLED`, `KC_DB=postgres`, 차단 목록 마운트. 헬스체크는 bash `/dev/tcp` 9000 |
 | `keycloak-config` | `adorsys/keycloak-config-cli:6.6.0-26.8.1@sha256:1fafe082…92f2` | 일회성. 4.3절의 두 가지 파일 수정이 먼저 필요하다 |
 | `postgres` | `postgres:18.7-trixie@sha256:64c8b0d3…9328` | DB 둘, 계정 둘(서비스별). `pg_isready` 헬스체크. 내부망만 |
-| `vllm-a`, `vllm-b` | `vllm/vllm-openai:v0.34.0@sha256:20fdb089…1ce1` | 둘 다 `--gpu-memory-utilization 0.45`, `count: all`, B는 A healthy 뒤. 호스트 포트 없음. `--api-key` |
+| `vllm-a`, `vllm-b` | `vllm/vllm-openai:v0.34.0@sha256:20fdb089…1ce1` | 둘 다 `--gpu-memory-utilization 0.45`, `count: all`, B는 A가 답한 뒤(`deploy/vllm/wait_for.py`). 호스트 포트 없음. `--api-key` |
 | `backup`(나중) | `postgres:18.7-trixie`(같은 이미지에 `pg_dump`) | 매일 `pg_dump`, 14일 보관. 18.7 이상(2.1절). 서비스 형태(cron 이미지, 호스트 cron, 앱 서비스 안의 스케줄러)는 미정 |
 
 - 망: `edge`(proxy ↔ app, proxy ↔ keycloak)와 `internal`(`internal: true`: app, postgres, keycloak, vllm, config 서비스). 공통 `logging` 앵커. 모든 서비스에 `restart: unless-stopped`(일회성 제외), `init`/`read_only`/`cap_drop` 점검은 서비스별 시험이 필요하다(미검증).

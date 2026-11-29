@@ -194,8 +194,8 @@ services:
         condition: service_healthy
     networks: [internal]
 
-  # The master realm's public address, which config-cli cannot set, and its content
-  # policy (see the script).
+  # The master realm's public address, which config-cli cannot set, its content policy
+  # and its events (see the script).
   keycloak-master:
     <<: *one-shot
     image: *keycloak-image
@@ -232,7 +232,7 @@ services:
       OPENIT_VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
       OPENIT_A_MAX_MODEL_LEN: ${OPENIT_A_MAX_MODEL_LEN:-5120}
       OPENIT_B_MAX_MODEL_LEN: ${OPENIT_B_MAX_MODEL_LEN:-4096}
-      # Keep stop_grace_period below larger than this.
+      # Keep stop_grace_period (below) larger than this.
       OPENIT_SHUTDOWN_GRACE_SECONDS: ${OPENIT_SHUTDOWN_GRACE_SECONDS:-70}
       OPENIT_TURN_CONCURRENCY:
       OPENIT_FIRST_TOKEN_BUDGET_SECONDS:
@@ -370,7 +370,9 @@ services:
     depends_on:
       app:
         condition: service_healthy
-    # It stops before the app does: running turns finish through it.
+    # It stops before the app does (SIGQUIT: open connections end first), but after the
+    # model servers, which wait on models-fetch, which waits on it: a turn still running
+    # at `docker compose stop` or `down` fails at the model servers.
     stop_grace_period: ${OPENIT_STOP_GRACE_PERIOD:-90s}
     networks:
       edge:

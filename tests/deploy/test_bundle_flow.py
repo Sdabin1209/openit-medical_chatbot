@@ -11,7 +11,7 @@ servers:
 3. The master realm is refused on 443 and served on the server's own listener.
 4. An app source file and an nginx file change, and the update command is run. Both
    changes show; the account, its login, its questionnaire and the API key still work, and
-   the master realm has its content policy again.
+   the master realm is still refused on 443 and has its content policy again.
 
 What single parts of the install do is pinned by the other files of tests/deploy/.
 """
@@ -400,7 +400,8 @@ def test_the_bundle_serves_a_patient_and_keeps_them_through_an_update(running: B
 
     proxy = Proxy(running)  # New containers, new published ports.
     assert _shown_changes(proxy) == (True, True)
-    assert _master_policy(proxy) == [SCREEN_POLICY]
+    with _operator(running, proxy) as operator:
+        _assert_master_is_for_the_server_alone(proxy, operator)
     assert _patients_data(proxy, key) == before
     with browsers_on(running) as endpoint:
         asyncio.run(_later_visit(endpoint, username, cookies))
