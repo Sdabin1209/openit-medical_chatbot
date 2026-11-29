@@ -59,6 +59,8 @@ class AppSettings(KeycloakSettings):
     # Must be the role in openit-web's `scopeMappings` (realm file), the only one a web
     # token can carry: another value refuses every web session.
     patient_role: str = "patient"
+    # The built web app (`web/dist`); unset, the app serves the API only.
+    web_dir: Path | None = None
 
 
 def problem_lines(error: ValidationError) -> list[str]:

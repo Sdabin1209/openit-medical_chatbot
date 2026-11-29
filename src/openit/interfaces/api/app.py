@@ -60,6 +60,7 @@ from openit.interfaces.api.security_headers import SecurityHeadersMiddleware
 from openit.interfaces.api.services import Services
 from openit.interfaces.api.sessions import session_router
 from openit.interfaces.api.turns import turn_router
+from openit.interfaces.api.web import INDEX_FILE, mount_web
 from openit.interfaces.logging import configure_logging
 from openit.interfaces.settings import AppSettings
 
@@ -86,6 +87,7 @@ _VERSION_CONFLICT: Final = (
     "the configured questionnaire's url and version are registered with different content;"
     " to change the content, raise the version in all three questionnaire files"
 )
+_NO_WEB_INDEX: Final = "OPENIT_WEB_DIR is set but has no index.html; build the web app first"
 
 
 class StartupRefused(RuntimeError):
@@ -130,12 +132,14 @@ def create_api(
     lifespan: Lifespan | None = None,
     expose_api_docs: bool = False,
     account_console_url: str | None = None,
+    web_dir: Path | None = None,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`.
 
     The two dependency arguments replace the credential checks, for tests only. Without
     `oidc`, `/auth/login` and `/auth/callback` are not mounted. The API docs are served
-    only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
+    only when `expose_api_docs` is set (design §8, ASVS 13.4.5). The web build in `web_dir`
+    is served when given."""
     app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
         docs_url="/docs" if expose_api_docs else None,
@@ -172,6 +176,8 @@ def create_api(
             same_site="lax",
         )
         app.include_router(login_router)
+    if web_dir is not None:
+        mount_web(app, web_dir)
     return app
 
 
@@ -365,6 +371,8 @@ def create_app(
     """The service app. Its lifespan opens the database, registers the configured
     questionnaire, builds the model adapters and the services, and closes them all
     again; a failed startup closes whatever it had opened before it re-raises."""
+    if settings.web_dir is not None and not (settings.web_dir / INDEX_FILE).is_file():
+        raise StartupRefused(_NO_WEB_INDEX)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -399,6 +407,7 @@ def create_app(
         lifespan=lifespan,
         expose_api_docs=settings.expose_api_docs,
         account_console_url=_account_console_url(settings),
+        web_dir=settings.web_dir,
     )
 
 
