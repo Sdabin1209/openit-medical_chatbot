@@ -147,7 +147,7 @@ def _default_values(directory: Path) -> dict[str, str]:
     }
 
 
-def _clean_environment() -> dict[str, str]:
+def clean_environment() -> dict[str, str]:
     """The process environment without what compose would interpolate or be steered by."""
     return {
         name: value
@@ -203,7 +203,7 @@ class Bundle:
             text=True,
             timeout=timeout,
             check=False,
-            env=_clean_environment(),
+            env=clean_environment(),
         )
         if check and result.returncode != 0:
             raise RuntimeError(f"docker compose {' '.join(args[:3])} failed:\n{result.stderr}")

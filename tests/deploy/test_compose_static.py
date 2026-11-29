@@ -1,12 +1,17 @@
-"""What the install bundle's files say, checked without Docker: the compose file, the
-settings sample and what git ignores. What compose makes of them is test_compose_core.py.
+"""What the install bundle's files say, checked without a Docker daemon: the compose file,
+the settings sample and what git ignores. The GPU override's tests render the model with
+`docker compose config`, which needs the docker CLI and its compose plugin but no daemon;
+they skip without them. What compose makes of the files is test_compose_core.py.
 """
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from openit.interfaces.settings import AppSettings
 from tests.deploy.compose_support import (
@@ -14,8 +19,8 @@ from tests.deploy.compose_support import (
     ENV_EXAMPLE,
     REQUIRED,
     ROOT,
-    _clean_environment,
     bundle,
+    clean_environment,
 )
 
 GPU_OVERRIDE = ROOT / "tests" / "deploy" / "compose.gpu.yaml"
@@ -80,8 +85,25 @@ def test_the_filled_settings_file_cannot_be_committed() -> None:
     assert ignored.returncode == 0
 
 
+def _require_compose_cli() -> None:
+    """Skip when the docker CLI or its compose plugin is missing (no daemon is needed)."""
+    if shutil.which("docker") is None:
+        pytest.skip("the docker CLI is not installed")
+    probe = subprocess.run(
+        ["docker", "compose", "version"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env=clean_environment(),
+    )
+    if probe.returncode != 0:
+        pytest.skip(f"the docker compose plugin is not available: {probe.stderr.strip()}")
+
+
 def _gpu_model(tmp_path: Path) -> dict[str, Any]:
     """compose.yaml with the GPU override, as the operator on the GPU server runs it."""
+    _require_compose_cli()
     install = bundle(tmp_path)
     command = ["docker", "compose", "--project-name", install.project]
     command += ["--env-file", str(install.env_file)]
@@ -93,7 +115,7 @@ def _gpu_model(tmp_path: Path) -> dict[str, Any]:
         text=True,
         timeout=120,
         check=False,
-        env=_clean_environment(),
+        env=clean_environment(),
     )
     assert result.returncode == 0, result.stderr
     model: dict[str, Any] = json.loads(result.stdout)
