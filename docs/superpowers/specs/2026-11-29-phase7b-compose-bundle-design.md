@@ -1,6 +1,6 @@
 # 7단계 2부 설계: 설치 묶음
 
-작성 2026-11-29. 상태: 검토 반영, 사용자 승인 전.
+작성 2026-11-29. 상태: 사용자 승인(2026-11-29). 최상위 관리 화면 접속 방식은 승인 뒤 확인하며 고쳤다(6장).
 
 근거 표시: [R] 요구사항(`NoneCommit/requirements.md`), [U] 사용자 결정, [이월] `.scratch/phase7-deploy/carryover.md`, [조사] `docs/research/compose-bundle.md`, [판단] 제가 정한 것. **함께 읽을 것: 이월 문서 전체.** 이 설계가 바꾸지 않은 이월 항목은 그대로 유효하다.
 
@@ -41,6 +41,7 @@
 - **이미지**는 판과 digest로 고정한다[조사 2장]: postgres 18.7, Keycloak 26.8.2, keycloak-config-cli 6.6.0-26.8.1, vLLM 0.34.0, Python 3.12.16 slim, Node 24.22.3 slim(웹 빌드만), nginx 1.30.8 alpine-slim. 착수 때 보안 권고를 다시 확인한다.
 - **시작 순서**[조사 1.2]: postgres → db-upgrade → app; postgres → keycloak → keycloak-config → app; app → proxy; models-fetch → vllm-a, vllm-b. **app은 모델 서버를 기다리지 않는다**[판단]: 첫 설치의 가중치 다운로드나 GPU 장애가 로그인과 문진표 보기까지 막지 않게 한다(모델이 없으면 턴만 실패한다). B는 자기 시작 스크립트에서 A의 `/v1/models`를 기다린다(재부팅 때는 `depends_on`이 적용되지 않으므로).
 - **갱신 명령**[R Q49, 판단]: `docker compose up -d --build --force-recreate` 하나. `up -d`만으로는 바뀐 앱 코드, nginx 설정, 갱신한 인증서가 적용되지 않는다(검토에서 확인). 일회성 서비스(DB 변경, realm 적용)도 이때 다시 돈다. 모든 서비스가 다시 떠서 모델을 올리는 몇 분 동안 문진 턴이 안 된다.
+- **필요한 Docker 판**: 일반 리눅스는 Docker Engine 28 이상(위 이유). Compose 판 하한은 쓰는 문법으로 정해 설치 문서에 적는다.
 - 상시 서비스는 `restart: unless-stopped`, 로그는 `local` 드라이버(회전). 운영자는 덮어쓰기 파일로 로그 블록 전체를 바꾼다(드라이버마다 옵션이 다름)[R §10 13번].
 
 ## 5. 설정 파일
@@ -61,7 +62,7 @@
 - **막는 것**
   - 서비스 도메인: `/metrics`, `/readyz`(13.4.5).
   - 인증 도메인은 **허용 목록**으로 연다: `/realms/openit/`, `/resources/`, `/.well-known/`, openit 관리 화면이 쓰는 경로(`/admin/openit/`, `/admin/realms/openit`, 콘솔이 부르는 것)[U Q94]. 그 밖(master realm과 그 관리 화면 포함)은 거절. 콘솔이 실제로 부르는 경로는 브라우저 시험으로 정한다. 인증 도메인 전체에서 `;`가 든 경로를 거절한다(`/realms/openit/..;/master/` 시험).
-  - **master 관리 화면은 서버에서만**[U Q94]: `127.0.0.1:8443`의 두 번째 nginx 리스너가 인증 도메인의 모든 경로를 연다. 운영자는 서버에서(또는 SSH 터널로) 이 포트를 쓰고, `auth.<도메인>`을 127.0.0.1로 가리켜 접속한다(Keycloak이 공개 주소로 화면을 만들기 때문). 사람 master 관리자는 `kc.sh bootstrap-admin user`로 만든다(3부 문서).
+  - **master 관리 화면은 서버 자신에서만**[U Q94]: `127.0.0.1:8443`의 두 번째 nginx 리스너가 인증 도메인의 모든 경로를 연다. 같은 서브넷의 다른 기기에서도 닿지 않는다(이 PC의 Docker Desktop에서 실측: 127.0.0.1만 열림. 일반 리눅스는 Docker Engine 28 이상이어야 한다. 그 전 판은 같은 L2의 기기가 localhost 게시 포트에 닿는다[Docker 문서]). **master realm의 frontend URL을 `https://<인증 도메인>:8443`으로 둔다**[판단]: 안 두면 Keycloak이 화면 주소를 443으로 만들어, 서버에서도 막힌 공개 주소로 넘어간다. openit realm은 그대로 443이다. 운영자는 서버에서(원격이면 SSH 터널로 8443을 넘겨) 그 PC의 hosts에 인증 도메인을 127.0.0.1로 적고 접속한다. 이 구성이 config-cli의 내부 접속과 함께 동작하는지 첫 작업에서 확인한다. 사람 master 관리자는 `kc.sh bootstrap-admin user`로 만든다(3부 문서).
   - 계정 REST의 `DELETE` 네 경로(`/realms/openit/account/credentials/*`, `/realms/openit/account/v1alpha1/credentials/*`, 끝 `/` 유무)[이월 R23, 출시 관문]. `;` 경로 매개변수와 인코딩 변형도 시험한다.
 - **속도 제한**: `on`이면 로그인·OTP 제출(`/realms/openit/login-actions/*`), 가입, 토큰 주소에 주소별 `limit_req`. 값은 설정(기본: 주소당 분당 30, 짧은 몰림 허용)[판단]. `off`면 없음[R Q92].
 
