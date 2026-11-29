@@ -167,7 +167,10 @@ class AuthService:
     @staticmethod
     def verify_csrf(expected: str, given: str | None) -> None:
         """Compare in constant time; CsrfMismatch when `given` is missing or differs."""
-        if given is None or not hmac.compare_digest(expected.encode(), given.encode()):
+        # "surrogatepass" encodes any str, so odd input is a mismatch and never an error.
+        if given is None or not hmac.compare_digest(
+            expected.encode(errors="surrogatepass"), given.encode(errors="surrogatepass")
+        ):
             raise CsrfMismatch()
 
     async def idp_ping(self) -> bool:

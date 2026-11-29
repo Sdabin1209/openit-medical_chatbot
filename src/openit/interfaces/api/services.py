@@ -2,9 +2,9 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import Request
+from fastapi import Depends, Request
 
 from openit.application.api_keys import ApiKeyService
 from openit.application.auth import AuthService
@@ -23,3 +23,6 @@ class Services:
 
 def get_services(request: Request) -> Services:
     return cast(Services, request.app.state.services)
+
+
+ServicesDep = Annotated[Services, Depends(get_services)]

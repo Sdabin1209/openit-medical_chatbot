@@ -309,6 +309,12 @@ async def test_verify_csrf_constant_time_mismatch(monkeypatch: pytest.MonkeyPatc
     assert compared == [(b"token-a", b"token-a"), (b"token-a", b"token-b")]
 
 
+async def test_verify_csrf_takes_any_str() -> None:
+    # A lone surrogate, as a form with an odd charset can carry, is a mismatch, not a crash.
+    with pytest.raises(CsrfMismatch):
+        AuthService.verify_csrf("token-a", "\ud800")
+
+
 async def test_idp_error_is_identity_unavailable() -> None:
     setup = Setup()
     token = await setup.key_token()

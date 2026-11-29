@@ -21,7 +21,7 @@ from openit.application.errors import (
     SessionNotActive,
     SessionNotFound,
 )
-from openit.interfaces.api.auth import SESSION_COOKIE
+from openit.interfaces.api.auth import SESSION_COOKIE, WebNotAuthenticated
 
 log = structlog.get_logger("openit.api")
 _auth_log = logging.getLogger(__name__)
@@ -45,8 +45,10 @@ async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
     _auth_failure(exc.reason)
     response = problem(401, "로그인이 필요함", "로그인이 필요합니다.")
     response.headers["WWW-Authenticate"] = "Bearer"
-    # A stale or unknown session cookie goes too (design §15.18).
-    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    # Only the cookie that came with a web request and failed goes. An API 401, or one
+    # without the cookie, touches none: a cross-site link must not log anyone out (R13).
+    if isinstance(exc, WebNotAuthenticated):
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response
 
 

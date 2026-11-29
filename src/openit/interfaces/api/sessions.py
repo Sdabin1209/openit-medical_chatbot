@@ -8,12 +8,11 @@ from fastapi import APIRouter, Depends, Response
 from openit.application.sessions import Message, QuestionnairePage, SessionSummary
 from openit.domain.types import PatientId
 from openit.interfaces.api.auth import api_patient
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.services import ServicesDep
 
 router = APIRouter(prefix="/api/v1/sessions")
 
 Patient = Annotated[PatientId, Depends(api_patient)]
-ServicesDep = Annotated[Services, Depends(get_services)]
 
 
 @router.post("", status_code=201)

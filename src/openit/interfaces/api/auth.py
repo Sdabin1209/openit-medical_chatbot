@@ -4,30 +4,39 @@
   read, so the API is not open to CSRF.
 - `web_patient` (`/account` and the web routes): the session cookie only. On an unsafe
   method the CSRF token is checked against the stored session before the session is
-  authenticated, so a forged request never counts as activity.
+  authenticated, so a forged request never counts as activity. Its 401 for a cookie
+  that came with the request is a `WebNotAuthenticated`, the only one that deletes the
+  cookie (ruling R13).
 - `web_session_optional` (`/auth/logout`): the stored session, if any, with no approval
-  or expiry check, so a revoked patient can still log out.
+  or expiry check, so a revoked patient can still log out. The route checks CSRF with
+  `csrf_token_from` and `AuthService.verify_csrf`.
 
 The errors the application raises become problem details in `problems.py`.
 """
 
-from typing import Annotated, Final
+from typing import Final
 
-from fastapi import Depends, Request
+from fastapi import Request
 from fastapi.security.utils import get_authorization_scheme_param
 
 from openit.application.auth import AuthService, WebIdentity
 from openit.application.errors import NotAuthenticated
 from openit.domain.types import PatientId, StoredWebSession
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.services import ServicesDep
 
 SESSION_COOKIE: Final = "__Host-openit_session"
 CSRF_HEADER: Final = "X-CSRF-Token"
 CSRF_FIELD: Final = "csrf_token"
-_UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# Every other method needs the CSRF token, so a new one is checked unless listed here.
+_SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 _FORM_TYPES: Final = frozenset({"application/x-www-form-urlencoded", "multipart/form-data"})
+# The bounds of a form read for its CSRF field: no files, few and small fields.
+_FORM_MAX_FIELDS: Final = 20
+_FORM_MAX_PART_BYTES: Final = 4096
 
-ServicesDep = Annotated[Services, Depends(get_services)]
+
+class WebNotAuthenticated(NotAuthenticated):
+    """The session cookie the request carried did not authenticate."""
 
 
 async def api_patient(request: Request, services: ServicesDep) -> PatientId:
@@ -43,12 +52,15 @@ async def web_patient(request: Request, services: ServicesDep) -> WebIdentity:
     session_id = request.cookies.get(SESSION_COOKIE)
     if not session_id:
         raise NotAuthenticated("no_credentials")
-    if request.method in _UNSAFE_METHODS:
-        stored = await services.auth.session_for_logout(session_id)
-        if stored is None:
-            raise NotAuthenticated("unknown_session")
-        AuthService.verify_csrf(stored.csrf_token, await _given_csrf(request))
-    return await services.auth.authenticate_session(session_id)
+    try:
+        if request.method not in _SAFE_METHODS:
+            stored = await services.auth.session_for_logout(session_id)
+            if stored is None:
+                raise NotAuthenticated("unknown_session")
+            AuthService.verify_csrf(stored.csrf_token, await csrf_token_from(request))
+        return await services.auth.authenticate_session(session_id)
+    except NotAuthenticated as error:
+        raise WebNotAuthenticated(error.reason) from error
 
 
 async def web_session_optional(request: Request, services: ServicesDep) -> StoredWebSession | None:
@@ -59,13 +71,23 @@ async def web_session_optional(request: Request, services: ServicesDep) -> Store
     return await services.auth.session_for_logout(session_id)
 
 
-async def _given_csrf(request: Request) -> str | None:
-    """The `X-CSRF-Token` header, or else a form's `csrf_token` field (design §15.2)."""
+async def csrf_token_from(request: Request) -> str | None:
+    """The `X-CSRF-Token` header, or else a form's `csrf_token` field (design §15.2).
+
+    A form that cannot be read, holds a file, or is over the bounds gives no token, so
+    the request fails the CSRF check."""
     header = request.headers.get(CSRF_HEADER)
     if header is not None:
         return header
     media_type = request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
     if media_type not in _FORM_TYPES:
         return None
-    value = (await request.form()).get(CSRF_FIELD)
+    try:
+        async with request.form(
+            max_files=0, max_fields=_FORM_MAX_FIELDS, max_part_size=_FORM_MAX_PART_BYTES
+        ) as form:
+            value = form.get(CSRF_FIELD)
+    except Exception:
+        # Whatever the body did to the parser, the answer is the same: no token.
+        return None
     return value if isinstance(value, str) else None

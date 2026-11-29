@@ -1,12 +1,11 @@
 """Liveness and readiness. Neither takes credentials."""
 
 import asyncio
-from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.services import ServicesDep
 
 router = APIRouter()
 
@@ -17,7 +16,7 @@ async def healthz() -> dict[str, str]:
 
 
 @router.get("/readyz")
-async def readyz(services: Annotated[Services, Depends(get_services)]) -> JSONResponse:
+async def readyz(services: ServicesDep) -> JSONResponse:
     checks, keycloak = await asyncio.gather(services.readiness(), services.auth.idp_ping())
     checks = {**checks, "keycloak": keycloak}
     healthy = all(checks.values())

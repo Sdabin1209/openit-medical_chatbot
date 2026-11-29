@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from openit.application.events import Done, Failed, Token, TurnEvent, Waiting
 from openit.domain.types import PatientId
 from openit.interfaces.api.auth import api_patient
-from openit.interfaces.api.services import Services, get_services
+from openit.interfaces.api.services import ServicesDep
 
 router = APIRouter(prefix="/api/v1/sessions")
 
@@ -36,7 +36,7 @@ async def turn_events(
     session_id: UUID,
     body: TurnRequest,
     patient: Annotated[PatientId, Depends(api_patient)],
-    services: Annotated[Services, Depends(get_services)],
+    services: ServicesDep,
 ) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
     """Begin the turn (its errors become problems), then hold its stream for the request."""
     ticket = await services.turns.begin(patient, session_id, body.utterance)

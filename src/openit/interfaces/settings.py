@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,12 +38,12 @@ class AppSettings(DatabaseSettings):
     keycloak_internal_url: str
     keycloak_realm: str = "openit"
     web_client_id: str = "openit-web"
-    web_client_secret: SecretStr
+    web_client_secret: SecretStr = Field(min_length=1)
     backend_client_id: str = "openit-backend"
-    backend_client_secret: SecretStr
+    backend_client_secret: SecretStr = Field(min_length=1)
     # The app's own public address; the login redirect URI is this plus /auth/callback.
     public_base_url: str
-    session_secret: SecretStr
+    session_secret: SecretStr = Field(min_length=1)
     session_idle_minutes: int = 30
     session_max_hours: int = 12
     expose_api_docs: bool = False

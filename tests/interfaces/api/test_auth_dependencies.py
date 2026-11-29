@@ -12,13 +12,18 @@ from typing import Annotated
 
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 
 from openit.application.auth import NewSession, WebIdentity
 from openit.application.errors import RateLimited
 from openit.domain.types import PatientId, StoredWebSession
 from openit.interfaces.api.app import create_api
-from openit.interfaces.api.auth import SESSION_COOKIE, web_patient, web_session_optional
+from openit.interfaces.api.auth import (
+    SESSION_COOKIE,
+    csrf_token_from,
+    web_patient,
+    web_session_optional,
+)
 from openit.interfaces.logging import configure_logging
 from tests.domain.turn.fakes import FakeCounselor
 from tests.interfaces.api.conftest import ROLE, ApiSetup, client_for
@@ -39,8 +44,8 @@ def _with_probes(app: FastAPI) -> FastAPI:
     async def probe_get(identity: Annotated[WebIdentity, Depends(web_patient)]) -> str:
         return identity.patient
 
-    @app.post("/account/probe")
-    async def probe_post(identity: Annotated[WebIdentity, Depends(web_patient)]) -> str:
+    @app.api_route("/account/probe", methods=["POST", "PUT", "PATCH", "DELETE"])
+    async def probe_unsafe(identity: Annotated[WebIdentity, Depends(web_patient)]) -> str:
         return identity.patient
 
     @app.post("/auth/probe-logout")
@@ -48,6 +53,10 @@ def _with_probes(app: FastAPI) -> FastAPI:
         stored: Annotated[StoredWebSession | None, Depends(web_session_optional)],
     ) -> bool:
         return stored is not None
+
+    @app.post("/auth/probe-csrf")
+    async def probe_csrf(request: Request) -> str | None:
+        return await csrf_token_from(request)
 
     @app.get("/api/v1/limited")
     async def limited() -> None:
@@ -161,12 +170,7 @@ async def test_cookie_post_needs_csrf_bearer_does_not(api: ApiSetup) -> None:
         accepted = [
             await client.post("/account/probe", headers={**cookie, "X-CSRF-Token": csrf}),
             await client.post("/account/probe", headers=cookie, data={"csrf_token": csrf}),
-            await client.post(
-                "/account/probe",
-                headers=cookie,
-                data={"csrf_token": csrf},
-                files={"attachment": ("a.txt", b"x")},
-            ),
+            await client.post("/account/probe", headers=cookie, files={"csrf_token": (None, csrf)}),
             await client.get("/account/probe", headers=cookie),
         ]
         touched = await api.auth.session_for_logout(session.session_id)
@@ -183,18 +187,110 @@ async def test_cookie_post_needs_csrf_bearer_does_not(api: ApiSetup) -> None:
 
 
 async def test_401_clears_session_cookie(api: ApiSetup) -> None:
+    """Only a failed cookie login deletes the cookie it came with (ruling R13)."""
     expiring = await _login(api, ALICE)
+    inactive = await _login(api, BOB)
+    api.idp.disable(BOB)
+    unknown_cookie = {"Cookie": f"{SESSION_COOKIE}=x"}
     async with client_for(_app(api)) as client:
-        no_credentials = await client.get("/api/v1/sessions")
-        unknown = await client.get("/account/probe", headers={"Cookie": f"{SESSION_COOKIE}=x"})
-        no_cookie = await client.get("/account/probe")
+        cleared = [
+            await client.get("/account/probe", headers=unknown_cookie),
+            await client.post("/account/probe", headers=unknown_cookie),
+            await client.get("/account/probe", headers=_cookie(inactive)),
+        ]
         api.setup.clock.current += timedelta(minutes=31)
-        expired = await client.get("/account/probe", headers=_cookie(expiring))
+        cleared.append(await client.get("/account/probe", headers=_cookie(expiring)))
+        untouched = [
+            # A web route without the cookie, as a cross-site POST arrives.
+            await client.get("/account/probe"),
+            await client.post("/account/probe"),
+            # The API never touches cookies, so a link to it logs nobody out.
+            await client.get("/api/v1/sessions"),
+            await client.get("/api/v1/sessions", headers=_cookie(expiring)),
+            await client.get(
+                "/api/v1/sessions", headers={"Authorization": "Bearer nope", **unknown_cookie}
+            ),
+        ]
 
-    for response in (no_credentials, unknown, no_cookie, expired):
+    for response in cleared + untouched:
         assert _is_problem(response, 401, "로그인이 필요함")
         assert response.headers["WWW-Authenticate"] == "Bearer"
-        assert _deletes_session_cookie(response)
+    assert all(_deletes_session_cookie(response) for response in cleared)
+    assert [response.headers.get_list("set-cookie") for response in untouched] == [[]] * 5
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+async def test_unsafe_methods_need_csrf(api: ApiSetup, method: str) -> None:
+    session = await _login(api, ALICE)
+    cookie = _cookie(session)
+    async with client_for(_app(api)) as client:
+        refused = await client.request(method, "/account/probe", headers=cookie)
+        accepted = await client.request(
+            method, "/account/probe", headers={**cookie, "X-CSRF-Token": session.csrf_token}
+        )
+
+    assert _is_problem(refused, 403, "승인되지 않음")
+    assert accepted.status_code == 200
+
+
+def _multipart(*parts: tuple[str, str, str], boundary: str = "b") -> bytes:
+    """A multipart body of (field name, extra disposition, value) parts."""
+    body = "".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"{extra}\r\n\r\n{value}\r\n'
+        for name, extra, value in parts
+    )
+    return f"{body}--{boundary}--\r\n".encode()
+
+
+async def test_unreadable_or_oversized_form_is_a_csrf_failure(
+    api: ApiSetup, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging()
+    session = await _login(api, ALICE)
+    token = ("csrf_token", "", session.csrf_token)
+    multipart = "multipart/form-data; boundary=b"
+    urlencoded = "application/x-www-form-urlencoded"
+    bodies: list[tuple[str, bytes]] = [
+        (multipart, b"garbage"),
+        ("multipart/form-data", _multipart(token)),  # no boundary
+        # A lone surrogate, which a plain UTF-8 encode cannot take.
+        (f"{multipart}; charset=unicode_escape", _multipart(("csrf_token", "", "\\ud800"))),
+        (multipart, _multipart(token, ("attachment", '; filename="a.txt"', "x"))),
+        (multipart, _multipart(token, ("filler", "", "x" * 4097))),
+        (multipart, _multipart(token, *[("filler", "", "x")] * 20)),
+        (urlencoded, f"csrf_token={session.csrf_token}&filler={'x' * 4097}".encode()),
+        (urlencoded, f"csrf_token={session.csrf_token}{'&filler=x' * 20}".encode()),
+    ]
+    capsys.readouterr()
+    async with client_for(_app(api)) as client:
+        responses = [
+            await client.post(
+                "/account/probe",
+                headers={**_cookie(session), "Content-Type": content_type},
+                content=body,
+            )
+            for content_type, body in bodies
+        ]
+
+    assert [response.status_code for response in responses] == [403] * len(bodies)
+    assert all(_is_problem(response, 403, "승인되지 않음") for response in responses)
+    lines = [
+        json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")
+    ]
+    kinds = [line["error_kind"] for line in lines if "error_kind" in line]
+    assert kinds == ["auth:csrf"] * len(bodies)
+
+
+async def test_csrf_token_from_reads_header_or_form_field(api: ApiSetup) -> None:
+    async with client_for(_app(api)) as client:
+        given = [
+            await client.post("/auth/probe-csrf", headers={"X-CSRF-Token": "from-header"}),
+            await client.post("/auth/probe-csrf", data={"csrf_token": "from-form"}),
+            await client.post("/auth/probe-csrf", json={"csrf_token": "from-json"}),
+            await client.post("/auth/probe-csrf"),
+        ]
+
+    assert [response.json() for response in given] == ["from-header", "from-form", None, None]
 
 
 async def test_revoked_is_403_without_distinguishing(api: ApiSetup) -> None:

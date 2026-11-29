@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from openit.interfaces.settings import AppSettings, DatabaseSettings
+from openit.interfaces.settings import AppSettings, DatabaseSettings, problem_lines
 
 REQUIRED = {
     "OPENIT_DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
@@ -115,3 +115,16 @@ def test_database_settings_carry_the_model_error_retention(
     assert DatabaseSettings(_env_file=None).model_error_retention_days == 180  # type: ignore[call-arg]
     monkeypatch.setenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", "400")
     assert DatabaseSettings(_env_file=None).model_error_retention_days == 400  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["OPENIT_WEB_CLIENT_SECRET", "OPENIT_BACKEND_CLIENT_SECRET", "OPENIT_SESSION_SECRET"],
+)
+def test_empty_secret_is_invalid(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv(name, "")
+    with pytest.raises(ValidationError) as info:
+        AppSettings(_env_file=None)  # type: ignore[call-arg]
+    assert problem_lines(info.value) == [f"{name}: invalid"]
