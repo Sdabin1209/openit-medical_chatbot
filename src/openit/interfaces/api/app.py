@@ -14,6 +14,8 @@ import httpx
 from fastapi import FastAPI
 from limits.storage import MemoryStorage
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from prometheus_client import CollectorRegistry
+from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -155,6 +157,10 @@ def create_api(
     if web_identity_dependency is not None:
         app.dependency_overrides[web_patient] = web_identity_dependency
     register_problem_handlers(app)
+    # The standard HTTP metrics, labelled by route template only (an unmatched path is
+    # grouped), on a registry of the app's own. The proxy keeps /metrics from the outside.
+    metrics = Instrumentator(registry=CollectorRegistry())
+    metrics.instrument(app).expose(app, include_in_schema=False)
     app.include_router(health_router)
     # The same routes twice: bearer for API keys, cookie and CSRF for the browser.
     for prefix, patient in (
