@@ -24,8 +24,9 @@ describe("FormPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Made-up form" })).toBeVisible();
     expect(fetchMock.mock.calls[0]![0]).toBe("/account/sessions/abc/questionnaire");
-    expect(screen.getByText("완료", { exact: false })).toBeVisible();
+    expect(screen.getByText("끝남")).toBeVisible();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("main")).not.toBeInTheDocument();
   });
 
   it("says so when the form cannot be read", async () => {

@@ -9,6 +9,9 @@ export interface Unit {
   key: string;
   label: string;
   itemId: string;
+  /** The unit is a subgroup of its item (so the item text is a caption, not the row label). */
+  grouped: boolean;
+  itemText: string;
   applicability: ItemView["applicability"];
   applicabilityText: string | null;
   fields: FieldView[];
@@ -18,6 +21,8 @@ export interface Unit {
 export interface Part {
   kind: "table" | "rows";
   columns: string[];
+  /** The item text of a part made of subgroups; null for ungrouped units. */
+  caption: string | null;
   units: Unit[];
 }
 
@@ -49,6 +54,8 @@ function unitsOf(item: ItemView): Unit[] {
         key,
         label: field.group === null ? item.text : field.group.label,
         itemId: item.id,
+        grouped: field.group !== null,
+        itemText: item.text,
         applicability: item.applicability,
         applicabilityText: item.applicability_text,
         fields: [],
@@ -65,23 +72,40 @@ const labelsOf = (unit: Unit): string[] => unit.fields.map((field) => field.labe
 const sameLabels = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((label, index) => label === b[index]);
 
-/** Consecutive units with the same ordered field labels, two or more of them, become a table. */
+/** Units of one run: same field labels; subgroups only together with those of their own item. */
+const sameRun = (a: Unit, b: Unit): boolean =>
+  sameLabels(labelsOf(a), labelsOf(b)) &&
+  a.grouped === b.grouped &&
+  (!a.grouped || a.itemId === b.itemId);
+
+const captionOf = (units: Unit[]): string | null => (units[0]!.grouped ? units[0]!.itemText : null);
+
+/** Consecutive units of one run, two or more of them, become a table; the others are plain rows. */
 function partsOf(units: Unit[]): Part[] {
   const parts: Part[] = [];
   let start = 0;
   const flush = (end: number) => {
     const run = units.slice(start, end);
     if (run.length === 0) return;
+    const caption = captionOf(run);
     if (run.length >= 2) {
-      parts.push({ kind: "table", columns: labelsOf(run[0]!), units: run });
+      parts.push({ kind: "table", columns: labelsOf(run[0]!), caption, units: run });
       return;
     }
     const last = parts[parts.length - 1];
-    if (last !== undefined && last.kind === "rows") last.units.push(...run);
-    else parts.push({ kind: "rows", columns: [], units: run });
+    if (
+      last !== undefined &&
+      last.kind === "rows" &&
+      last.caption === caption &&
+      (caption === null || last.units[0]!.itemId === run[0]!.itemId)
+    ) {
+      last.units.push(...run);
+    } else {
+      parts.push({ kind: "rows", columns: [], caption, units: run });
+    }
   };
   for (let index = 1; index <= units.length; index += 1) {
-    if (index === units.length || !sameLabels(labelsOf(units[index]!), labelsOf(units[start]!))) {
+    if (index === units.length || !sameRun(units[index]!, units[start]!)) {
       flush(index);
       start = index;
     }

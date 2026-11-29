@@ -483,6 +483,236 @@
       ],
       "applicability": "enabled",
       "applicability_text": null
+    },
+    {
+      "id": "h1",
+      "text": "Count it",
+      "prefix": "8",
+      "fields": [
+        {
+          "key": "h1.count",
+          "label": "( )times",
+          "kind": "integer",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "i1",
+      "text": "Count again",
+      "prefix": "9",
+      "fields": [
+        {
+          "key": "i1.count",
+          "label": "( )times",
+          "kind": "integer",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "not_applicable",
+      "applicability_text": "Not for you either"
+    },
+    {
+      "id": "j1",
+      "text": "Which drinks",
+      "prefix": "10",
+      "fields": [
+        {
+          "key": "j1.tea.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": {
+            "id": "j1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.tea.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "j1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.milk.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": {
+            "id": "j1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.milk.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "j1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "k1",
+      "text": "Most in a day",
+      "prefix": "10",
+      "fields": [
+        {
+          "key": "k1.tea.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": {
+            "id": "k1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.tea.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "k1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.milk.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": {
+            "id": "k1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.milk.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "k1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "not_applicable",
+      "applicability_text": "Skipped as a whole"
     }
   ],
   "sections": [
@@ -539,6 +769,22 @@
         {
           "type": "item",
           "item_id": "g1"
+        },
+        {
+          "type": "item",
+          "item_id": "h1"
+        },
+        {
+          "type": "item",
+          "item_id": "i1"
+        },
+        {
+          "type": "item",
+          "item_id": "j1"
+        },
+        {
+          "type": "item",
+          "item_id": "k1"
         }
       ]
     }

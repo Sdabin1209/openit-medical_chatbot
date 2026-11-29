@@ -27,19 +27,19 @@ export function FormPage() {
   if (state.kind === "loading") return <p role="status">불러오는 중입니다.</p>;
   if (state.kind === "failed") {
     return (
-      <main className="page">
+      <>
         <p role="alert">문진표를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>
         <Link to="/">문진 목록으로</Link>
-      </main>
+      </>
     );
   }
   return (
-    <main className="page">
+    <>
       <h1>문진표</h1>
       <p>
         상태: <strong>{STATUS_TEXT[state.page.status]}</strong>
       </p>
       <QuestionnaireForm page={state.page} highlight={NOTHING} showCurrent={false} />
-    </main>
+    </>
   );
 }

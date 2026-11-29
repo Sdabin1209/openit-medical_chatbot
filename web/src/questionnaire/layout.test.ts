@@ -40,6 +40,24 @@ describe("toBlocks", () => {
   });
 });
 
+describe("blocks of subgroups only", () => {
+  const blocks = () => toBlocks(page)[1]!.entries.flatMap((e) => (e.type === "block" ? [e] : []));
+
+  it("carries the item text as the caption of a table of subgroups", () => {
+    const block = blocks().find((b) => b.prefix === "10")!;
+    expect(block.parts.map((p) => [p.kind, p.caption])).toEqual([
+      ["table", "Which drinks"],
+      ["table", "Most in a day"],
+    ]);
+  });
+
+  it("leaves the caption empty for ungrouped units", () => {
+    const block = toBlocks(page)[0]!.entries[1]!;
+    if (block.type !== "block") throw new Error("block expected");
+    expect(block.parts[0]!.caption).toBeNull();
+  });
+});
+
 describe("changedFields", () => {
   it("is empty without a previous page", () => {
     expect(changedFields(null, page).size).toBe(0);

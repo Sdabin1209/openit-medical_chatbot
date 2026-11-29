@@ -17,23 +17,25 @@ function Blank({ text }: { text: string }) {
   return <span className="blank">{text === "" ? BLANK_MARK : text}</span>;
 }
 
-/** A numeric field: the blanks fill the label's `( )` in order, or follow the label when it has none. */
-function NumberField({ field }: { field: FieldView }) {
-  if (field.blanks.length === 0) {
-    // Old data versions, or a value out of range: the server's own text for it.
-    return <>{field.display ?? ""}</>;
-  }
+const isNumeric = (field: FieldView): boolean => field.kind === "integer" || field.kind === "decimal";
+
+/**
+ * A numeric field: the blanks fill the label's `( )` in order, or follow the label when it has none.
+ * In a table cell the column header is the label, so a label without a blank is left out.
+ */
+function NumberField({ field, inCell }: { field: FieldView; inCell: boolean }) {
   const pieces = field.label.split(BLANK_MARK);
+  const blanks = field.blanks.map((blank, index) => (
+    <Fragment key={index}>
+      {index > 0 && " "}
+      <Blank text={blank} />
+    </Fragment>
+  ));
   if (pieces.length === 1) {
     return (
       <>
-        {field.label}{" "}
-        {field.blanks.map((blank, index) => (
-          <Fragment key={index}>
-            {index > 0 && " "}
-            <Blank text={blank} />
-          </Fragment>
-        ))}
+        {!inCell && <>{field.label} </>}
+        {blanks}
       </>
     );
   }
@@ -62,19 +64,20 @@ function Options({ field }: { field: FieldView }) {
         <span key={option.code} className="option" data-selected={option.selected ? "true" : "false"}>
           <span className="check">{option.selected ? "☑" : "☐"}</span>
           <span className="option-text">{option.display}</span>
+          {option.selected && <span className="visually-hidden">선택됨</span>}
         </span>
       ))}
     </span>
   );
 }
 
-function FieldBody({ field }: { field: FieldView }) {
-  const hasOptions = field.options.length > 0;
-  const numeric = field.kind === "integer" || field.kind === "decimal";
+function FieldBody({ field, inCell }: { field: FieldView; inCell: boolean }) {
   let body: ReactNode;
-  if (hasOptions) body = <Options field={field} />;
-  else if (numeric && field.value !== null) body = <NumberField field={field} />;
-  else body = field.display;
+  if (field.options.length > 0) body = <Options field={field} />;
+  else if (isNumeric(field) && field.blanks.length > 0) body = <NumberField field={field} inCell={inCell} />;
+  else if (field.value !== null) body = field.display;
+  else if (isNumeric(field)) body = inCell && !field.label.includes(BLANK_MARK) ? null : field.label;
+  else body = null;
   return (
     <>
       {body}
@@ -83,24 +86,36 @@ function FieldBody({ field }: { field: FieldView }) {
   );
 }
 
-/** A field in a cell, marked when it just changed. A numeric field carries its label with the blanks. */
-function FieldCell({ field, highlight, showLabel }: { field: FieldView; highlight: Set<string>; showLabel: boolean }) {
-  const numericWithValue = (field.kind === "integer" || field.kind === "decimal") && field.blanks.length > 0;
-  const body = <FieldBody field={field} />;
+/** A field in a cell, marked when it just changed. A numeric field carries its own label with its blanks. */
+function FieldCell({
+  field,
+  highlight,
+  inCell,
+  showLabel,
+}: {
+  field: FieldView;
+  highlight: Set<string>;
+  inCell: boolean;
+  showLabel: boolean;
+}) {
+  const body = <FieldBody field={field} inCell={inCell} />;
   const inner = highlight.has(field.key) ? <mark className="changed">{body}</mark> : body;
+  const ownLabel = isNumeric(field) && (field.blanks.length > 0 || field.value === null);
   return (
     <span className="field">
-      {showLabel && !numericWithValue && <span className="field-label">{field.label} </span>}
+      {showLabel && !ownLabel && <span className="field-label">{field.label}</span>}
       {inner}
     </span>
   );
 }
 
-function UnitHeader({ unit }: { unit: Unit }) {
+function UnitHeader({ unit, showReason }: { unit: Unit; showReason: boolean }) {
   return (
     <th scope="row">
       {unit.label}
-      {unit.applicabilityText !== null && <span className="applicability">{unit.applicabilityText}</span>}
+      {showReason && unit.applicabilityText !== null && (
+        <span className="applicability">{unit.applicabilityText}</span>
+      )}
     </th>
   );
 }
@@ -109,10 +124,28 @@ function rowClass(unit: Unit): string | undefined {
   return unit.applicability === "enabled" ? undefined : "dimmed";
 }
 
+function currentProps(unit: Unit, current: string | null) {
+  return unit.itemId === current ? ({ "data-current": "true", "aria-current": "true" } as const) : {};
+}
+
 function PartTable({ part, current, highlight }: { part: Part; current: string | null; highlight: Set<string> }) {
+  // A caption stands for the whole item: when it does not apply, the reason is said once, there.
+  const reason =
+    part.caption !== null && part.units.every((unit) => unit.applicabilityText !== null)
+      ? part.units[0]!.applicabilityText
+      : null;
+  const caption =
+    part.caption === null ? null : (
+      <caption>
+        {part.caption}
+        {reason !== null && <span className="applicability">{reason}</span>}
+      </caption>
+    );
+  const showReason = reason === null;
   if (part.kind === "table") {
     return (
       <table className="grid">
+        {caption}
         <thead>
           <tr>
             <td />
@@ -125,15 +158,11 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
         </thead>
         <tbody>
           {part.units.map((unit) => (
-            <tr
-              key={unit.key}
-              className={rowClass(unit)}
-              data-current={unit.itemId === current ? "true" : undefined}
-            >
-              <UnitHeader unit={unit} />
+            <tr key={unit.key} className={rowClass(unit)} {...currentProps(unit, current)}>
+              <UnitHeader unit={unit} showReason={showReason} />
               {unit.fields.map((field) => (
                 <td key={field.key}>
-                  <FieldCell field={field} highlight={highlight} showLabel={false} />
+                  <FieldCell field={field} highlight={highlight} inCell showLabel={false} />
                 </td>
               ))}
             </tr>
@@ -144,18 +173,23 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
   }
   return (
     <table className="grid">
+      {caption}
       <tbody>
         {part.units.map((unit) => (
-          <tr
-            key={unit.key}
-            className={rowClass(unit)}
-            data-current={unit.itemId === current ? "true" : undefined}
-          >
-            <UnitHeader unit={unit} />
+          <tr key={unit.key} className={rowClass(unit)} {...currentProps(unit, current)}>
+            <UnitHeader unit={unit} showReason={showReason} />
             <td>
-              {unit.fields.map((field) => (
-                <FieldCell key={field.key} field={field} highlight={highlight} showLabel={unit.fields.length > 1} />
-              ))}
+              <div className="fields">
+                {unit.fields.map((field) => (
+                  <FieldCell
+                    key={field.key}
+                    field={field}
+                    highlight={highlight}
+                    inCell={false}
+                    showLabel={unit.fields.length > 1}
+                  />
+                ))}
+              </div>
             </td>
           </tr>
         ))}

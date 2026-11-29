@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuestionnairePage } from "../api/types";
 import madeUp from "./fixtures/made-up.json";
 import { QuestionnaireForm } from "./QuestionnaireForm";
@@ -17,7 +17,14 @@ function show(overrides: Partial<{ page: QuestionnairePage; highlight: Set<strin
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+const originalScroll = Element.prototype.scrollIntoView;
+beforeEach(() => {
+  Element.prototype.scrollIntoView = originalScroll;
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Element.prototype.scrollIntoView = originalScroll;
+});
 
 describe("QuestionnaireForm", () => {
   it("draws the title, the section titles and the notes", () => {
@@ -46,6 +53,7 @@ describe("QuestionnaireForm", () => {
     expect(seen).toHaveTextContent("☐No");
     expect(within(seen).getByText("Yes").closest("[data-selected]")).toHaveAttribute("data-selected", "true");
     expect(within(seen).getByText("No").closest("[data-selected]")).toHaveAttribute("data-selected", "false");
+    expect(within(seen).getAllByText("선택됨")).toHaveLength(1);
   });
 
   it("fills the blanks of a split field in order", () => {
@@ -99,6 +107,7 @@ describe("QuestionnaireForm", () => {
     show();
     const row = screen.getByRole("rowheader", { name: "Pick one" }).closest("tr")!;
     expect(row).toHaveAttribute("data-current", "true");
+    expect(row).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("rowheader", { name: "Apple" }).closest("tr")).not.toHaveAttribute("data-current");
   });
 
@@ -126,6 +135,44 @@ describe("QuestionnaireForm", () => {
     expect(scroll).not.toHaveBeenCalled();
     show({ showCurrent: true });
     expect(scroll.mock.calls[0]![0]).toMatchObject({ behavior: "smooth" });
+  });
+
+  it("keeps an unanswered numeric field in view, with its blank", () => {
+    show();
+    const row = screen.getByRole("rowheader", { name: "Count it" }).closest("tr")!;
+    expect(row).toHaveTextContent("( )times");
+    expect(within(row).getByText("( )", { selector: ".blank" })).toBeVisible();
+  });
+
+  it("shows the label of a numeric field that does not apply", () => {
+    show();
+    const row = screen.getByRole("rowheader", { name: /Count again/ }).closest("tr")!;
+    expect(row).toHaveTextContent("( )times");
+    expect(row).toHaveTextContent("Not for you either");
+  });
+
+  it("captions a table of subgroups with the item text, and does not merge items", () => {
+    show();
+    const tables = screen.getAllByRole("table");
+    const names = tables.map((t) => t.querySelector("caption")?.textContent ?? "");
+    expect(names).toContain("Which drinks");
+    expect(names.filter((n) => n.startsWith("Most in a day"))).toHaveLength(1);
+    const first = screen.getByRole("table", { name: /Which drinks/ });
+    expect(within(first).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Tea", "Milk"]);
+  });
+
+  it("says once, in the caption, that a whole item does not apply", () => {
+    show();
+    const table = screen.getByRole("table", { name: /Most in a day/ });
+    expect(within(table).getAllByText("Skipped as a whole")).toHaveLength(1);
+  });
+
+  it("omits a cell label that repeats the column header", () => {
+    show();
+    const table = screen.getByRole("table", { name: /Which drinks/ });
+    const cell = within(table).getAllByRole("rowheader")[0]!.closest("tr")!.querySelectorAll("td")[0]!;
+    expect(cell).not.toHaveTextContent("Amount");
+    expect(cell).toHaveTextContent("( )");
   });
 
   it("has no accessibility violations", async () => {
