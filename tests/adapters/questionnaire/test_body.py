@@ -317,7 +317,7 @@ def test_not_equal_value_must_fit_the_target_kind() -> None:
         (_less_than, "허용되지 않는 연산자"),
         (_no_behavior, "enableBehavior"),
         (_when_on_field, "칸에는 enableWhen"),
-        (_when_on_beverage_group, "술 종류 묶음에는 enableWhen"),
+        (_when_on_beverage_group, "하위 묶음에는 enableWhen"),
         (_no_options, "answerOption"),
         (_empty_code, "pattern"),
         (_missing_code, "code가 비어"),
@@ -362,3 +362,37 @@ def test_all_problems_reported_together() -> None:
 
     assert len(caught.value.problems) == 3
     assert len(str(caught.value).splitlines()) == 3
+
+
+NATIONAL = (
+    Path(__file__).resolve().parents[3]
+    / "questionnaires"
+    / "national-health-screening"
+    / "questionnaire.json"
+)
+
+
+def test_body_keeps_sections_notes_and_subgroups() -> None:
+    body = parse_body(NATIONAL.read_text(encoding="utf-8"))
+
+    first = body.sections[0]
+    assert first.id == "section.history"
+    assert first.title == "질환력(과거력, 가족력)"
+    assert (
+        first.entries[0].note == "다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까?"
+    )
+    assert first.entries[0].item_id is None
+    assert first.entries[1].item_id == "Q1.D01"
+    assert first.entries[1].note is None
+    assert body.field("Q7_1[soju].amount").group_id == "Q7_1[soju]"
+    assert body.field("Q7_1[soju].amount").group_text == "소주"
+    assert body.field("Q4.answer").group_id is None
+    assert body.field("Q4.answer").group_text is None
+    listed = [e.item_id for s in body.sections for e in s.entries if e.item_id is not None]
+    assert listed == [item.id for item in body.items]
+
+
+def test_mini_sections_follow_the_body() -> None:
+    body = parse(load())
+
+    assert [s.id for s in body.sections] == [s["linkId"] for s in load()["item"]]

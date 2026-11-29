@@ -2,6 +2,7 @@
 
 import hashlib
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from string import Formatter
 from typing import Any
@@ -18,11 +19,14 @@ from openit.adapters.questionnaire.phrase_models import (
     QuestionnaireRef,
     key_matches,
 )
-from openit.domain.types import Field, Questionnaire, ValueKind
+from openit.domain.types import Field, PageWords, Questionnaire, ValueKind
 
 BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"
 TABLES_FILE = "phrase-tables.yaml"
+_NUMERIC = (ValueKind.INTEGER, ValueKind.DECIMAL)
+# A blank in a field's text.
+_BLANK = "( )"
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class LoadedQuestionnaire:
     phrases: Phrases
     tables: PhraseTables
     content_hash: str
+    page: PageWords | None = None
 
 
 def read_questionnaire_dir(path: Path) -> QuestionnaireFiles:
@@ -234,6 +239,63 @@ class _Checker:
             elif slot in text:
                 self.problem(location, f"{slot}는 number 문구에만 쓸 수 있다", file)
 
+    def check_page(self) -> None:
+        """The page section: every word present, REASK_LIMIT among the blank reasons,
+        field keys that exist, and `split` only where the blanks and units fit."""
+        page = self.phrases.page
+        if page is None:
+            return
+        texts = [
+            ("page.boolean.true", page.boolean.true),
+            ("page.boolean.false", page.boolean.false),
+            ("page.not_applicable", page.not_applicable),
+            ("page.parent_unanswered", page.parent_unanswered),
+            *(
+                (f"page.blank_reasons.{reason}", text)
+                for reason, text in page.blank_reasons.items()
+            ),
+        ]
+        for location, text in texts:
+            if not text:
+                self.problem(location, "비어 있다")
+        if "REASK_LIMIT" not in page.blank_reasons:
+            self.problem("page.blank_reasons", "REASK_LIMIT의 낱말이 없다")
+        by_key = {field.key: field for field in self.fields}
+        for key, words in page.fields.items():
+            where = f"page.fields['{key}']"
+            field = by_key.get(key)
+            if field is None:
+                self.problem(where, "칸 키가 아니다")
+            elif words.split is not None:
+                self.check_split(where, field, words.split)
+        for field in self.fields:
+            layout = page.fields.get(field.key)
+            if (
+                field.kind in _NUMERIC
+                and field.text.count(_BLANK) >= 2
+                and (layout is None or layout.split is None)
+            ):
+                self.problem(
+                    f"page.fields['{field.key}']",
+                    f"칸 문구에 {_BLANK}가 둘 이상이면 split이 있어야 한다",
+                )
+
+    def check_split(self, where: str, field: Field, split: tuple[int, ...]) -> None:
+        if field.kind not in _NUMERIC:
+            self.problem(where, f"split은 integer나 decimal 칸에만 쓴다({field.kind})")
+            return
+        blanks = field.text.count(_BLANK)
+        if len(split) < 2 or len(split) != blanks:
+            self.problem(
+                where,
+                f"split 수({len(split)})는 칸 문구의 {_BLANK} 수({blanks})와 같고 "
+                "2 이상이어야 한다",
+            )
+        if any(unit < 1 for unit in split) or any(a <= b for a, b in pairwise(split)):
+            self.problem(where, "split은 1 이상의 정수를 내림차순으로 적어야 한다")
+        elif split and split[-1] != 1:
+            self.problem(where, "split은 1로 끝나야 한다")
+
     def check_slots(self, location: str, text: str, *, slots: int) -> None:
         try:
             parsed = list(Formatter().parse(text))
@@ -279,11 +341,33 @@ def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
         checker.check_field_patterns()
         checker.check_placeholders()
         checker.check_verbatim()
+        checker.check_page()
         problems.extend(checker.problems)
     if problems or questionnaire is None or phrases is None or tables is None:
         raise QuestionnaireContractError(tuple(problems))
     return LoadedQuestionnaire(
-        _with_references(questionnaire, phrases), phrases, tables, _content_hash(files)
+        _with_references(questionnaire, phrases),
+        phrases,
+        tables,
+        _content_hash(files),
+        _page_words(phrases),
+    )
+
+
+def _page_words(phrases: Phrases) -> PageWords | None:
+    page = phrases.page
+    if page is None:
+        return None
+    return PageWords(
+        boolean_true=page.boolean.true,
+        boolean_false=page.boolean.false,
+        blank_reasons=dict(page.blank_reasons),
+        not_applicable=page.not_applicable,
+        parent_unanswered=page.parent_unanswered,
+        split={key: words.split for key, words in page.fields.items() if words.split is not None},
+        hidden_when_empty=frozenset(
+            key for key, words in page.fields.items() if words.hidden_when_empty
+        ),
     )
 
 

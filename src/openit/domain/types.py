@@ -49,6 +49,9 @@ class Field(_Frozen):
     kind: ValueKind
     text: str
     choices: tuple[Choice, ...] = ()
+    # The subgroup the field sits in (e.g. `Q7_1[soju]` and its text `소주`), if any.
+    group_id: str | None = None
+    group_text: str | None = None
 
 
 class EnableCondition(_Frozen):
@@ -77,11 +80,48 @@ class ValueOut(_Frozen):
     approximate: bool
 
 
+class SectionEntry(_Frozen):
+    """One entry of a section, in order: a note (text) or an item (its ID)."""
+
+    note: str | None = None
+    item_id: str | None = None
+
+
+class Section(_Frozen):
+    id: str
+    title: str
+    entries: tuple[SectionEntry, ...]
+
+
+class PageWords(_Frozen):
+    """The words and layout rules the web page takes from the questionnaire data."""
+
+    boolean_true: str
+    boolean_false: str
+    # Blank reason -> the word shown for a blank field.
+    blank_reasons: dict[str, str]
+    not_applicable: str
+    parent_unanswered: str
+    # Field key -> the units of its blanks, largest first (e.g. (60, 1): hours and minutes).
+    split: dict[str, tuple[int, ...]] = {}
+    # Field keys the page shows only when they hold a value.
+    hidden_when_empty: frozenset[str] = frozenset()
+
+
+def number_text(number: int | float) -> str:
+    """A number as text: without a decimal point when it is a whole number (3.0 -> "3"),
+    else Python's `str` (2.5 -> "2.5")."""
+    if isinstance(number, float) and number.is_integer():
+        return str(int(number))
+    return str(number)
+
+
 class Questionnaire(_Frozen):
     url: str
     version: str
     title: str
     items: tuple[Item, ...]
+    sections: tuple[Section, ...] = ()
 
     def item(self, item_id: str) -> Item:
         for item in self.items:

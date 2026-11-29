@@ -14,7 +14,7 @@
 # - Per-item topic and label are in phrase-tables.yaml, which the extraction tool writes.
 questionnaire:
   url: https://openit.local/fhir/Questionnaire/national-health-screening
-  version: 1.2.0
+  version: 1.3.0
 
 join: ", "
 # Put after the phrase of an approximate value.
@@ -69,6 +69,22 @@ reference_items:
 # same field of the second (the most drunk in a day against the usual amount).
 compare_items:
   CONFLICT_MAX_BELOW_USUAL: {Q7_2: Q7_1}
+
+# The words the web page shows (design phase 6 §5.3). Field layout:
+# split gives the units of a field whose text has several blanks (60, 1: hours and
+# minutes of one minutes field); hidden_when_empty shows a field only when it has a value.
+page:
+  boolean: {"true": 예, "false": 아니요}
+  blank_reasons: {UNCERTAIN: 모름, REFUSED: 거절, REQUEST_SKIP: 나중에, REASK_LIMIT: 되묻기 한도}
+  not_applicable: 해당 없음
+  parent_unanswered: 앞 문항 답 없음
+  fields:
+    "Q8_2.duration_minutes": {split: [60, 1]}
+    "Q9_2.duration_minutes": {split: [60, 1]}
+    "Q7_1.amount": {hidden_when_empty: true}
+    "Q7_1.unit": {hidden_when_empty: true}
+    "Q7_2.amount": {hidden_when_empty: true}
+    "Q7_2.unit": {hidden_when_empty: true}
 
 fields:
   # --- 질환력 -------------------------------------------------------------------

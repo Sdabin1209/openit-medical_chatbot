@@ -48,6 +48,29 @@ class FieldPhrases(_Model):
     ask_by_reason: dict[str, str] = {}
 
 
+class PageBoolean(_Model):
+    true: str
+    false: str
+
+
+class PageFieldWords(_Model):
+    """Page layout of one field: the units of its blanks, or shown only with a value."""
+
+    split: tuple[int, ...] | None = None
+    hidden_when_empty: bool = False
+
+
+class PagePhrases(_Model):
+    """The page section of phrases.yaml: the words the web page shows."""
+
+    boolean: PageBoolean
+    blank_reasons: dict[str, str]
+    not_applicable: str
+    parent_unanswered: str
+    # Field key -> its page layout.
+    fields: dict[str, PageFieldWords] = {}
+
+
 class Phrases(_Model):
     questionnaire: QuestionnaireRef
     join: str
@@ -61,6 +84,8 @@ class Phrases(_Model):
     compare_items: dict[str, dict[str, str]]
     # Field key or pattern (`*` is one segment) -> phrases; each field fits exactly one.
     fields: dict[str, FieldPhrases]
+    # Absent in content that predates the page; activation requires it.
+    page: PagePhrases | None = None
 
 
 @cache

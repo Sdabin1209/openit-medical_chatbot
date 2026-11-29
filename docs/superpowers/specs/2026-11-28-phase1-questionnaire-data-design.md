@@ -93,10 +93,10 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 | 1 | 구역(질환력, 흡연 및 전자담배, 음주, 신체활동) | `group` | `section.<이름>`(예: `section.history`) |
 | 2 | **문항** | `group` | 문항 ID 그대로(`Q1.D01`, `Q4_1`, `Q7_1`) |
 | 2 | 안내 문장(표시만) | `display` | `note.<이름>`(예: `note.q1`) |
-| 3(술 문항만) | 술 종류 묶음 | `group` | `Q7_1[soju]` 꼴 |
+| 3(술 문항만) | 하위 묶음(술 종류) | `group` | `Q7_1[soju]` 꼴 |
 | 마지막 | **칸** | `boolean` / `integer` / `decimal` / `choice` | 칸 키 그대로(`Q1.D01.diagnosed`, `Q7_1[soju].amount`, 술 종류를 모르는 `Q7_1.amount`) |
 
-- 문진표 순서는 문항(깊이 2의 `group`)의 문서 순서다. 구역과 안내 문장은 표시용일 뿐이고 순서에 들지 않는다.
+- 문진표 순서는 문항(깊이 2의 `group`)의 문서 순서다. 구역과 안내 문장은 표시용일 뿐이고 순서에 들지 않는다. 다만 불러오기는 구역(`Section`: id, 제목, 문서 순서의 안내 문장과 문항 `entries`)과 칸이 속한 하위 묶음(`Field.group_id`, `group_text`)을 버리지 않고 `Questionnaire.sections`와 `Field`에 둔다(1.3.0, 6단계 화면이 본체만으로 양식을 그린다).
 - `linkId`가 곧 모델이 쓰는 키다. 그래서 문항 ID와 칸 키를 따로 대응시키는 표가 필요 없다. 불러오기는 칸 키가 `문항.칸` 또는 `문항[종류].칸` 꼴이고 그 접두가 감싼 문항의 `linkId`와 같은지 검사한다.
 - 선택지(`choice`)는 `answerOption.valueCoding`으로 적는다. `code`는 학습 데이터의 값 코드, `display`는 표시 이름, `system`은 칸마다 `https://openit.local/fhir/CodeSystem/<칸 키>`다.
 - **술 종류를 모르는 칸:** 학습 데이터의 칸 72개에는 `Q7_1.amount`, `Q7_1.unit`, `Q7_2.amount`, `Q7_2.unit` 넷이 들어 있다. 술 종류 없이 양이나 단위만 말했을 때 A가 BEVERAGE_MISSING·OTHER_BEVERAGE의 대상 칸으로 쓰고, 값은 늘 비어 있다. 모델이 쓰는 키이므로 A 스키마 허용 목록에 있어야 한다. 그래서 본체의 Q7_1·Q7_2 문항 바로 아래(깊이 3, 술 종류 묶음과 나란히)에 칸으로 둔다. `text`는 "술 종류 모름"이다. 페이지에는 값이 있을 때만 보인다. `render`·`display` 틀은 다른 칸과 똑같이 반드시 있어야 한다.
@@ -129,6 +129,8 @@ FHIR R4 Questionnaire를 쓰되, 아래 규칙을 더 지켜야 한다. 불러�
 ## 7. 문구 계약(`phrases.yaml`, `phrase-tables.yaml`)
 
 > **2026-11-29 바로잡는 설계로 대체됨.** 문구는 단순 문자열이고 자리표는 `{value}`뿐이다. 질문 문장은 공식 양식의 문장이며, 추출 도구는 `topic`과 `label`만 만든다. 아래의 Jinja2 틀, 짝 합치기, `state_fallback` 등은 폐기된 설계다. 바른 계약은 `docs/superpowers/specs/2026-11-29-model-input-correction-design.md` §3·§9다. 역사를 남기려고 본문은 지우지 않았다.
+
+**`page`(1.3.0, `phrases.yaml`)**: 웹 화면이 보여 주는 낱말과 칸 배치다. `boolean`(`"true"`, `"false"`), `blank_reasons`(사유 → 낱말), `not_applicable`, `parent_unanswered`, `fields`(칸 키 → `split` 또는 `hidden_when_empty`). 불러오기 검사(각각 `ContractProblem`): `blank_reasons`에 `REASK_LIMIT`이 있다, 빈 낱말이 없다, `fields`의 키는 모두 칸 키다, `split`은 integer·decimal 칸에만 쓰고 1 이상의 정수를 내림차순으로, 1로 끝나게, 칸 문구의 `( )` 수와 같게(2 이상) 적는다, `( )`가 둘 이상인 숫자 칸에는 `split`이 있어야 한다. `page`가 없는 내용도 `page = None`으로 불러와 저장된 옛 판은 읽히지만, `QuestionnaireService.activate`는 `page`가 없으면 `QuestionnaireUnreadable`로 거절한다.
 
 **식별**: 두 파일 모두 첫머리에 `questionnaire: {url, version}`을 적는다. 본체와 정확히 같아야 불러온다.
 

@@ -15,15 +15,7 @@ from openit.adapters.questionnaire.phrase_models import (
     key_matches,
 )
 from openit.domain.ports import PhraseRenderError
-from openit.domain.types import Field, SavedValue, ValueKind, ValueOut
-
-
-def _number_text(number: int | float) -> str:
-    """A number as text: without a decimal point when it is a whole number (3.0 -> "3"),
-    else Python's `str` (2.5 -> "2.5")."""
-    if isinstance(number, float) and number.is_integer():
-        return str(int(number))
-    return str(number)
+from openit.domain.types import Field, SavedValue, ValueKind, ValueOut, number_text
 
 
 def _without_slot(text: str) -> str:
@@ -154,7 +146,7 @@ class DataPhraseBook:
             ) and not isinstance(value, bool):
                 if phrases.number is None:
                     raise ValueError(f"{field_key} has no number phrase; load the data first")
-                return phrases.number.format(**{VALUE_SLOT: _number_text(value)})
+                return phrases.number.format(**{VALUE_SLOT: number_text(value)})
             case _:
                 raise TypeError(f"{field_key} is a {field.kind} field, not {value!r}")
         if text is None:

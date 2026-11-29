@@ -14,6 +14,7 @@ from openit.domain.types import (
     FailureKind,
     Introspection,
     ModelErrorRecord,
+    PageWords,
     PatientId,
     Questionnaire,
     QuestionnaireContent,
@@ -155,6 +156,7 @@ class ReadQuestionnaire:
     questionnaire: Questionnaire
     phrase_book: PhraseBook
     content_hash: str
+    page: PageWords | None = None
 
 
 class QuestionnaireReader(Protocol):

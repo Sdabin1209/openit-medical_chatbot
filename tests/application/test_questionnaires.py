@@ -14,6 +14,7 @@ from openit.domain.ports import QuestionnaireUnreadable, ReadQuestionnaire, Unit
 from openit.domain.types import (
     PatientId,
     QuestionnaireContent,
+    QuestionnaireVersion,
     SessionState,
     SessionStatus,
     StoredSession,
@@ -25,7 +26,7 @@ pytestmark = pytest.mark.asyncio
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 OLD_URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
-OLD_VERSION = "1.2.0"
+OLD_VERSION = "1.3.0"
 
 
 class FixedClock:
@@ -252,3 +253,45 @@ async def test_unknown_version_is_key_error() -> None:
 
     with pytest.raises(KeyError):
         await service.version(999)
+
+
+async def test_activate_requires_page() -> None:
+    service, _ = _service(memory_uow_factory())
+    content = _content()
+    start = content.phrases_yaml.index("\npage:")
+    end = content.phrases_yaml.index("\nfields:")
+    without_page = content.model_copy(
+        update={"phrases_yaml": content.phrases_yaml[:start] + content.phrases_yaml[end:]}
+    )
+
+    with pytest.raises(QuestionnaireUnreadable, match="the page section is required"):
+        await service.activate(without_page)
+
+
+async def test_stored_version_without_page_still_reads() -> None:
+    factory = memory_uow_factory()
+    content = _content()
+    start = content.phrases_yaml.index("\npage:")
+    end = content.phrases_yaml.index("\nfields:")
+    old = content.model_copy(
+        update={"phrases_yaml": content.phrases_yaml[:start] + content.phrases_yaml[end:]}
+    )
+    first, _ = _service(factory)
+    async with factory() as uow:
+        version_id = await uow.questionnaires.add(
+            QuestionnaireVersion(
+                id=0,
+                url=OLD_URL,
+                version=OLD_VERSION,
+                title="t",
+                content_hash="h",
+                content=old,
+                active=False,
+                registered_at=NOW,
+            )
+        )
+        await uow.commit()
+
+    read = await first.version(version_id)
+
+    assert read.page is None

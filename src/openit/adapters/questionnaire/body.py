@@ -17,6 +17,8 @@ from openit.domain.types import (
     Item,
     Operator,
     Questionnaire,
+    Section,
+    SectionEntry,
     ValueKind,
 )
 
@@ -37,6 +39,7 @@ class _Walker:
         self.file = file
         self.problems: list[ContractProblem] = []
         self.items: list[Item] = []
+        self.sections: list[Section] = []
         self._link_ids: set[str] = set()
         # Parallel to items: the answer[x] element of each kept condition, in order.
         self._answer_types: list[tuple[str, ...]] = []
@@ -65,6 +68,8 @@ class _Walker:
                 self._section(node)
 
     def _section(self, section: QuestionnaireItem) -> None:
+        entries: list[SectionEntry] = []
+        self.sections.append(Section(id=_link(section), title=section.text or "", entries=()))
         for node in section.item or []:
             self._register(node)
             if _type(node) not in _ALLOWED_TYPES:
@@ -77,11 +82,13 @@ class _Walker:
                     )
                 if node.enableWhen:
                     self.problem(_link(node), "안내 문장에는 enableWhen을 둘 수 없다")
+                entries.append(SectionEntry(note=node.text or ""))
                 for child in node.item or []:
                     self._register(child)
                     self.problem(_link(child), "안내 문장(display) 아래에는 하위 항목을 둘 수 없다")
             elif _type(node) == "group":
                 self._item(node, _link(section))
+                entries.append(SectionEntry(item_id=_link(node)))
             else:
                 self.problem(
                     _link(node),
@@ -89,6 +96,7 @@ class _Walker:
                 )
             if _type(node) != "display" and _type(node) != "group" and node.enableWhen:
                 self.problem(_link(node), "칸에는 enableWhen을 둘 수 없다")
+        self.sections[-1] = self.sections[-1].model_copy(update={"entries": tuple(entries)})
 
     def _item(self, node: QuestionnaireItem, section_id: str) -> None:
         item_id = _link(node)
@@ -104,7 +112,7 @@ class _Walker:
             elif _type(child) == "display":
                 self.problem(_link(child), "문항 아래에는 안내 문장(display)을 둘 수 없다")
             elif _type(child) == "group":
-                self._beverage_group(child, item_id, fields)
+                self._subgroup(child, item_id, fields)
             else:
                 self._field(child, rf"{re.escape(item_id)}\.{_NAME}", fields)
         if not fields:
@@ -123,27 +131,33 @@ class _Walker:
             )
         )
 
-    def _beverage_group(self, group: QuestionnaireItem, item_id: str, fields: list[Field]) -> None:
+    def _subgroup(self, group: QuestionnaireItem, item_id: str, fields: list[Field]) -> None:
         pattern = rf"{re.escape(item_id)}\[{_NAME}\]"
         if not re.fullmatch(pattern, _link(group)):
-            self.problem(_link(group), f"술 종류 묶음의 linkId는 '{item_id}[종류]' 꼴이어야 한다")
+            self.problem(_link(group), f"하위 묶음의 linkId는 '{item_id}[이름]' 꼴이어야 한다")
         if group.enableWhen:
-            self.problem(_link(group), "술 종류 묶음에는 enableWhen을 둘 수 없다")
+            self.problem(_link(group), "하위 묶음에는 enableWhen을 둘 수 없다")
         if not group.item:
-            self.problem(_link(group), "술 종류 묶음에 칸이 없다")
+            self.problem(_link(group), "하위 묶음에 칸이 없다")
         for child in group.item or []:
             self._register(child)
             if _type(child) not in _ALLOWED_TYPES:
                 self.problem(_link(child), f"허용되지 않는 type이다: {_type(child)}")
             elif _type(child) in ("group", "display"):
-                self.problem(_link(child), f"술 종류 묶음 안에는 칸만 둘 수 있다({_type(child)})")
+                self.problem(_link(child), f"하위 묶음 안에는 칸만 둘 수 있다({_type(child)})")
             else:
-                self._field(child, rf"{re.escape(_link(group))}\.{_NAME}", fields)
+                self._field(child, rf"{re.escape(_link(group))}\.{_NAME}", fields, group=group)
 
-    def _field(self, node: QuestionnaireItem, key_pattern: str, fields: list[Field]) -> None:
+    def _field(
+        self,
+        node: QuestionnaireItem,
+        key_pattern: str,
+        fields: list[Field],
+        group: QuestionnaireItem | None = None,
+    ) -> None:
         key = _link(node)
         if not re.fullmatch(key_pattern, key):
-            self.problem(key, "칸 키의 접두가 감싼 문항(또는 술 종류 묶음)과 다르다")
+            self.problem(key, "칸 키의 접두가 감싼 문항(또는 하위 묶음)과 다르다")
         if node.enableWhen:
             self.problem(key, "칸에는 enableWhen을 둘 수 없다")
         if node.item:
@@ -170,7 +184,16 @@ class _Walker:
                 if not coding.display:
                     self.problem(key, f"선택지 '{coding.code}'의 display가 비어 있다")
                 choices.append(Choice(code=coding.code, display=coding.display or ""))
-        fields.append(Field(key=key, kind=kind, text=node.text or "", choices=tuple(choices)))
+        fields.append(
+            Field(
+                key=key,
+                kind=kind,
+                text=node.text or "",
+                choices=tuple(choices),
+                group_id=_link(group) if group is not None else None,
+                group_text=(group.text or "") if group is not None else None,
+            )
+        )
 
     def _conditions(
         self, node: QuestionnaireItem
@@ -302,4 +325,5 @@ def parse_body(text: str, *, file: str = "questionnaire.json") -> Questionnaire:
         version=fhir.version or "",
         title=fhir.title or "",
         items=tuple(walker.items),
+        sections=tuple(walker.sections),
     )

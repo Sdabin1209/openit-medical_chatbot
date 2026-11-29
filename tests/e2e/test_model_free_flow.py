@@ -291,7 +291,7 @@ async def test_restart_mid_turn_resumes_from_saved_state(postgres_url: str) -> N
 
 async def test_new_version_continues_session(postgres_url: str, tmp_path: Path) -> None:
     await upgrade_to_head(postgres_url)
-    new_version = "1.3.0"
+    new_version = "1.4.0"
     assert NATIONAL.version != new_version
     async with _models() as models:
         async with _running(_settings(postgres_url, models, NATIONAL_DIR)) as client:
