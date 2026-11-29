@@ -71,3 +71,24 @@ async def test_a_made_up_method_never_becomes_a_label(api: ApiSetup) -> None:
     assert "FOOBAR" not in metrics.text
     assert 'method="OTHER"' in metrics.text
     assert 'method="GET"' in metrics.text
+
+
+async def test_a_trailing_slash_never_becomes_a_label(api: ApiSetup, tmp_path: Path) -> None:
+    """A path that matches only after a slash is added or removed is not redirected, so the
+    instrumentator never sees the raw path."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = create_api(api.services(), web_dir=tmp_path)
+    paths = (
+        f"/api/v1/sessions/{SECRET_SEGMENT}/",
+        f"/account/sessions/{SECRET_SEGMENT}/turns/",
+        f"/sessions/{SECRET_SEGMENT}/",
+        f"/sessions/{SECRET_SEGMENT}/form/",
+        "/keys/",
+    )
+    async with client_for(app) as client:
+        for path in paths:
+            assert (await client.get(path)).status_code == 404, path
+        metrics = await client.get("/metrics")
+    assert SECRET_SEGMENT not in metrics.text
+    assert 'handler="none"' in metrics.text

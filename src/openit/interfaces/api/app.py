@@ -147,6 +147,8 @@ def create_api(
     is served when given."""
     app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
+        # A slash redirect would reach the metrics with the raw path as its label.
+        redirect_slashes=False,
         docs_url="/docs" if expose_api_docs else None,
         redoc_url="/redoc" if expose_api_docs else None,
         openapi_url="/openapi.json" if expose_api_docs else None,
