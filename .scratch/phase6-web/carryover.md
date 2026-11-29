@@ -43,19 +43,15 @@ Turn each into 충족 or 예외 there.
 - Templates and script: 1.1.2, 1.2.1, 1.2.2, 1.2.3, 1.3.7, 3.2.2, 3.4.3 (CSP), 3.7.1, 15.3.6. HTML responses carry a charset (4.1.1).
 - Browser data: 14.2.3 (no external assets or trackers), 14.3.1 (`Clear-Site-Data` on logout, clear the DOM), 14.3.3 (no conversation in browser storage).
 - 7.4.4: a visible logout on every page that needs login.
-- 7.6.2: start a login only on an explicit user action. Today `GET /auth/login` alone creates a session when the SSO session is alive.
-- 7.5.1 (part): decide whether issuing an API key needs a recent authentication (`max_age`).
+- 7.5.1 (part, the row is phase 7's): decide whether issuing an API key needs a recent authentication (`max_age`).
 
-## App gaps found while writing the checklist
+## Done in phase 5 that the screens build on
 
-Phase 5 did not fix these. If the phase 5 final review has not either, phase 6 does.
-
-- 15.3.2: the openai SDK follows redirects by default. Give `AsyncOpenAI` in `interfaces/api/app.py` an HTTP client with redirects off.
-- 11.5.1: Authlib's `nonce` has 20 alphanumerics (about 119 bits). Pass `nonce=secrets.token_urlsafe(32)` to `create_authorization_url`.
-- 16.3.2: a 404 on another patient's questionnaire or key is not logged.
-- 16.3.3: input validation failures (422) and the API key limit are not logged.
+- `/auth/login` sends `prompt=login` (7.6.2): Keycloak asks for the password every time, also with a live SSO session. Redirecting to it on a 401 therefore shows a password form; do not call it silently or in the background.
+- Refused requests log `refused:not_found`, `refused:invalid_input` or `refused:key_limit` from the handlers in `interfaces/api/problems.py`. A web route that renders its own error page must keep that line.
 
 ## API key screen
 
+- **Keys survive a password reset or change** (ADR 0010, residual risk 4; the user's decision is pending). The screen is how a patient sees and revokes keys, so show the list plainly, with label and date.
 - The secret is in the issue response only. Label: 1 to 64 characters, no control characters. The sixth key is 409.
 - Users get a token from Keycloak's token endpoint by client credentials and call `/api/v1` with it. The user-facing document for this is phase 7's.

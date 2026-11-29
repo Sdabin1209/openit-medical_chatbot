@@ -845,7 +845,7 @@ def test_keycloak_cookie_attributes(keycloak: KeycloakRealm) -> None:
     }
     assert not any(name.startswith(("__Host-", "__Secure-")) for name in seen)
     for _, attributes in seen.values():
-        assert {"secure", "samesite=none"} <= attributes
+        assert {"secure", "samesite=none", "path=/realms/openit/"} <= attributes
     assert {name for name, (_, attributes) in seen.items() if "httponly" in attributes} == {
         "AUTH_SESSION_ID",
         "KC_RESTART",

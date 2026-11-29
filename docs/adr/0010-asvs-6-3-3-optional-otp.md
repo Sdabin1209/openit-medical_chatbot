@@ -20,27 +20,37 @@ ASVS 5.0.0 6.3.3(L2) 원문은 다음과 같다.
 | 통제 | 있는 곳 |
 |---|---|
 | 비밀번호 15자 이상, 아이디·이메일과 같지 않음, 최근 3개 재사용 금지, 차단 목록 | realm `passwordPolicy`. 차단 목록 `deploy/keycloak/openit-common-passwords.txt`는 아직 시험용이고 운영 목록은 7단계 |
-| 로그인 잠금(실패 5회부터 늘어나는 대기, 영구 잠금 없음) | realm `bruteForceProtected`, `failureFactor` |
+| 로그인 잠금(계정별. 실패 5회부터 늘어나는 대기, 영구 잠금 없음) | realm `bruteForceProtected`, `failureFactor` |
 | 가입만으로는 문진하지 못함(관리자가 `patient` 역할을 줘야 함) | realm 기본 역할에 `patient` 없음, `application/auth.py` |
 | 요청마다 introspection과 지금 역할 확인, 회수·비활성화 즉시 차단, Keycloak에 닿지 않으면 거절 | `application/auth.py`(ADR 0005) |
 | 세션 수명: 비활동 30분, 최대 12시간, 접근 토큰 5분 | realm `ssoSession*`, `accessTokenLifespan`; `interfaces/settings.py`, `application/auth.py` |
 | 토큰은 서버에만, `__Host-` 세션 쿠키, CSRF 토큰 | `interfaces/api/auth.py`, `login.py`(ADR 0002, 0011) |
-| 속도 제한(로그인 경로와 Bearer 확인은 주소별, 턴·문진 시작·키 발급은 환자별) | `interfaces/api/rate_limit.py` |
+| 앱 경로의 속도 제한(앱의 `/auth/login`·`/auth/callback`과 Bearer 확인은 주소별, 턴·문진 시작·키 발급은 환자별). Keycloak의 로그인·가입 화면에는 걸리지 않는다 | `interfaces/api/rate_limit.py` |
+| 로그인 때마다 다시 인증(`prompt=login`), 비밀번호·OTP를 바꾸거나 지우는 계정 화면은 다시 인증 | `interfaces/api/login.py`; realm `requiredActions`의 `max_auth_age` |
 | API 키는 웹 세션에서만 발급·폐기, 환자당 5개, 폐기 즉시 무효 | `interfaces/api/account.py`, `application/api_keys.py` |
 | 로그인과 관리 작업 기록 | realm `eventsEnabled`, `adminEventsEnabled`, `adminEventsDetailsEnabled` |
 | 누구나 OTP를 켤 수 있음 | Keycloak 계정 화면 |
 
-API 키는 기계 자격 증명(Keycloak이 만든 긴 client secret)이다. 환자가 켠 OTP는 키 인증에는 적용되지 않는다. 대신 키는 웹 로그인 세션에서만 만들 수 있어, OTP를 켠 환자의 키는 OTP를 거친 사람만 만든다. 인증 경로 전체는 [ASVS 점검표](../security/asvs-5-l2.md) 부록 D에 있다.
+크리덴셜 스터핑(많은 계정에 한 번씩)과 자동 가입을 막는 통제는 아직 없다. 계정별 잠금은 이를 막지 못한다. 7단계가 프록시의 속도 제한으로 막는다(ASVS 2.4.1, 6.1.1, 6.3.1; 판정 R22).
+
+API 키는 기계 자격 증명(Keycloak이 만든 긴 client secret)이다. 환자가 켠 OTP는 키 인증에는 적용되지 않는다. 대신 키는 웹 로그인 세션에서만 만들 수 있고 로그인은 매번 다시 인증하므로, OTP를 켠 뒤의 새 로그인에서는 OTP를 거친 사람만 키를 만든다. 인증 경로 전체는 [ASVS 점검표](../security/asvs-5-l2.md) 부록 D에 있다.
 
 ## 남은 위험
 
 1. **임시 비밀번호(Q85, 받아들임).** 관리자는 임시 비밀번호를 발급할 수 있으므로(Q42) 그 값으로 환자 계정에 들어갈 수 있다. 대리 로그인을 막아도 이 길은 남는다. 그 환자가 OTP를 켰어도 관리자는 OTP 자격 증명을 지울 수 있다.
-   - 통제: 관리 이벤트 기록이 누가 언제 비밀번호를 바꿨는지 남긴다. 임시 비밀번호는 다음 로그인 때 반드시 바꾸게 한다(환자의 옛 비밀번호가 더는 통하지 않아 드러난다). 관리자는 `impersonation`, `realm-admin`, `manage-realm`을 스스로 얻지 못한다. 시험: `test_admin_can_grant_revoke_unlock_and_set_temporary_password`, `test_admin_cannot_impersonate_or_gain_realm_admin`.
+   - 통제: 관리 이벤트 기록이 누가 언제 비밀번호를 바꿨는지 남긴다. 임시 비밀번호는 다음 로그인 때 반드시 바꾸게 한다(환자의 옛 비밀번호가 더는 통하지 않아 드러난다. 다만 그 사이에 만든 API 키는 남는다, 아래 4). 관리자는 `impersonation`, `realm-admin`, `manage-realm`을 스스로 얻지 못한다. 시험: `test_admin_can_grant_revoke_unlock_and_set_temporary_password`, `test_admin_cannot_impersonate_or_gain_realm_admin`.
 2. **관리자 권한을 받은 직후의 SSO 세션.** OTP 없이 로그인해 있는 환자를 `openit-admins`에 넣으면, 남아 있는 SSO 세션으로 OTP 없이 관리 화면에 들어간다(브라우저 흐름의 cookie 단계가 OTP를 다시 묻지 않는다). 그 창은 세션 수명(비활동 30분, 최대 12시간)까지다.
    - 통제(운영 절차, 7단계 문서): 관리자 권한을 준 다음 바로 그 사용자를 로그아웃시킨다. 관리 화면의 사용자 Sessions에서 Logout all sessions, 또는 `POST /admin/realms/openit/users/{id}/logout`이다.
 3. **`openit-backend` 비밀값 유출.** API 키 client를 만들기 위해 `openit-backend`는 `manage-clients`를 가진다(5단계 설계 §4). 이 비밀값이 새면 아무 client나 고칠 수 있다. `admin-cli`의 password grant를 켜거나, client를 Keycloak 내장 흐름에 묶어 Q83의 관리자 OTP를 풀 수 있고, `openit-web`이나 관리 화면의 리디렉트 URI를 바꿔 인가 코드를 가로챌 수 있다. 곧 "키를 만들 수 있다"보다 크다.
    - 통제: 비밀값은 설치 설정과 앱 프로세스에만 있고(`SecretStr`, 로그에 넣지 않음), client 변경은 관리 이벤트에 남는다. 유출이 의심되면 바로 바꾼다.
    - 남은 일: 7단계에서 Keycloak의 fine-grained admin permissions v2로 권한을 `key-` client에 좁힐 수 있는지 본다.
+4. **API 키는 비밀번호를 다시 설정하거나 바꿔도 남는다(사용자 결정 대기).** 키 인증은 키 행, 주인의 `enabled`, 지금 역할만 본다(`application/auth.py`의 `authenticate_bearer`). 그래서 임시 비밀번호(Q85)나 훔친 비밀번호로 한 번 로그인한 사람은 키를 만들어, 환자가 비밀번호를 바꾸고 다른 세션을 끝낸 뒤에도 API로 환자의 문진을 읽고 쓸 수 있다. Keycloak의 관리 이벤트에 키 client를 만든 쪽은 `openit-backend`로 남아 누구였는지 드러나지 않고, 환자에게 알리는 것도 없다. Q85에서 받아들인 위험보다 넓다.
+   - 통제: `patient` 역할을 회수하거나 계정을 끄면 키가 바로 막힌다(`adapters/keycloak/test_provider::test_role_removal_blocks_web_and_key_at_once`, `application/test_auth::test_bearer_paths`). 환자는 자기 키를 보고(`GET /account/api-keys`) 폐기할 수 있다(`DELETE`, `interfaces/api/test_account_routes::test_api_key_routes_issue_list_revoke`). 화면은 6단계다.
+   - 정할 것: 이대로 받아들일지, 비밀번호를 다시 설정할 때 키를 폐기할지.
+5. **열려 있는 브라우저에서 OTP 삭제(7단계까지).** Keycloak 계정 REST API는 SSO 세션만으로 받은 토큰으로 OTP 자격 증명을 재인증 없이 지운다(`deploy/test_keycloak_realm::test_account_rest_removes_otp_without_reauthentication`). 비밀번호는 이렇게 바꾸거나 지우지 못한다.
+   - 통제(7단계): 계정 화면은 이 요청을 쓰지 않으므로 프록시에서 `DELETE` 계정 자격 증명 경로를 막는다(ASVS 7.5.1).
+
+4와 5는 6.3.3 예외의 결정이 아니라 인증 경로에서 함께 드러난 위험이라 여기에 모은다.
 
 이 결정의 범위는 openit realm이다. Keycloak의 master realm 관리자(bootstrap)는 Q83 밖이며 7단계 설치 절차에서 다룬다.
 
