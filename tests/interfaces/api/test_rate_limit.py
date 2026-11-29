@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from limits import RateLimitItemPerMinute
+from limits import RateLimitItemPerMinute, RateLimitItemPerSecond
 from limits.storage import MemoryStorage
 
 from openit.application.errors import RateLimited
@@ -51,6 +51,28 @@ async def test_default_limits(name: LimitName, allowed: int, window: int) -> Non
         limits.check(name, "k")
 
     assert window - 5 <= refused.value.retry_after <= window
+
+
+async def test_purge_drops_only_keys_with_an_empty_window() -> None:
+    # Ruling R15: the storage trims old entries but keeps every key it has seen.
+    storage = MemoryStorage()
+    limits = RateLimits(
+        storage, {"bearer": RateLimitItemPerSecond(1), "turn": RateLimitItemPerMinute(1)}
+    )
+    limits.check("bearer", NEAR)
+    limits.check("bearer", FAR)
+    limits.check("turn", "a")
+    assert limits.purge() == 0
+    time.sleep(1.05)
+
+    assert limits.purge() == 2
+
+    assert len(storage.events) == 1
+    with pytest.raises(RateLimited):
+        limits.check("turn", "a")
+    limits.check("bearer", NEAR)
+    assert len(storage.events) == 2
+    assert limits.purge() == 0
 
 
 async def test_limits_count_per_name_and_key() -> None:

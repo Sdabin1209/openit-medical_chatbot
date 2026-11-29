@@ -5,7 +5,8 @@ refused request locks no session and starts none of that work. Only a refused be
 request is sure to have reached no identity provider: its check by address runs before
 authentication, while the checks by patient need the patient that authentication names.
 A refused request is not counted. The counts live in this process: there is one app
-process (ADR 0004).
+process (ADR 0004). The daily maintenance drops the keys whose window has emptied
+(ruling R15).
 """
 
 import ipaddress
@@ -44,17 +45,39 @@ class RateLimits:
     def __init__(
         self, storage: MemoryStorage, overrides: Mapping[LimitName, RateLimitItem] | None = None
     ) -> None:
+        self._storage = storage
         self._limiter = MovingWindowRateLimiter(storage)
         self._limits = {**DEFAULT_LIMITS, **(overrides or {})}
+        # Every key counted and not yet purged: the storage has no way to list them.
+        self._keys: set[tuple[LimitName, str]] = set()
 
     def check(self, name: LimitName, key: str) -> None:
         """Count one request; raise `RateLimited` when `key` is over the limit of `name`."""
         item = self._limits[name]
+        self._keys.add((name, key))
         # The name is part of the key: two limits of one size would share a count.
         if self._limiter.hit(item, name, key):
             return
         reset = self._limiter.get_window_stats(item, name, key).reset_time
         raise RateLimited(retry_after=max(1, math.ceil(reset - time.time())))
+
+    def purge(self) -> int:
+        """Drop the keys with no request left in their window; the number dropped.
+
+        `MemoryStorage` trims old entries but keeps every key it has seen, so the keys
+        by address would only ever grow (ruling R15)."""
+        purged = 0
+        for name, key in list(self._keys):
+            item = self._limits[name]
+            # The storage's own timer thread trims a key under this lock; clearing it
+            # meanwhile would raise there, with the key in the traceback.
+            with self._storage.locks[item.key_for(name, key)]:
+                if self._limiter.get_window_stats(item, name, key).remaining < item.amount:
+                    continue
+                self._limiter.clear(item, name, key)
+            self._keys.discard((name, key))
+            purged += 1
+        return purged
 
 
 def client_address(request: Request) -> str:

@@ -10,7 +10,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -21,9 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.keycloak.provider import KeycloakIdentityProvider
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
-from openit.application.errors import QuestionnaireVersionConflict
+from openit.application.api_keys import ApiKeyService
+from openit.application.auth import AuthService
+from openit.application.errors import QuestionnaireVersionConflict, RateLimited
+from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
 from openit.domain.ports import UnitOfWorkFactory
 from openit.domain.types import (
@@ -37,8 +42,10 @@ from openit.domain.types import (
 )
 from openit.interfaces.api import app as app_module
 from openit.interfaces.api.app import StartupRefused, _readiness, create_app, vllm_health_url
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.settings import AppSettings
 from tests.support.fake_openai import FakeOpenAIServer
+from tests.support.memory_uow import memory_uow_factory
 
 ROOT = Path(__file__).resolve().parents[3]
 QUESTIONNAIRE_DIR = ROOT / "questionnaires" / "national-health-screening"
@@ -355,3 +362,125 @@ async def test_other_startup_failure_logs_its_class_only(
         "event": "startup failed",
         "error_kind": "startup:ConnectionRefusedError",
     } in [{key: line.get(key) for key in ("level", "event", "error_kind")} for line in lines]
+
+
+def _start_without_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the lifespan finish over the in-memory unit of work: no database is reached."""
+    factory = memory_uow_factory()
+    monkeypatch.setattr(app_module, "is_at_head", _at_head)
+    monkeypatch.setattr(app_module, "sql_uow_factory", lambda _engine: factory)
+
+
+@pytest.mark.asyncio
+async def test_create_app_wires_the_services_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider_args: list[tuple[str, ...]] = []
+    auth_options: list[dict[str, Any]] = []
+    closed: list[bool] = []
+
+    class Provider(KeycloakIdentityProvider):
+        def __init__(self, *args: str) -> None:
+            provider_args.append(args)
+            super().__init__(*args)
+
+        async def close(self) -> None:
+            closed.append(True)
+            await super().close()
+
+    class Auth(AuthService):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            auth_options.append(kwargs)
+            super().__init__(*args, **kwargs)
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "KeycloakIdentityProvider", Provider)
+    monkeypatch.setattr(app_module, "AuthService", Auth)
+    settings = _offline_settings().model_copy(
+        update={
+            "keycloak_public_url": "https://auth.example.test",
+            "keycloak_realm": "realm-2",
+            "web_client_id": "web-2",
+            "backend_client_id": "backend-2",
+            "patient_role": "member",
+            "session_idle_minutes": 7,
+            "session_max_hours": 3,
+        }
+    )
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app), _client(app) as client:
+        limits = app.state.services.rate_limits
+        for _ in range(30):
+            limits.check("turn", "p1")
+        with pytest.raises(RateLimited):
+            limits.check("turn", "p1")
+        login = await client.get("/auth/login")
+        assert closed == []
+
+    assert closed == [True]
+    assert provider_args == [
+        (UNREACHED_IDP, "realm-2", "web-2", "test-web-secret", "backend-2", "test-backend-secret")
+    ]
+    assert auth_options == [
+        {"patient_role": "member", "idle": timedelta(minutes=7), "max_age": timedelta(hours=3)}
+    ]
+    # The browser goes to the public address; the redirect URI is under the app's own.
+    location = urlsplit(login.headers["location"])
+    assert login.status_code == 302
+    assert location.netloc == "auth.example.test"
+    assert location.path == "/realms/realm-2/protocol/openid-connect/auth"
+    query = parse_qs(location.query)
+    assert query["client_id"] == ["web-2"]
+    assert query["redirect_uri"] == ["http://test/auth/callback"]
+
+
+@pytest.mark.parametrize(("expose", "url"), [(False, None), (True, "/openapi.json")])
+def test_create_app_takes_expose_api_docs_from_settings(expose: bool, url: str | None) -> None:
+    app = create_app(_offline_settings().model_copy(update={"expose_api_docs": expose}))
+
+    assert app.openapi_url == url
+    assert (app.docs_url, app.redoc_url) == (("/docs", "/redoc") if expose else (None, None))
+
+
+_MAINTENANCE = ("model errors", "sessions", "api keys", "rate limits")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", _MAINTENANCE)
+async def test_daily_maintenance_runs_every_job_though_one_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    ran: list[str] = []
+
+    def record(job: str) -> int:
+        ran.append(job)
+        if job == failing:
+            raise RuntimeError("text-that-must-not-be-logged")
+        return 0
+
+    def awaited(job: str) -> Callable[[object], Awaitable[int]]:
+        async def run(_service: object) -> int:
+            return record(job)
+
+        return run
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "_MAINTENANCE_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(ModelErrorService, "purge", awaited("model errors"))
+    monkeypatch.setattr(AuthService, "purge_sessions", awaited("sessions"))
+    monkeypatch.setattr(ApiKeyService, "cleanup", awaited("api keys"))
+    monkeypatch.setattr(RateLimits, "purge", lambda _limits: record("rate limits"))
+    app = create_app(_offline_settings())
+
+    async with app.router.lifespan_context(app), asyncio.timeout(5):
+        # Two rounds: the failure ends neither the round nor the loop.
+        while len(ran) < 2 * len(_MAINTENANCE):
+            await asyncio.sleep(0.01)
+
+    assert ran[: 2 * len(_MAINTENANCE)] == list(_MAINTENANCE) * 2
+    text = capsys.readouterr().err
+    assert "text-that-must-not-be-logged" not in text
+    lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    failures = {(line["level"], line.get("error_kind")) for line in lines}
+    assert failures == {("warning", "internal:RuntimeError")}

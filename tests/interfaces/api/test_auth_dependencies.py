@@ -8,7 +8,6 @@ failure is a problem detail with one log line that names its kind and nothing el
 import asyncio
 import dataclasses
 import json
-import time
 from datetime import timedelta
 from typing import Annotated
 
@@ -19,6 +18,7 @@ from fastapi import Depends, FastAPI, Request
 from openit.application.auth import NewSession, WebIdentity
 from openit.application.errors import RateLimited
 from openit.domain.types import PatientId, StoredWebSession
+from openit.interfaces.api import health
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.auth import (
     SESSION_COOKIE,
@@ -409,6 +409,10 @@ async def test_readyz_includes_keycloak(api: ApiSetup) -> None:
     }
 
 
+async def test_readiness_bound_is_two_seconds() -> None:
+    assert health.READINESS_TIMEOUT_SECONDS == 2.0
+
+
 async def test_readyz_keycloak_check_that_hangs_counts_as_down(
     api: ApiSetup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -417,15 +421,14 @@ async def test_readyz_keycloak_check_that_hangs_counts_as_down(
         return True
 
     monkeypatch.setattr(api.idp, "ping", hang)
+    monkeypatch.setattr(health, "READINESS_TIMEOUT_SECONDS", 0.05)
     async with client_for(create_api(api.services())) as client:
-        started = time.monotonic()
-        async with asyncio.timeout(5):
+        # Under the real bound of 2 s, this outer one would end the request first.
+        async with asyncio.timeout(1):
             response = await client.get("/readyz")
-        waited = time.monotonic() - started
 
     assert response.status_code == 503
     assert response.json()["checks"] == {"keycloak": False}
-    assert 1.9 <= waited < 4
 
 
 async def test_web_identity_dependency_can_be_replaced(api: ApiSetup) -> None:

@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -42,6 +42,7 @@ from openit.domain.types import PatientId, QuestionnaireContent
 from openit.interfaces.api.account import router as account_router
 from openit.interfaces.api.auth import api_patient, web_patient
 from openit.interfaces.api.cache_control import NoStoreMiddleware
+from openit.interfaces.api.health import READINESS_TIMEOUT_SECONDS
 from openit.interfaces.api.health import router as health_router
 from openit.interfaces.api.login import (
     LOGIN_COOKIE,
@@ -66,11 +67,13 @@ _log = logging.getLogger(__name__)
 # prompt-token warning is max-model-len minus the cap (phase 3 design §11.1).
 _A_MAX_TOKENS: Final = 800
 _B_MAX_TOKENS: Final = 152
-# Expired model-error records go at startup and then once a day (design §10).
-_PURGE_INTERVAL_SECONDS: Final = 86400.0
-_HEALTH_TIMEOUT_SECONDS: Final = 2.0
+# The maintenance runs at startup and then once a day (design §10; phase 5 design §5,
+# §15.10).
+_MAINTENANCE_INTERVAL_SECONDS: Final = 86400.0
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+# One maintenance step: the fixed message logged when it fails, and the step itself.
+Job = tuple[str, Callable[[], Awaitable[object]]]
 
 # Fixed operator messages: they say what to do and name no data (ruling R19).
 _SCHEMA_BEHIND_HEAD: Final = (
@@ -181,7 +184,7 @@ def _readiness(
     a_url: str,
     b_url: str,
     *,
-    timeout: float = _HEALTH_TIMEOUT_SECONDS,
+    timeout: float = READINESS_TIMEOUT_SECONDS,
 ) -> Callable[[], Awaitable[dict[str, bool]]]:
     async def database() -> bool:
         # An unreachable host would hold the probe for the driver's connect timeout
@@ -209,17 +212,16 @@ def _readiness(
     return readiness
 
 
-async def _purge_daily(model_errors: ModelErrorService) -> None:
+async def _maintain_daily(jobs: Sequence[Job]) -> None:
+    """Run every job in turn, then again after the interval; a failed job stops none."""
     while True:
-        try:
-            await model_errors.purge()
-        except Exception as error:
-            # The class name only: a message could carry stored values (design §15.16).
-            _log.warning(
-                "model error purge failed",
-                extra={"error_kind": f"internal:{type(error).__name__}"},
-            )
-        await asyncio.sleep(_PURGE_INTERVAL_SECONDS)
+        for failure, job in jobs:
+            try:
+                await job()
+            except Exception as error:
+                # The class name only: a message could carry stored values (design §15.16).
+                _log.warning(failure, extra={"error_kind": f"internal:{type(error).__name__}"})
+        await asyncio.sleep(_MAINTENANCE_INTERVAL_SECONDS)
 
 
 async def _stop(task: asyncio.Task[None]) -> None:
@@ -277,7 +279,7 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         questionnaire=active.read.questionnaire,
     )
 
-    http = httpx.AsyncClient(timeout=_HEALTH_TIMEOUT_SECONDS)
+    http = httpx.AsyncClient(timeout=READINESS_TIMEOUT_SECONDS)
     stack.push_async_callback(http.aclose)
     idp = KeycloakIdentityProvider(
         settings.keycloak_internal_url,
@@ -288,6 +290,16 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         settings.backend_client_secret.get_secret_value(),
     )
     stack.push_async_callback(idp.close)
+    auth = AuthService(
+        uow_factory,
+        idp,
+        clock,
+        patient_role=settings.patient_role,
+        idle=timedelta(minutes=settings.session_idle_minutes),
+        max_age=timedelta(hours=settings.session_max_hours),
+    )
+    api_keys = ApiKeyService(uow_factory, idp, clock)
+    rate_limits = RateLimits(MemoryStorage())
     app.state.services = Services(
         sessions=SessionService(uow_factory, questionnaires, clock, settings.stale_lock_seconds),
         turns=TurnService(
@@ -298,21 +310,24 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
             first_token_budget=settings.first_token_budget_seconds,
             stale_lock_seconds=settings.stale_lock_seconds,
         ),
-        auth=AuthService(
-            uow_factory,
-            idp,
-            clock,
-            patient_role=settings.patient_role,
-            idle=timedelta(minutes=settings.session_idle_minutes),
-            max_age=timedelta(hours=settings.session_max_hours),
-        ),
-        api_keys=ApiKeyService(uow_factory, idp, clock),
+        auth=auth,
+        api_keys=api_keys,
         readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
-        rate_limits=RateLimits(MemoryStorage()),
+        rate_limits=rate_limits,
     )
 
     model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)
-    stack.push_async_callback(_stop, asyncio.create_task(_purge_daily(model_errors)))
+
+    async def purge_rate_limits() -> None:
+        rate_limits.purge()
+
+    jobs: Sequence[Job] = (
+        ("model error purge failed", model_errors.purge),
+        ("session purge failed", auth.purge_sessions),
+        ("API key cleanup failed", api_keys.cleanup),
+        ("rate limit purge failed", purge_rate_limits),
+    )
+    stack.push_async_callback(_stop, asyncio.create_task(_maintain_daily(jobs)))
 
 
 def create_app(

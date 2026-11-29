@@ -10,13 +10,14 @@ from openit.interfaces.api.services import Services, ServicesDep
 
 router = APIRouter()
 
-# The bound of every readiness check (ruling R12); the provider's own timeout is longer.
-_IDP_TIMEOUT_SECONDS: Final = 2.0
+# The bound of every readiness check, here and in the app factory (ruling R12); the
+# identity provider's own timeout is longer.
+READINESS_TIMEOUT_SECONDS: Final = 2.0
 
 
 async def _keycloak_answers(services: Services) -> bool:
     try:
-        async with asyncio.timeout(_IDP_TIMEOUT_SECONDS):
+        async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
             return await services.auth.idp_ping()
     except TimeoutError:
         return False
