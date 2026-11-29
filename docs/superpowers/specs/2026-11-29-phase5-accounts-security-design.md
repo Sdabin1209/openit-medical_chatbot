@@ -317,13 +317,24 @@
       - `openit-web`의 client 범위는 `basic`, `roles`, `openit-backend-audience`다. 앱이 쓰지 않는 `profile`, `web-origins`, `acr`는 뺐다.
     - **API 키 client(§15.14):** `fullScopeAllowed`는 거짓이고, client 범위는 `openit-backend-audience` 하나다. realm 기본·선택 범위와 `service_account` 범위를 두지 않는다.
     - **vLLM client:** 리디렉트를 따르지 않는다.
-    - **로그인(§3, §5):** 앱이 256비트 `nonce`를 만들고, 인가 요청에 `prompt=login`을 보낸다. SSO 세션이 살아 있어도 비밀번호를 다시 넣어야 앱 세션이 생긴다.
+    - **로그인(§3, §5):** 앱이 256비트 `nonce`를 만들고, 인가 요청에 `prompt=login`을 보낸다. `prompt`는 브라우저를 거치므로 뺄 수 있다. 그래서 앱은 로그인 시작 때를 서버의 로그인 캐시에 두고, 콜백에서 ID 토큰의 `auth_time`이 그보다 30초(시계 오차) 넘게 앞서거나 없으면 400(`auth:callback:StaleAuthentication`)으로 거절한다. SSO 세션이 살아 있어도 다시 인증해야 앱 세션이 생긴다.
     - **로그(§9):** 남의 것이거나 없는 문진·API 키의 404는 `refused:not_found`, 입력 검증 422는 `refused:invalid_input`, API 키 한도는 `refused:key_limit`이다. 누구인지, 무엇인지는 남기지 않는다. 없는 경로의 404와 405는 남기지 않는다.
 
 22. **고치지 않는 Keycloak 동작과 남은 방어(판정 R22).**
     - Keycloak 제품의 동작은 고치지 않고 점검표에 예외로 적어 사용자 결정 목록에 올린다: 쿠키 이름과 속성, 내장 화면 client의 `/*` 리디렉트와 refresh 회전 없음, TOTP 앞뒤 1칸, TOTP와 로그인 쿠키의 HMAC-SHA-1, 동의 화면 없음, 세션 목록에서 재인증 없음, TOTP 시드 길이.
     - 크리덴셜 스터핑과 자동 가입의 방어는 7단계 프록시의 속도 제한이 맡는다. 앱의 `auth` 한도는 Keycloak의 로그인 화면에 닿지 않는다.
-    - Keycloak 계정 REST API의 OTP 삭제(재인증 없음)는 7단계가 프록시에서 막는다.
+    - Keycloak 계정 REST API의 OTP 삭제(재인증 없음)는 7단계가 프록시에서 막는다. `DELETE` `/realms/openit/account/credentials/*`와 `/realms/openit/account/v1alpha1/credentials/*`를 끝의 `/` 유무와 함께 막는다(판정 R23).
+
+23. **§10의 "4·5단계 몫은 충족이거나 예외"에서 벗어난 것(판정 R23~R25).**
+    - 7단계로 넘긴다. 아래 사실은 배포와 로그 층이 생기기 전에는 만들거나 확인할 수 없다(R24).
+      - 6.3.4: master realm의 bootstrap 관리자 삭제, 관리자 권한을 준 뒤 로그아웃하는 절차
+      - 7.4.2(L1): 계정을 끈 뒤 세션을 끝내는 운영 절차. 사용자 결정 목록에 올린다.
+      - 11.1.1: 서비스마다 DB 계정(compose)
+      - 14.2.4: 바깥 TLS, Keycloak 이벤트 보존 기한, 백업 접근 통제
+      - 16.2.3: Caddy, PostgreSQL, vLLM의 로그 목록
+      - 16.2.4: 로그 처리기와 Keycloak 로그 형식
+    - 7.5.1은 7단계의 프록시 차단으로 넘긴다(R23). 프록시가 생기기 전에는 배포가 없고, 지금 막으려면 환자에게 필요한 계정 화면을 없애야 할 것으로 본다.
+    - 10.4.11은 `openit-web`에 대해 예외다(R25). 토큰에 사용자의 역할이 모두 담긴다. `fullScopeAllowed`를 끄는 구성은 26.8.2에서 확인하지 않았다.
 
 ## 16. 사용자 결정(2026-11-29)
 
