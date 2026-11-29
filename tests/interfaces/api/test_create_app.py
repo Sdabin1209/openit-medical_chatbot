@@ -260,7 +260,7 @@ async def test_readiness_database_check_that_hangs_counts_as_down() -> None:
     assert checks == {"database": False, "vllm_a": True, "vllm_b": True}
 
 
-def _offline_settings() -> AppSettings:
+def offline_settings() -> AppSettings:
     """Settings whose database is never reached: the engine connects lazily."""
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
@@ -309,7 +309,7 @@ async def test_startup_refusal_logs_the_operator_message(
     monkeypatch.setattr(app_module, "is_at_head", is_at_head)
     if activate is not None:
         monkeypatch.setattr(QuestionnaireService, "activate", activate)
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     with pytest.raises(StartupRefused) as refused:
         async with app.router.lifespan_context(app):
@@ -328,7 +328,7 @@ async def test_startup_refusal_logs_the_operator_message(
 
 
 def test_create_app_mounts_the_login_routes() -> None:
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     assert set(app.openapi()["paths"]) >= {
         "/auth/login",
@@ -347,7 +347,7 @@ async def test_other_startup_failure_logs_its_class_only(
         raise ConnectionRefusedError(f"cannot reach {database_url}")
 
     monkeypatch.setattr(app_module, "is_at_head", unreachable)
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     with pytest.raises(ConnectionRefusedError):
         async with app.router.lifespan_context(app):
@@ -396,7 +396,7 @@ async def test_create_app_wires_the_services_from_settings(
     _start_without_database(monkeypatch)
     monkeypatch.setattr(app_module, "KeycloakIdentityProvider", Provider)
     monkeypatch.setattr(app_module, "AuthService", Auth)
-    settings = _offline_settings().model_copy(
+    settings = offline_settings().model_copy(
         update={
             "keycloak_public_url": "https://auth.example.test",
             "keycloak_realm": "realm-2",
@@ -437,7 +437,7 @@ async def test_create_app_wires_the_services_from_settings(
 
 @pytest.mark.parametrize(("expose", "url"), [(False, None), (True, "/openapi.json")])
 def test_create_app_takes_expose_api_docs_from_settings(expose: bool, url: str | None) -> None:
-    app = create_app(_offline_settings().model_copy(update={"expose_api_docs": expose}))
+    app = create_app(offline_settings().model_copy(update={"expose_api_docs": expose}))
 
     assert app.openapi_url == url
     assert (app.docs_url, app.redoc_url) == (("/docs", "/redoc") if expose else (None, None))
@@ -471,7 +471,7 @@ async def test_daily_maintenance_runs_every_job_though_one_fails(
     monkeypatch.setattr(AuthService, "purge_sessions", awaited("sessions"))
     monkeypatch.setattr(ApiKeyService, "cleanup", awaited("api keys"))
     monkeypatch.setattr(RateLimits, "purge", lambda _limits: record("rate limits"))
-    app = create_app(_offline_settings())
+    app = create_app(offline_settings())
 
     async with app.router.lifespan_context(app), asyncio.timeout(5):
         # Two rounds: the failure ends neither the round nor the loop.

@@ -23,7 +23,6 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import iter_route_contexts
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -36,6 +35,13 @@ from openit.interfaces.settings import AppSettings
 from tests.domain.turn.fakes import NATIONAL_DIR
 from tests.domain.turn.scripts import REPLY_TOKENS
 from tests.e2e.test_model_free_flow import PROMPTS_DIR, _events
+from tests.support.authorization_matrix import (
+    EXPECTED,
+    NOT_APPROVED,
+    Actor,
+    protected_routes,
+    run_matrix,
+)
 from tests.support.fake_openai import FakeOpenAIServer, FakeReply
 from tests.support.keycloak import (
     PATIENT_ROLE,
@@ -48,8 +54,6 @@ from tests.support.keycloak import (
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 PASSWORD = "correct horse battery staple"
-# The 403 for "not approved"; a CSRF refusal is also 403 but says something else.
-NOT_APPROVED = "이 기능을 쓸 권한이 없습니다."
 
 
 @dataclass(frozen=True)
@@ -229,63 +233,6 @@ async def test_web_login_to_api_key_to_turn(postgres_url: str, keycloak: Keycloa
         assert replayed.status_code == 401, replayed.text
 
 
-# The status of every protected route for: no credential; another approved patient; a
-# patient whose approval was revoked; and a user who was never approved.
-#
-# - "another" and "never" aim at the owner's questionnaire and key; "revoked" at their
-#   own, made while still approved.
-# - A never-approved user cannot have an API key, so what they can present to `/api/v1`
-#   is their own Keycloak token, which is no API credential: 401.
-ACTORS = ("none", "another", "revoked", "never")
-EXPECTED: dict[tuple[str, str], tuple[int, int, int, int]] = {
-    ("POST", "/api/v1/sessions"): (401, 201, 403, 401),
-    ("GET", "/api/v1/sessions"): (401, 200, 403, 401),
-    ("GET", "/api/v1/sessions/{session_id}"): (401, 404, 403, 401),
-    ("DELETE", "/api/v1/sessions/{session_id}"): (401, 404, 403, 401),
-    ("GET", "/api/v1/sessions/{session_id}/questionnaire"): (401, 404, 403, 401),
-    ("GET", "/api/v1/sessions/{session_id}/messages"): (401, 404, 403, 401),
-    ("POST", "/api/v1/sessions/{session_id}/turns"): (401, 404, 403, 401),
-    ("GET", "/account/session"): (401, 200, 403, 403),
-    ("POST", "/account/api-keys"): (401, 201, 403, 403),
-    ("GET", "/account/api-keys"): (401, 200, 403, 403),
-    ("DELETE", "/account/api-keys/{client_id}"): (401, 404, 403, 403),
-}
-_BODIES: dict[tuple[str, str], dict[str, str]] = {
-    ("POST", "/api/v1/sessions/{session_id}/turns"): {},
-    ("POST", "/account/api-keys"): {"label": "matrix"},
-}
-
-
-def _protected_routes(app: FastAPI) -> set[tuple[str, str]]:
-    """Every `(method, path)` under `/api/v1` and `/account`, as the app routes them."""
-    return {
-        (method, route.path)
-        for route in iter_route_contexts(app.routes)
-        if route.path and route.path.startswith(("/api/v1", "/account"))
-        for method in route.methods or {"(any)"}
-    }
-
-
-@dataclass(frozen=True)
-class Actor:
-    """One caller: their browser and the headers for each kind of route, and the
-    questionnaire and key they aim at."""
-
-    browser: httpx.AsyncClient
-    api: httpx.AsyncClient
-    bearer: dict[str, str]
-    csrf: dict[str, str]
-    session_id: str
-    client_id: str
-
-    async def call(self, method: str, template: str) -> httpx.Response:
-        path = template.format(session_id=self.session_id, client_id=self.client_id)
-        body = _BODIES.get((method, template))
-        if template.startswith("/api/v1"):
-            return await self.api.request(method, path, json=body, headers=self.bearer)
-        return await self.browser.request(method, path, json=body, headers=self.csrf)
-
-
 async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) -> None:
     async with (
         _service(postgres_url, keycloak) as service,
@@ -296,7 +243,7 @@ async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) 
         service.client() as revoked_browser,
         service.client() as never_browser,
     ):
-        assert _protected_routes(service.app) == set(EXPECTED), "a route has no expected row"
+        assert protected_routes(service.app) == set(EXPECTED), "a route has no expected row"
 
         async def approved(
             browser: httpx.AsyncClient,
@@ -307,7 +254,7 @@ async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) 
             key = await _issue_key(browser, csrf)
             return sub, csrf, key, await _bearer(keycloak, key)
 
-        _, _, owner_key, owner_bearer = await approved(owner_browser)
+        _, owner_csrf, owner_key, owner_bearer = await approved(owner_browser)
         owner_session = await _new_session(api, owner_bearer)
         _, another_csrf, _, another_bearer = await approved(another_browser)
         revoked_sub, revoked_csrf, revoked_key, revoked_bearer = await approved(revoked_browser)
@@ -325,6 +272,7 @@ async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) 
         assert stored is not None
 
         owner_client = owner_key["client_id"]
+        owner = Actor(owner_browser, api, owner_bearer, owner_csrf, owner_session, owner_client)
         never_bearer = {"Authorization": f"Bearer {never_token['access_token']}"}
         never_csrf = {CSRF_HEADER: stored.csrf_token}
         actors = {
@@ -344,21 +292,5 @@ async def test_authorization_matrix(postgres_url: str, keycloak: KeycloakRealm) 
                 never_browser, api, never_bearer, never_csrf, owner_session, owner_client
             ),
         }
-        got: dict[tuple[str, str], list[int]] = {}
-        for method, template in EXPECTED:
-            for name in ACTORS:
-                response = await actors[name].call(method, template)
-                got.setdefault((method, template), []).append(response.status_code)
-                if response.status_code == 403:
-                    assert response.json()["detail"] == NOT_APPROVED, (name, method, template)
-                # Nothing of the owner's ever shows to anyone else.
-                assert owner_session not in response.text, (name, method, template)
-                assert owner_key["client_id"] not in response.text, (name, method, template)
 
-        assert {route: tuple(statuses) for route, statuses in got.items()} == EXPECTED
-
-        # The refused deletes removed nothing of the owner's.
-        kept = await api.get(f"/api/v1/sessions/{owner_session}", headers=owner_bearer)
-        assert kept.status_code == 200, kept.text
-        keys = await owner_browser.get("/account/api-keys")
-        assert [key["client_id"] for key in keys.json()] == [owner_key["client_id"]]
+        assert await run_matrix(actors, owner) == EXPECTED
