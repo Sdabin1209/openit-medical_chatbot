@@ -470,3 +470,11 @@
 - 프록시: https://nginx.org/en/docs/http/ngx_http_limit_req_module.html , Traefik 3.6 `rateLimit` 문서, https://github.com/mholt/caddy-ratelimit , 로컬 `caddy:2.11.9`의 `list-modules`
 - Docker `journald` 드라이버 문서, RFC 4226, RFC 6238
 - 실측: 일회용 `quay.io/keycloak/keycloak:26.8.2`(`start-dev`, realm 파일 가져오기 뒤 관리 API로 항목별 변경). keycloak-js는 GitHub `main`의 `lib/keycloak.js`를 읽었다(26.8.2에 묶인 판과 다를 수 있다)
+
+## 사용자 결정 기록
+
+- 2026-11-29 1회차
+  - 17: 받아들이고 관리(비밀값 무작위 생성, 파일 권한, 교체 주기, 관리 이벤트 확인을 7단계 문서에 둔다)
+  - 16: 관리 화면 전용 로그인 흐름(기존 로그인 상태를 쓰지 않음) + 관리자는 새 전용 계정
+  - 10: 받아들임
+  - 18: 미정. 사용자가 nginx 교체 범위, 업계 표준 여부, "큰 표준 도구 하나" 지시와의 관계를 물었고 답을 드렸다
