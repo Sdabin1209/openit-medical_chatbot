@@ -24,4 +24,10 @@
   --target-size: 2.75rem;
   --page-width: 60rem;
   --page-width-narrow: 28rem;
+  --page-width-wide: 90rem;
+
+  /* The questionnaire screen fills the window below the header (and the tabs). */
+  --session-height: calc(100dvh - 6rem);
+  --session-height-tabs: calc(100dvh - 13rem);
+  --session-min-height: 20rem;
 }

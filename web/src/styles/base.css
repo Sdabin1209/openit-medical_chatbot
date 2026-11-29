@@ -89,3 +89,8 @@ a {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* React Aria's own rule for what can be pressed; see index.html. */
+[data-react-aria-pressable] {
+  touch-action: pan-x pan-y pinch-zoom;
+}

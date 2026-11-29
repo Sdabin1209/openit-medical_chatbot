@@ -4,6 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>문진</title>
+    <!-- React Aria adds a <style> for pressable elements unless this id is taken. The CSP refuses
+         style elements (style-src 'self'); base.css carries the rule instead. -->
+    <template id="react-aria-pressable-style"></template>
   </head>
   <body>
     <div id="root"></div>

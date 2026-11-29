@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router";
 import { AuthGate } from "./auth";
 import { LoginErrorPage } from "./pages/LoginErrorPage";
 import { FormPage } from "./pages/FormPage";
+import { SessionPage } from "./pages/SessionPage";
 import { Shell } from "./pages/Shell";
 
 /** A screen that is still a heading; its content comes in a later task. */
@@ -33,7 +34,7 @@ export const routes = [
     ),
     children: [
       { path: "/", element: <Heading title="문진 목록" /> },
-      { path: "/sessions/:sessionId", element: <Heading title="문진" /> },
+      { path: "/sessions/:sessionId", element: <SessionPage /> },
       { path: "/sessions/:sessionId/form", element: <FormPage /> },
       { path: "/keys", element: <Heading title="API 키" /> },
       { path: "*", element: <Problem title="찾을 수 없는 화면입니다" text="주소를 확인해 주세요." /> },

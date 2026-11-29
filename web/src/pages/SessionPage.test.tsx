@@ -1,0 +1,575 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { StrictMode } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import indexHtml from "../../index.html?raw";
+import baseCss from "../styles/base.css?raw";
+import { SessionContext } from "../auth";
+import { fakeServer, madeUpPage, message, SESSION, stubWidth, type SentTurn } from "../chat/testServer";
+import { routes } from "../routes";
+import { SessionPage } from "./SessionPage";
+
+beforeEach(() => stubWidth(true));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+type Server = ReturnType<typeof fakeServer>;
+
+function show({ strict = false } = {}) {
+  const router = createMemoryRouter(
+    [
+      { path: "/sessions/:sessionId", element: <SessionPage /> },
+      { path: "/", element: <p>목록 화면</p> },
+    ],
+    { initialEntries: [`/sessions/${SESSION}`] },
+  );
+  const app = (
+    <SessionContext.Provider value={{ csrf: "tok", accountUrl: null }}>
+      <RouterProvider router={router} />
+    </SessionContext.Provider>
+  );
+  return { router, ...render(strict ? <StrictMode>{app}</StrictMode> : app) };
+}
+
+/** The screen, loaded. */
+async function open(server: Server = fakeServer()) {
+  const view = show();
+  await screen.findByRole("region", { name: "대화 내용" });
+  return { server, ...view };
+}
+
+const box = () => screen.getByRole("textbox", { name: "보낼 말" });
+const sendButton = () => screen.getByRole("button", { name: "보내기" });
+const log = () => screen.getByRole("region", { name: "대화 내용" });
+const bubbles = () => within(log()).queryAllByRole("listitem").map((item) => item.textContent);
+const announcer = () => screen.getByTestId("announcer");
+
+async function turnNumber(server: Server, index: number): Promise<SentTurn> {
+  await waitFor(() => expect(server.turns.length).toBeGreaterThan(index));
+  return server.turns[index]!;
+}
+
+async function say(server: Server, words: string): Promise<SentTurn> {
+  const before = server.turns.length;
+  await userEvent.type(box(), `${words}{Enter}`);
+  return turnNumber(server, before);
+}
+
+/** Lets the stream's bytes reach the screen. */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+
+async function emit(step: () => void) {
+  step();
+  await settle();
+}
+
+describe("SessionPage: loading and the first turn", () => {
+  it("reads the session, the messages and the form, and shows them side by side", async () => {
+    const { server } = await open();
+    expect(server.gets).toEqual(
+      expect.arrayContaining([
+        `/account/sessions/${SESSION}`,
+        `/account/sessions/${SESSION}/messages`,
+        `/account/sessions/${SESSION}/questionnaire`,
+      ]),
+    );
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+    expect(screen.getByRole("heading", { name: "Made-up form" })).toBeVisible();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(server.turns).toHaveLength(0);
+  });
+
+  it("test_first_turn_starts_once", async () => {
+    const server = fakeServer({ messages: [] });
+    show({ strict: true });
+    const turn = await turnNumber(server, 0);
+    await settle();
+    expect(server.turns).toHaveLength(1);
+    expect(turn.utterance).toBeNull();
+    expect(turn.csrf).toBe("tok");
+    await userEvent.type(box(), "말");
+    expect(sendButton()).toBeDisabled();
+    await emit(() => turn.done("처음 뵙겠습니다"));
+    expect(bubbles()).toEqual(["상담원: 처음 뵙겠습니다"]);
+    expect(sendButton()).toBeEnabled();
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("offers to try the first turn again when it fails, and sends no words before it", async () => {
+    const server = fakeServer({ messages: [] });
+    await open(server);
+    const first = await turnNumber(server, 0);
+    await emit(() => first.error());
+    expect(screen.getByRole("alert")).toHaveTextContent("다시 시도해 주세요");
+    await userEvent.type(box(), "말{Enter}");
+    expect(sendButton()).toBeDisabled();
+    expect(server.turns).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect((await turnNumber(server, 1)).utterance).toBeNull();
+  });
+
+  it("reads again when the first turn is refused because the greeting is already there", async () => {
+    const server = fakeServer({ messages: [] });
+    server.refuse = { status: 422, type: "/problems/invalid-utterance" };
+    const answer = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) => {
+      // Another window gets the greeting just as this one asks for it.
+      if (init?.method === "POST") server.messages = [message(1, null, "다른 창의 인사")];
+      return answer(url, init);
+    });
+    show();
+    await waitFor(() => expect(bubbles()).toEqual(["상담원: 다른 창의 인사"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says so when the session cannot be read", async () => {
+    const server = fakeServer();
+    server.down = true;
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("문진을 불러오지 못했습니다");
+    expect(screen.getByRole("link", { name: "문진 목록으로" })).toHaveAttribute("href", "/");
+  });
+});
+
+describe("SessionPage: a turn", () => {
+  it("shows the patient's bubble at once and grows the counselor's per token", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    expect(turn.utterance).toBe("내 말");
+    expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 내 말"]);
+    expect(box()).toHaveValue("");
+
+    await emit(() => turn.token("네, "));
+    expect(bubbles().at(-1)).toBe("상담원: 네, ");
+    await emit(() => turn.token("알겠습니다"));
+    expect(bubbles().at(-1)).toBe("상담원: 네, 알겠습니다");
+    await emit(() => turn.done("네, 알겠습니다"));
+    expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 내 말", "상담원: 네, 알겠습니다"]);
+  });
+
+  it("shows that the turn waits in the queue, until the reply starts", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    expect(screen.queryByText("대기 중")).not.toBeInTheDocument();
+    await emit(() => turn.waiting());
+    expect(screen.getByText("대기 중")).toBeVisible();
+    await emit(() => turn.token("답"));
+    expect(screen.queryByText("대기 중")).not.toBeInTheDocument();
+  });
+
+  it("keeps send disabled until the turn ends", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    await userEvent.type(box(), "다음 말{Enter}");
+    expect(sendButton()).toBeDisabled();
+    await emit(() => turn.token("답"));
+    expect(sendButton()).toBeDisabled();
+    expect(server.turns).toHaveLength(1);
+    await emit(() => turn.done("답"));
+    expect(sendButton()).toBeEnabled();
+    expect(box()).toHaveValue("다음 말");
+  });
+
+  it("test_double_enter_sends_once", async () => {
+    const { server } = await open();
+    await userEvent.type(box(), "말");
+    await userEvent.keyboard("{Enter}{Enter}");
+    await userEvent.dblClick(sendButton());
+    await settle();
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("sends once when two Enters land before the screen redraws", async () => {
+    const { server } = await open();
+    await userEvent.type(box(), "말");
+    const enter = () =>
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    act(() => {
+      enter();
+      enter();
+    });
+    await settle();
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("reads the form again after a turn and marks the changed fields", async () => {
+    const { server, container } = await open();
+    expect(container.querySelectorAll("mark")).toHaveLength(0);
+    const turn = await say(server, "말");
+    const next = madeUpPage();
+    next.items[1]!.fields[0]!.value = true;
+    server.page = next;
+    await emit(() => turn.done("답"));
+    await waitFor(() => expect(container.querySelectorAll("mark")).toHaveLength(1));
+    expect(server.gets.filter((url) => url.endsWith("/questionnaire"))).toHaveLength(2);
+
+    const second = await say(server, "또");
+    await emit(() => second.done("답"));
+    await waitFor(() => expect(container.querySelectorAll("mark")).toHaveLength(0));
+  });
+
+  it("says when the form cannot be read again", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    server.down = true;
+    await emit(() => turn.done("답"));
+    expect(await screen.findByText("문진표를 새로 읽지 못했습니다.")).toBeVisible();
+    server.down = false;
+    await userEvent.click(screen.getByRole("button", { name: "문진표 다시 읽기" }));
+    await waitFor(() => expect(screen.queryByText("문진표를 새로 읽지 못했습니다.")).not.toBeInTheDocument());
+  });
+
+  it("test_markup_in_a_token_shows_literally", async () => {
+    const { server, container } = await open();
+    const turn = await say(server, "<i>내 말</i>");
+    await emit(() => turn.token("<img src=x onerror=alert(1)>"));
+    expect(bubbles().slice(-2)).toEqual(["나: <i>내 말</i>", "상담원: <img src=x onerror=alert(1)>"]);
+    expect(container.querySelector("img, i")).toBeNull();
+    await emit(() => turn.done("<img src=x onerror=alert(1)>"));
+    expect(container.querySelector("img, i")).toBeNull();
+  });
+
+  it("test_live_region_announces_after_done_only", async () => {
+    const { server } = await open();
+    expect(announcer()).toHaveAttribute("aria-live", "polite");
+    expect(announcer()).toHaveTextContent("");
+    const turn = await say(server, "말");
+    await emit(() => turn.token("반쪽 "));
+    expect(announcer().textContent).toBe("");
+    const bubble = within(log()).getByText("반쪽", { exact: false });
+    expect(bubble.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
+    await emit(() => turn.done("반쪽 답"));
+    expect(announcer().textContent).toBe("반쪽 답");
+    await say(server, "또");
+    expect(announcer().textContent).toBe("");
+  });
+
+  it("aborts the stream when the screen is left", async () => {
+    const { server, router } = await open();
+    const turn = await say(server, "말");
+    const reads = server.gets.length;
+    expect(turn.signal?.aborted).toBe(false);
+    await act(() => router.navigate("/"));
+    await settle();
+    expect(turn.signal?.aborted).toBe(true);
+    // An abort is not a broken stream: nothing is read again.
+    expect(server.gets).toHaveLength(reads);
+  });
+
+  it("aborts a running turn and clears the conversation when the login ends", async () => {
+    const server = fakeServer();
+    const answer = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) =>
+      url === "/account/session"
+        ? new Response(JSON.stringify({ csrf_token: "tok", account_console_url: null }))
+        : answer(url, init),
+    );
+    render(
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [`/sessions/${SESSION}`] })} />,
+    );
+    await screen.findByRole("region", { name: "대화 내용" });
+    server.refuse = { status: 401, type: "/problems/not-authenticated" };
+    await userEvent.type(box(), "비밀 이야기{Enter}");
+    expect(await screen.findByRole("heading", { name: "로그인이 끝났습니다" })).toBeVisible();
+    expect(screen.queryByText("비밀 이야기")).not.toBeInTheDocument();
+    expect(screen.queryByText("첫 인사")).not.toBeInTheDocument();
+  });
+});
+
+describe("SessionPage: a failed turn", () => {
+  it("test_error_event_restores_the_words", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    await emit(() => turn.token("쓰다 만"));
+    await emit(() => turn.error({ retryable: true }));
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+    expect(box()).toHaveValue("내 말");
+    expect(screen.getByRole("alert")).toHaveTextContent("답을 만들지 못했습니다. 다시 보내 주세요.");
+    expect(announcer().textContent).toBe("");
+    expect(sendButton()).toBeEnabled();
+    await waitFor(() => expect(server.gets.filter((url) => url.endsWith("/questionnaire"))).toHaveLength(2));
+    await userEvent.click(sendButton());
+    expect((await turnNumber(server, 1)).utterance).toBe("내 말");
+  });
+
+  it("keeps what was typed meanwhile after the restored words", async () => {
+    const { server } = await open();
+    const turn = await say(server, "처음 말");
+    await userEvent.type(box(), "덧붙임");
+    await emit(() => turn.error());
+    expect(box()).toHaveValue("처음 말\n덧붙임");
+  });
+
+  it("says the session stopped and offers a new one when it is aborted", async () => {
+    const { server, router } = await open();
+    const turn = await say(server, "말");
+    server.status = "aborted";
+    await emit(() => turn.error({ status: "aborted", retryable: false, failure_streak: 3 }));
+    expect(screen.getByRole("alert")).toHaveTextContent("문진이 중단되었습니다");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sessions/s2"));
+    expect(server.created).toBe(1);
+  });
+
+  it("reads messages, session and form again when the stream breaks; unsaved words go back", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    await emit(() => turn.token("쓰다 만"));
+    server.gets.length = 0;
+    await emit(() => turn.cut());
+    expect(server.gets.sort()).toEqual([
+      `/account/sessions/${SESSION}`,
+      `/account/sessions/${SESSION}/messages`,
+      `/account/sessions/${SESSION}/questionnaire`,
+    ]);
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+    expect(box()).toHaveValue("내 말");
+    expect(screen.getByRole("alert")).toHaveTextContent("연결이 끊겨");
+    expect(sendButton()).toBeEnabled();
+  });
+
+  it("shows the turn the server saved although the stream broke, and empties the box", async () => {
+    const { server, container } = await open();
+    const turn = await say(server, "내 말");
+    server.messages = [...server.messages, message(2, "내 말", "저장된 답")];
+    const next = madeUpPage();
+    next.items[1]!.fields[0]!.value = true;
+    server.page = next;
+    await emit(() => turn.cut());
+    expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 내 말", "상담원: 저장된 답"]);
+    expect(box()).toHaveValue("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(announcer().textContent).toBe("저장된 답");
+    expect(container.querySelectorAll("mark")).toHaveLength(1);
+  });
+
+  it("holds sending until it knows what was saved", async () => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    server.down = true;
+    await emit(() => turn.cut());
+    expect(box()).toHaveValue("내 말");
+    expect(sendButton()).toBeDisabled();
+    server.down = false;
+    server.messages = [...server.messages, message(2, "내 말", "저장된 답")];
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 저장된 답"));
+    expect(box()).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["saved", [message(2, "내 말", "저장된 답")], "덧붙임"],
+    ["not saved", [], "내 말\n덧붙임"],
+  ])("does not put the words back twice after a late check (%s)", async (_, added, left) => {
+    const { server } = await open();
+    const turn = await say(server, "내 말");
+    server.down = true;
+    await emit(() => turn.cut());
+    await userEvent.type(box(), "{Shift>}{Enter}{/Shift}덧붙임");
+    server.down = false;
+    server.messages = [...server.messages, ...added];
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument());
+    expect(box()).toHaveValue(left);
+  });
+
+  it("says another window is busy and checks again on request", async () => {
+    const { server } = await open();
+    server.refuse = { status: 409, type: "/problems/session-busy" };
+    await userEvent.type(box(), "내 말{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("다른 창에서 처리 중");
+    expect(box()).toHaveValue("내 말");
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+    server.messages = [...server.messages, message(2, "다른 창의 말", "그 답")];
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 그 답"));
+    expect(box()).toHaveValue("내 말");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reads the session again when it is no longer active", async () => {
+    const { server } = await open();
+    server.refuse = { status: 409, type: "/problems/session-not-active" };
+    server.status = "ended";
+    await userEvent.type(box(), "내 말{Enter}");
+    expect(await screen.findByText("문진이 끝났습니다")).toBeVisible();
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+  });
+
+  it("puts the words back when an ended-looking session turns out active", async () => {
+    const { server } = await open();
+    server.refuse = { status: 409, type: "/problems/session-not-active" };
+    server.gets.length = 0;
+    await userEvent.type(box(), "내 말{Enter}");
+    await waitFor(() => expect(server.gets).toHaveLength(3));
+    await settle();
+    expect(box()).toHaveValue("내 말");
+  });
+
+  it("waits for Retry-After seconds after a 429", async () => {
+    const { server } = await open();
+    server.refuse = { status: 429, type: "/problems/rate-limited", retryAfter: 1 };
+    await userEvent.type(box(), "내 말{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("1초 뒤에 다시 보내 주세요");
+    expect(box()).toHaveValue("내 말");
+    await userEvent.type(box(), "{Enter}");
+    expect(sendButton()).toBeDisabled();
+    expect(server.turns).toHaveLength(0);
+    await waitFor(() => expect(sendButton()).toBeEnabled(), { timeout: 2000 });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [503, "/problems/identity-unavailable", "로그인 서비스에 연결할 수 없습니다"],
+    [503, "/problems/no-questionnaire", "지금은 문진을 처리할 수 없습니다"],
+    [403, "/problems/csrf", "페이지를 새로고침"],
+    [422, "/problems/invalid-utterance", "보낼 수 없는 내용입니다"],
+    [500, "about:blank", "보내지 못했습니다"],
+  ])("explains a %i %s and keeps the words", async (status, type, text) => {
+    const { server } = await open();
+    server.refuse = { status, type };
+    await userEvent.type(box(), "내 말{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    expect(box()).toHaveValue("내 말");
+    expect(bubbles()).toEqual(["상담원: 첫 인사"]);
+    expect(sendButton()).toBeEnabled();
+  });
+});
+
+describe("SessionPage: a session that is over", () => {
+  it("replaces the box when the last turn ends the session", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    server.status = "ended";
+    await emit(() => turn.done("마칩니다", "ended"));
+    expect(screen.getByText("문진이 끝났습니다")).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(bubbles().at(-1)).toBe("상담원: 마칩니다");
+  });
+
+  it.each([
+    ["ended", "문진이 끝났습니다", false],
+    ["aborted", "문진이 중단되었습니다", true],
+    ["closed", "문진표가 바뀌어 닫힌 문진입니다", false],
+  ] as const)("explains a %s session and shows the saved answers", async (status, text, offersNew) => {
+    const server = fakeServer({ status, messages: [] });
+    await open(server);
+    expect(screen.getByText(text, { exact: false })).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Made-up form" })).toBeVisible();
+    expect(screen.getByRole("rowheader", { name: "Apple" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "새 문진 시작" }) !== null).toBe(offersNew);
+    await settle();
+    expect(server.turns).toHaveLength(0);
+  });
+
+  it("says when a new session cannot be started", async () => {
+    const server = fakeServer({ status: "aborted" });
+    await open(server);
+    server.fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }));
+    expect(await screen.findByText(/새 문진을 시작하지 못했습니다/)).toHaveAttribute("role", "alert");
+  });
+});
+
+describe("SessionPage: narrow screen", () => {
+  beforeEach(() => stubWidth(false));
+
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  const panel = (container: HTMLElement, name: string) =>
+    container.querySelector<HTMLElement>(`.session-panel--${name}`)!;
+
+  it("shows tabs, keeps both panels mounted and hides the inactive one", async () => {
+    const { container } = await open();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["대화", "문진표"]);
+    expect(panel(container, "chat")).toBeVisible();
+    expect(panel(container, "form")).not.toBeVisible();
+    expect(within(panel(container, "form")).getByText("Made-up form")).toBeInTheDocument();
+    await userEvent.click(tab(/문진표/));
+    expect(panel(container, "form")).toBeVisible();
+    expect(panel(container, "chat")).not.toBeVisible();
+    expect(within(panel(container, "chat")).getByText("첫 인사")).toBeInTheDocument();
+  });
+
+  it("test_tab_change_keeps_the_stream", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    await userEvent.click(tab(/문진표/));
+    await emit(() => turn.token("이어지는 "));
+    expect(turn.signal?.aborted).toBe(false);
+    await emit(() => turn.done("이어지는 답"));
+    await userEvent.click(tab(/대화/));
+    expect(bubbles().at(-1)).toBe("상담원: 이어지는 답");
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("marks the conversation tab when a reply arrives while the form is shown", async () => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    await userEvent.click(tab(/문진표/));
+    expect(tab(/대화/)).not.toHaveTextContent("새 답");
+    await emit(() => turn.done("답"));
+    expect(tab(/대화/)).toHaveTextContent("새 답");
+    await userEvent.click(tab(/대화/));
+    expect(tab(/대화/)).not.toHaveTextContent("새 답");
+    await userEvent.click(tab(/문진표/));
+    expect(tab(/대화/)).not.toHaveTextContent("새 답");
+  });
+
+  it("brings the current item into view when the form is opened, not while it is hidden", async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await open();
+      expect(scroll).not.toHaveBeenCalled();
+      await userEvent.click(tab(/문진표/));
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("adds no style element, which the CSP would refuse", async () => {
+    // React Aria adds one for pressable elements unless the page already has its id (or in tests).
+    vi.stubEnv("NODE_ENV", "development");
+    const head = new DOMParser().parseFromString(indexHtml, "text/html").head;
+    const added = [...head.querySelectorAll("[id]")].map((node) => document.head.appendChild(node.cloneNode()));
+    // The test run itself puts the imported stylesheets on the page.
+    const styles = () => [...document.querySelectorAll("style")];
+    const before = styles();
+    try {
+      await open();
+      await userEvent.click(tab(/문진표/));
+      expect(styles()).toEqual(before);
+      // The rule the library would have added is in our stylesheet.
+      expect(baseCss).toMatch(/\[data-react-aria-pressable\]\s*\{\s*touch-action:\s*pan-x pan-y pinch-zoom;/);
+    } finally {
+      added.forEach((node) => node.parentNode?.removeChild(node));
+      styles().forEach((node) => before.includes(node) || node.remove());
+    }
+  });
+});
+
+describe("SessionPage: accessibility", () => {
+  async function violations(container: HTMLElement) {
+    const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    return result.violations.map((v) => `${v.id}: ${v.help}`);
+  }
+
+  it.each([true, false])("has no axe violations (wide: %s)", async (wide) => {
+    stubWidth(wide);
+    const { server, container } = await open();
+    const turn = await say(server, "말");
+    await emit(() => turn.token("답"));
+    expect(await violations(container)).toEqual([]);
+    await emit(() => turn.error());
+    expect(await violations(container)).toEqual([]);
+  });
+});

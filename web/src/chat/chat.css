@@ -1,0 +1,191 @@
+/* The questionnaire screen. The conversation log scrolls inside itself; the page stays put. */
+.page:has(.session) {
+  max-width: var(--page-width-wide);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+
+/* The same width as SIDE_BY_SIDE in SessionPage.tsx. */
+.session-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-3);
+  height: var(--session-height);
+  min-height: var(--session-min-height);
+}
+
+.session-column {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* position: absolutely placed descendants (the words only screen readers get) stay in the box. */
+.session-column--form {
+  position: relative;
+  overflow-y: auto;
+}
+
+.tab-list {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-background);
+  display: flex;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tab {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--target-size);
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+
+.tab[data-selected] {
+  border-bottom-color: var(--color-accent);
+  font-weight: var(--font-weight-strong);
+}
+
+.tab-new {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+}
+
+.session-panel {
+  padding-top: var(--space-2);
+}
+
+.session-panel--form [data-current] {
+  scroll-margin-block: var(--target-size);
+}
+
+.session-panel[hidden] {
+  display: none;
+}
+
+.session-panel--chat .chat {
+  height: var(--session-height-tabs);
+  min-height: var(--session-min-height);
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 100%;
+}
+
+.chat-log-frame {
+  display: flex;
+  position: relative;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-log {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.bubbles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubble--counselor {
+  align-self: flex-start;
+  background: var(--color-surface);
+}
+
+.bubble--patient {
+  align-self: flex-end;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.chat-status {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+}
+
+.chat-status:empty {
+  margin: 0;
+}
+
+.chat-new {
+  position: absolute;
+  bottom: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.chat-notice p {
+  margin: 0 0 var(--space-2);
+}
+
+.composer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.composer-box {
+  box-sizing: border-box;
+  grid-column: 1 / -1;
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font: inherit;
+  resize: none;
+}
+
+.composer-box[aria-invalid="true"] {
+  border: 2px solid var(--color-focus);
+}
+
+.composer-count {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.button:disabled {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.session-over p {
+  margin: 0 0 var(--space-2);
+}
