@@ -8,12 +8,14 @@ them `on`. Requests go to the published loopback ports under the real names
 
 import json
 import re
+import shutil
 import socket
 import ssl
 import subprocess
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Final
 from uuid import uuid4
 
@@ -29,6 +31,7 @@ from tests.deploy.proxy_support import (
     MASTER,
     PASSWORD,
     REALM_URL,
+    Answer,
     Operator,
     Proxy,
     account_token,
@@ -168,29 +171,101 @@ def test_a_host_of_no_server_gets_no_answer(proxy: Proxy) -> None:
 # --- Headers -----------------------------------------------------------------------------
 
 
+# The policy of an answer nginx makes itself.
+_OWN_POLICY: Final = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+def _assert_security_headers(answer: Answer, *, hsts: bool = True) -> None:
+    """Exactly one of each, whoever made the answer (ASVS 3.4.1, 3.4.4, 3.4.6). An
+    upstream's own policy is its own: only nginx's is checked by value."""
+    assert answer.all("Strict-Transport-Security") == ([HSTS] if hsts else [])
+    assert answer.all("X-Content-Type-Options") == ["nosniff"], answer.headers
+    policies = answer.all("Content-Security-Policy")
+    assert len(policies) == 1, answer.headers
+    if answer.from_proxy:
+        assert policies == [_OWN_POLICY]
+    assert answer.all("Server") == ["nginx"]
+
+
 @pytest.mark.parametrize(
-    ("host", "port", "path", "status"),
+    ("method", "host", "port", "path", "status"),
     [
-        (DOMAIN, 443, "/", 200),
-        (DOMAIN, 443, "/account/session", 401),
-        (DOMAIN, 443, "/no-such-path", 404),
-        (DOMAIN, 443, "/metrics", 404),  # the proxy's own answer
-        (AUTH_DOMAIN, 443, "/realms/openit/.well-known/openid-configuration", 200),
-        (AUTH_DOMAIN, 443, "/realms/openit/account/", 200),
-        (AUTH_DOMAIN, 443, "/realms/master/", 404),  # the proxy's own answer
-        (AUTH_DOMAIN, 443, "/realms/openit/;", 400),
-        (AUTH_DOMAIN, 8443, "/realms/master/.well-known/openid-configuration", 200),
+        ("GET", DOMAIN, 443, "/", 200),
+        ("GET", DOMAIN, 443, "/account/session", 401),
+        ("GET", DOMAIN, 443, "/no-such-path", 404),
+        ("GET", DOMAIN, 443, "/metrics", 404),  # the proxy's own answer
+        ("PUT", DOMAIN, 443, "/", 405),  # the proxy's own
+        ("TRACE", DOMAIN, 443, "/", 405),  # the proxy's own
+        ("GET", DOMAIN, 443, "/metrics%0A", 400),  # the proxy's own
+        ("GET", AUTH_DOMAIN, 443, "/realms/openit/.well-known/openid-configuration", 200),
+        ("GET", AUTH_DOMAIN, 443, "/realms/openit/protocol/openid-connect/certs", 200),
+        ("GET", AUTH_DOMAIN, 443, "/realms/openit/account/", 200),
+        (
+            "GET",
+            AUTH_DOMAIN,
+            443,
+            "/realms/openit/protocol/openid-connect/3p-cookies/step1.html",
+            200,
+        ),
+        (
+            "GET",
+            AUTH_DOMAIN,
+            443,
+            "/realms/openit/protocol/openid-connect/login-status-iframe.html",
+            200,
+        ),
+        ("GET", AUTH_DOMAIN, 443, "/admin/openit/console/", 200),
+        ("GET", AUTH_DOMAIN, 443, "/admin/realms/openit/users", 401),
+        ("GET", AUTH_DOMAIN, 443, "/realms/openit/no-such-path", 404),
+        ("GET", AUTH_DOMAIN, 443, "/realms/master/", 404),  # the proxy's own
+        ("GET", AUTH_DOMAIN, 443, "/realms/openit/;", 400),  # the proxy's own
+        ("DELETE", AUTH_DOMAIN, 443, "/realms/openit/account/credentials/x", 403),
+        ("GET", AUTH_DOMAIN, 8443, "/realms/master/.well-known/openid-configuration", 200),
+        ("GET", AUTH_DOMAIN, 8443, "/admin/", 302),  # the proxy's own
     ],
 )
-def test_every_answer_carries_one_hsts_header(
-    proxy: Proxy, host: str, port: int, path: str, status: int
+def test_every_answer_carries_one_of_each_security_header(
+    proxy: Proxy, method: str, host: str, port: int, path: str, status: int
 ) -> None:
-    """ASVS 3.4.1. Keycloak sends one of its own; the proxy's replaces it."""
-    answer = proxy.raw("GET", host, path, port=port)
+    """Keycloak and the app send their own; the proxy adds what an answer lacks.
+    Keycloak's two framed pages (step1.html, login-status-iframe.html) send a policy
+    without `frame-ancestors`, and keep it."""
+    answer = proxy.raw(method, host, path, port=port)
 
     assert answer.status == status, answer.body
-    assert answer.all("Strict-Transport-Security") == [HSTS]
-    assert answer.all("Server") == ["nginx"]
+    _assert_security_headers(answer)
+
+
+@pytest.mark.parametrize(
+    ("method", "host", "path", "status"),
+    [("GET", DOMAIN, "/", 308), ("GET", DOMAIN, "/api", 403), ("GET", AUTH_DOMAIN, "/", 403)],
+)
+def test_the_plain_http_answers_carry_them_too(
+    proxy: Proxy, method: str, host: str, path: str, status: int
+) -> None:
+    answer = proxy.raw(method, host, path, port=80)
+
+    assert answer.status == status
+    _assert_security_headers(answer, hsts=False)
+
+
+def test_a_large_bodys_refusal_carries_them(client: httpx.Client) -> None:
+    refused = client.post(f"{APP}/api/v1/sessions", content=b"x" * (64 * 1024 + 1))
+
+    assert refused.status_code == 413
+    assert refused.headers.get_list("content-security-policy") == [_OWN_POLICY]
+    assert refused.headers.get_list("x-content-type-options") == ["nosniff"]
+
+
+def test_a_static_file_of_keycloak_carries_them(proxy: Proxy) -> None:
+    page = proxy.raw("GET", AUTH_DOMAIN, "/realms/openit/account/").body.decode()
+    asset = re.search(r'"(/resources/[^"]+\.(?:js|css))"', page)
+    assert asset is not None, page
+
+    answer = proxy.raw("GET", AUTH_DOMAIN, asset[1])
+
+    assert answer.status == 200
+    _assert_security_headers(answer)
 
 
 _DIRECT = """
@@ -370,6 +445,87 @@ def test_no_other_spelling_reaches_them(proxy: Proxy, path: str) -> None:
     assert b"checks" not in answer.body
 
 
+# A control character, as nginx decodes it. Starlette's route patterns end in "$", which
+# matches before a trailing newline: "/metrics\n" is no location of ours and is the
+# app's "/metrics".
+_CONTROL_PATHS: Final = (
+    "/metrics%0A",
+    "/metrics%0a",
+    "/%6Detrics%0A",
+    "//metrics%0A",
+    "/x/../metrics%0A",
+    "/readyz%0A",
+    "/readyz%0a",
+    "/%72eadyz%0A",
+    "/x/../readyz%0a",
+    "/metrics%0D%0A",
+    "/metrics%09",
+    "/metrics%7F",
+    "/metrics%00",
+    "/readyz%09",
+    "/readyz%7F",
+    "/readyz%00",
+    "/healthz%0A",
+    "/api/v1/sessions%0A",
+)
+
+
+def _assert_nothing_of_the_inside(body: bytes) -> None:
+    assert b"http_requests" not in body and b"python_info" not in body, body[:300]
+    assert b"checks" not in body, body[:300]
+
+
+@pytest.mark.parametrize("path", _CONTROL_PATHS)
+def test_a_control_character_in_a_path_is_refused(proxy: Proxy, path: str) -> None:
+    """ASVS 13.4.5."""
+    answer = proxy.raw("GET", DOMAIN, path)
+
+    _assert_nothing_of_the_inside(answer.body)
+    assert answer.status == 400 and answer.from_proxy, (answer.status, answer.body[:300])
+
+
+@pytest.mark.parametrize("path", _CONTROL_PATHS)
+def test_a_control_character_is_refused_over_http_2(
+    proxy: Proxy, tmp_path: Path, path: str
+) -> None:
+    curl = shutil.which("curl")
+    if curl is None:
+        pytest.skip("curl is needed to speak HTTP/2")
+    body = tmp_path / "body"
+    port = proxy.ports[443]
+    command = [curl, "--silent", "--http2", "--path-as-is", "--max-time", "30"]
+    command += ["--cacert", str(proxy.certificate), "--resolve", f"{DOMAIN}:{port}:127.0.0.1"]
+    command += ["--output", str(body), "--write-out", "%{http_version} %{http_code}"]
+    result = subprocess.run(
+        [*command, f"https://{DOMAIN}:{port}{path}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+
+    _assert_nothing_of_the_inside(body.read_bytes())
+    assert result.stdout == "2 400"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/realms/openit/protocol/openid-connect/token%0A",
+        "/realms/master%0A",
+        "/realms/openit/login-actions%0A/authenticate",
+        "/admin/realms/openit%0A",
+        "/.well-known/oauth-authorization-server/realms/master%0A",
+        "/realms/openit/%7F",
+        "/resources/%09",
+    ],
+)
+@pytest.mark.parametrize("port", [443, 8443])
+def test_a_control_character_in_an_auth_path_is_refused(proxy: Proxy, port: int, path: str) -> None:
+    answer = proxy.raw("GET", AUTH_DOMAIN, path, port=port)
+    assert answer.status == 400 and answer.from_proxy, answer.body[:300]
+
+
 def test_liveness_is_open(proxy: Proxy) -> None:
     answer = proxy.raw("GET", DOMAIN, "/healthz")
     assert (answer.status, json.loads(answer.body)) == (200, {"status": "ok"})
@@ -506,6 +662,8 @@ _CREDENTIAL_PATHS: Final = (
     "/realms/openit/account/credentials;a=b/{id}",
     "/realms/openit/account;/credentials/{id}",
     "/realms/openit/account/credentials/{id};x",
+    "/realms/openit/account/credentials/{id}%0A",
+    "/realms/openit/account%0A/credentials/{id}",
 )
 
 _DELETE_INSIDE = """
@@ -539,7 +697,7 @@ def test_no_spelling_of_the_account_credential_delete_gets_through(
         path = template.format(id=stored["otp"])
         for port in (443, 8443):
             answer = proxy.raw("DELETE", AUTH_DOMAIN, path, port=port, headers=headers)
-            expected = 400 if ";" in path else 403
+            expected = 400 if ";" in path or "%0A" in path else 403
             assert answer.status == expected and answer.from_proxy, (port, path, answer.status)
     # Another case is another path: Keycloak has none there.
     upper = f"/realms/openit/ACCOUNT/credentials/{stored['otp']}"
@@ -573,7 +731,9 @@ def test_other_deletes_of_the_account_console_still_work(
 _SPOOFED: Final = "203.0.113.9"
 
 
-def test_the_client_cannot_name_its_own_address(proxy: Proxy, operator: Operator) -> None:
+def test_the_client_cannot_name_its_own_address(
+    running: Bundle, proxy: Proxy, operator: Operator
+) -> None:
     """ASVS 4.1.3: what Keycloak records is what the proxy saw."""
     username = _name("spoof")
     user_id = operator.patient(username)
@@ -591,8 +751,41 @@ def test_the_client_cannot_name_its_own_address(proxy: Proxy, operator: Operator
 
     events = operator.get(f"openit/events?type=LOGIN_ERROR&user={user_id}")
     assert events
+    networks = running.containers()["proxy"]["NetworkSettings"]["Networks"]
+    proxy_address = networks[f"{running.project}_edge"]["IPAddress"]
     for event in events:
-        assert event["ipAddress"] and _SPOOFED not in event["ipAddress"], event
+        assert _SPOOFED not in event["ipAddress"], event
+        # Keycloak does take the proxy's word for the client.
+        assert event["ipAddress"] and event["ipAddress"] != proxy_address, event
+
+
+_TOKEN_INSIDE = """
+import sys, urllib.parse, urllib.request, urllib.error
+data = urllib.parse.urlencode(
+    {'grant_type': 'client_credentials', 'client_id': 'openit-web', 'client_secret': 'wrong'})
+request = urllib.request.Request(
+    'http://keycloak:8080/realms/openit/protocol/openid-connect/token',
+    data=data.encode(), headers={'X-Forwarded-For': sys.argv[1]})
+try:
+    print(urllib.request.urlopen(request, timeout=10).status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+
+
+def test_keycloak_believes_forwarded_headers_from_the_proxy_alone(
+    running: Bundle, operator: Operator
+) -> None:
+    """Another service on the inside cannot name a client address."""
+    assert running.python("app", _TOKEN_INSIDE, _SPOOFED).strip() == "401"
+
+    events = operator.get("openit/events?type=CLIENT_LOGIN_ERROR&client=openit-web")
+    assert events
+    addresses = {
+        network["IPAddress"]
+        for network in running.containers()["app"]["NetworkSettings"]["Networks"].values()
+    }
+    assert events[0]["ipAddress"] in addresses, events[0]
 
 
 def test_a_reply_arrives_as_it_is_spoken(client: httpx.Client, operator: Operator) -> None:
@@ -643,6 +836,8 @@ def test_the_proxy_keeps_no_access_log(running: Bundle, proxy: Proxy) -> None:
 
 _ADMIN_CONSOLE: Final = f"{AUTH}/admin/openit/console/"
 _BROWSER_TIMEOUT_MS: Final = 30_000
+# What Chromium writes when a content policy refuses something.
+_CSP_REFUSAL: Final = re.compile("content security policy", re.IGNORECASE)
 
 
 @pytest.fixture(scope="module")
@@ -670,7 +865,11 @@ async def _page(endpoint: str) -> AsyncIterator[tuple[Page, list[Response]]]:
             seen: list[Response] = []
             # A function of ours: Playwright cannot wrap a list's own `append`.
             page.on("response", lambda response: seen.append(response))
+            refused: list[str] = []
+            page.on("console", lambda message: refused.append(message.text))
             yield page, seen
+            # No frame, script or style was refused by a content policy.
+            assert [text for text in refused if _CSP_REFUSAL.search(text)] == []
         finally:
             await browser.close()
 
@@ -825,11 +1024,28 @@ async def test_the_master_console_works_on_the_second_listener(
     assert [r.url for r in seen if not r.url.startswith(f"{MASTER}/")] == []
 
 
+def test_the_answer_for_a_service_that_is_away_carries_them(running: Bundle, proxy: Proxy) -> None:
+    running.compose("stop", "app")
+    try:
+        # 502 once Docker's DNS has dropped the name, else 504 after the connect timeout.
+        answer = proxy.raw("GET", DOMAIN, "/", timeout=90)
+    finally:
+        running.compose("up", "--detach", "--wait", "app")
+
+    assert answer.status in (502, 504) and answer.from_proxy, answer.body
+    _assert_security_headers(answer)
+
+
 # --- Limits by address -------------------------------------------------------------------
 
 _LOGIN: Final = "/realms/openit/login-actions/authenticate"
 _REGISTRATIONS: Final = "/realms/openit/protocol/openid-connect/registrations"
-_TOKEN: Final = "/realms/openit/protocol/openid-connect/token"
+_OIDC: Final = "/realms/openit/protocol/openid-connect"
+_TOKEN: Final = f"{_OIDC}/token"
+# The other endpoints that take a client's credentials, counted with the token's.
+_CLIENT_ENDPOINTS: Final = tuple(
+    f"{_OIDC}/{name}" for name in ("revoke", "ext/ciba/auth", "ext/par/request", "auth/device")
+)
 
 
 def _statuses(proxy: Proxy, path: str, times: int, *, port: int = 443) -> list[int]:
@@ -837,8 +1053,8 @@ def _statuses(proxy: Proxy, path: str, times: int, *, port: int = 443) -> list[i
 
 
 def test_off_limits_nothing(proxy: Proxy) -> None:
-    for path in (_LOGIN, _REGISTRATIONS, _TOKEN):
-        assert 429 not in _statuses(proxy, path, 40), path
+    for path in (_LOGIN, _REGISTRATIONS, _TOKEN, *_CLIENT_ENDPOINTS):
+        assert 429 not in _statuses(proxy, path, 20), path
 
 
 @pytest.fixture(scope="module")
@@ -872,11 +1088,19 @@ def test_on_limits_login_registration_and_token_by_address(running: Bundle, limi
         "//realms/openit/login-actions/authenticate",
     ):
         assert _statuses(limited, path, 1) == [429], path
+    assert _statuses(limited, f"{_REGISTRATIONS}/", 1) == [429]
 
     # The token endpoint has a count of its own.
     tokens = _statuses(limited, _TOKEN, 8)
     assert 429 not in tokens[:4] and tokens[4:] == [429] * 4, tokens
-    assert _statuses(limited, f"{_TOKEN}/introspect", 1) == [429]
+    for path in (f"{_TOKEN}/introspect", f"{_TOKEN}/", *_CLIENT_ENDPOINTS):
+        assert _statuses(limited, path, 1) == [429], path
+        assert _statuses(limited, f"{path.rstrip('/')}/", 1) == [429], path
+    refused = limited.raw("POST", AUTH_DOMAIN, _TOKEN, body=b"")
+    assert refused.status == 429
+    _assert_security_headers(refused)
+    # The browser's authorization endpoint is not one of them.
+    assert _statuses(limited, f"{_OIDC}/auth", 1) != [429]
 
     # Nothing else is limited, and neither is the server's own listener.
     for _ in range(12):

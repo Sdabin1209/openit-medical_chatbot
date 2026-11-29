@@ -124,7 +124,7 @@ def test_only_the_proxy_publishes_and_only_it_leads_outside(unstarted: Bundle) -
     assert model["name"] == unstarted.project
 
 
-def test_the_app_is_told_the_proxys_fixed_address(unstarted: Bundle) -> None:
+def test_the_app_and_keycloak_are_told_the_proxys_fixed_address(unstarted: Bundle) -> None:
     unstarted.write_env({**unstarted.values, "OPENIT_EDGE_SUBNET_PREFIX": "10.9.8"})
     model = unstarted.config(override=False)
 
@@ -132,7 +132,9 @@ def test_the_app_is_told_the_proxys_fixed_address(unstarted: Bundle) -> None:
     assert (subnet["subnet"], subnet["ip_range"]) == ("10.9.8.0/24", "10.9.8.128/25")
     proxy = model["services"]["proxy"]["networks"]["edge"]
     app = model["services"]["app"]["environment"]
+    keycloak = model["services"]["keycloak"]["environment"]
     assert proxy["ipv4_address"] == app["OPENIT_FORWARDED_ALLOW_IPS"] == "10.9.8.2"
+    assert keycloak["KC_PROXY_TRUSTED_ADDRESSES"] == "10.9.8.2"
 
 
 def test_every_service_rotates_its_log_and_restarts_as_its_kind(unstarted: Bundle) -> None:

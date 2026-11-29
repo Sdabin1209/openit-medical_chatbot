@@ -94,6 +94,8 @@ services:
       KC_HOSTNAME: https://${OPENIT_AUTH_DOMAIN:?the login server's domain name}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
+      # The proxy's address on `edge`: forwarded headers from anyone else are ignored.
+      KC_PROXY_TRUSTED_ADDRESSES: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
       KC_HEALTH_ENABLED: "true"
       # With metrics on, /health/ready also checks the database. Both are on port 9000,
       # which nothing publishes or proxies.

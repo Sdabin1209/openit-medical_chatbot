@@ -108,10 +108,11 @@ class Proxy:
         port: int = 443,
         headers: Sequence[tuple[str, str]] = (),
         body: bytes | None = None,
+        timeout: float = _TIMEOUT,
     ) -> Answer:
         """One request whose path goes out byte for byte; port 80 is plain HTTP."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.ports[port], timeout=_TIMEOUT)
-        plain = socket.create_connection(("127.0.0.1", self.ports[port]), timeout=_TIMEOUT)
+        connection = http.client.HTTPConnection("127.0.0.1", self.ports[port], timeout=timeout)
+        plain = socket.create_connection(("127.0.0.1", self.ports[port]), timeout=timeout)
         connection.sock = (
             plain if port == 80 else self.context().wrap_socket(plain, server_hostname=host)
         )

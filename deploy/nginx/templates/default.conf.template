@@ -37,6 +37,30 @@ limit_req_status 429;
 # The default level would log each refusal with the address and the query string.
 limit_req_log_level info;
 
+# An answer without nosniff or a policy of its own gets one here: every answer of nginx's
+# own, and an upstream's that sent none (ASVS 3.4.4, 3.4.6). One that has its own keeps it
+# alone: an empty value adds no header.
+map $upstream_http_x_content_type_options $openit_nosniff {
+    "" nosniff;
+    default "";
+}
+# With no upstream, or one that could not be reached, the page is nginx's own. A page of
+# an upstream may load things, so it is only kept out of frames.
+map $upstream_status $openit_missing_policy {
+    "" "default-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    502 "default-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    504 "default-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    default "frame-ancestors 'none'";
+}
+map $upstream_http_content_security_policy $openit_policy {
+    "" $openit_missing_policy;
+    default "";
+}
+# Kept by the servers that add a header of their own.
+add_header_inherit merge;
+add_header X-Content-Type-Options $openit_nosniff always;
+add_header Content-Security-Policy $openit_policy always;
+
 # Set for a method the server does not pass on. nginx refuses TRACE by itself.
 map $request_method $openit_app_refuses {
     GET "";
@@ -122,6 +146,11 @@ server {
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     # The app's CSP, nosniff, Referrer-Policy and Cache-Control pass as they are.
 
+    # C1: nginx decodes "%0A" into the path, so "/metrics%0A" is no location below, while
+    # the app's route patterns take "/metrics" with a newline after it for "/metrics".
+    # No path holds a control character.
+    if ($uri ~ "[[:cntrl:]]") { return 400; }
+
     if ($openit_app_refuses) { return 405; }
 
     # Metrics and readiness are for inside (ASVS 13.4.5).
@@ -159,17 +188,30 @@ server {
         limit_req zone=openit_login burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
         proxy_pass http://openit_keycloak/realms/openit/login-actions/;
     }
-    location = /realms/openit/protocol/openid-connect/registrations {
+    location /realms/openit/protocol/openid-connect/registrations {
         limit_req zone=openit_login burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
         proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/registrations;
     }
-    location = /realms/openit/protocol/openid-connect/token {
+    # The endpoints that take a client's credentials, counted together.
+    location /realms/openit/protocol/openid-connect/token {
         limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
         proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/token;
     }
-    location /realms/openit/protocol/openid-connect/token/ {
+    location /realms/openit/protocol/openid-connect/revoke {
         limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
-        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/token/;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/revoke;
+    }
+    location /realms/openit/protocol/openid-connect/ext/ciba/auth {
+        limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/ext/ciba/auth;
+    }
+    location /realms/openit/protocol/openid-connect/ext/par/request {
+        limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/ext/par/request;
+    }
+    location /realms/openit/protocol/openid-connect/auth/device {
+        limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/auth/device;
     }
 
     # The screens' static files, and the discovery documents.
