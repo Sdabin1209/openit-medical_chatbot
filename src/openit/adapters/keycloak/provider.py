@@ -33,6 +33,9 @@ KEY_PREFIX: Final = "key-"
 # (deploy/keycloak/openit-realm.json). Without it the backend's introspection of a key
 # token answers inactive (KC note §2.5).
 AUDIENCE_SCOPE: Final = "openit-backend-audience"
+# Keycloak's own scope, which it adds to a client with service accounts. Its mappers put
+# the caller's address in the token; nothing here reads them.
+_SERVICE_ACCOUNT_SCOPE: Final = "service_account"
 # The admin token is not reused when it has this little left.
 _ADMIN_TOKEN_MARGIN_S: Final = 30.0
 
@@ -161,6 +164,8 @@ class KeycloakIdentityProvider:
         client_id = f"{KEY_PREFIX}{uuid4()}"
         # No protocolMappers: without manage-realm Keycloak refuses them with 403 (KC
         # note §3.1). The audience comes from the client scope attached below.
+        # A key token is only introspected (ASVS 10.4.11): empty scope lists keep the
+        # realm's default and optional scopes off, and no role goes into it.
         body = {
             "clientId": client_id,
             "name": client_id,
@@ -172,6 +177,9 @@ class KeycloakIdentityProvider:
             "standardFlowEnabled": False,
             "implicitFlowEnabled": False,
             "directAccessGrantsEnabled": False,
+            "fullScopeAllowed": False,
+            "defaultClientScopes": [],
+            "optionalClientScopes": [],
         }
         made = await self._admin("POST", "/clients", endpoint, json=body)
         with _reading(endpoint):
@@ -180,7 +188,7 @@ class KeycloakIdentityProvider:
             if not client_uuid or client_uuid == "clients":
                 raise _Unusable()
         try:
-            await self._attach_audience(client_uuid)
+            await self._set_scopes(client_uuid)
             secret = await self._admin(
                 "GET", f"/clients/{_quoted(client_uuid)}/client-secret", endpoint
             )
@@ -278,7 +286,8 @@ class KeycloakIdentityProvider:
 
     # --- Internals ---
 
-    async def _attach_audience(self, client_uuid: str) -> None:
+    async def _set_scopes(self, client_uuid: str) -> None:
+        """Leave the new client with the audience scope alone."""
         endpoint = "admin client scopes"
         scopes = await self._admin("GET", "/client-scopes", endpoint)
         with _reading(endpoint):
@@ -286,16 +295,20 @@ class KeycloakIdentityProvider:
             listed = _json(scopes)
             if not isinstance(listed, list):
                 raise _Unusable()
-            scope_ids = [scope["id"] for scope in listed if scope.get("name") == AUDIENCE_SCOPE]
-            if len(scope_ids) != 1 or not isinstance(scope_ids[0], str):
+            ids = {scope.get("name"): scope["id"] for scope in listed}
+            audience = ids[AUDIENCE_SCOPE]
+            unwanted = ids.get(_SERVICE_ACCOUNT_SCOPE)
+            if not isinstance(audience, str):
                 raise _Unusable()
-        attached = await self._admin(
-            "PUT",
-            f"/clients/{_quoted(client_uuid)}/default-client-scopes/{_quoted(scope_ids[0])}",
-            endpoint,
-        )
+        path = f"/clients/{_quoted(client_uuid)}/default-client-scopes"
+        attached = await self._admin("PUT", f"{path}/{_quoted(audience)}", endpoint)
         with _reading(endpoint):
             _expect(attached, 204)
+        if unwanted is None:
+            return
+        removed = await self._admin("DELETE", f"{path}/{_quoted(unwanted)}", endpoint)
+        with _reading(endpoint):
+            _expect(removed, 204)
 
     async def _admin(self, method: str, path: str, endpoint: str, **kwargs: Any) -> httpx.Response:
         """An Admin REST call. A 401 means the cached token is no longer accepted: fetch

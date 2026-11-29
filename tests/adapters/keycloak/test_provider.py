@@ -28,6 +28,7 @@ from openit.application.errors import NotApproved
 from openit.domain.ports import IdentityProviderError
 from openit.domain.types import PatientId, StoredApiKey, Tokens
 from tests.support.keycloak import (
+    AUDIENCE_SCOPE,
     BACKEND_CLIENT_ID,
     PATIENT_ROLE,
     REDIRECT_URI,
@@ -35,6 +36,7 @@ from tests.support.keycloak import (
     FormBrowser,
     KeycloakRealm,
     callback_code,
+    jwt_claims,
     pkce_pair,
 )
 from tests.support.memory_uow import memory_uow_factory
@@ -237,12 +239,31 @@ async def test_key_client_create_use_delete(
         assert stored["directAccessGrantsEnabled"] is False
         assert stored["publicClient"] is False
         assert (created.client_id, created.client_uuid) in await provider.list_key_clients()
+        # ASVS 10.4.11: the audience scope and nothing else.
+        assert stored["fullScopeAllowed"] is False
+        assert stored["defaultClientScopes"] == [AUDIENCE_SCOPE]
+        assert stored["optionalClientScopes"] == []
 
         token = keycloak.client_token(created.client_id, created.secret)["access_token"]
+        claims = jwt_claims(token)
+        # No roles, account audience, profile, email, client address or other claim.
+        assert set(claims) == {"aud", "azp", "exp", "iat", "iss", "jti", "scope", "sub", "typ"}
+        assert claims["aud"] == BACKEND_CLIENT_ID
+        assert claims["scope"] == ""
         seen = await provider.introspect(token)
         assert seen.active is True
         assert seen.client_id == created.client_id
-        assert PATIENT_ROLE not in seen.roles
+        assert seen.roles == frozenset()
+        # And the key cannot ask for more.
+        for scope in ("roles", "profile", "email", "offline_access"):
+            refused = httpx.post(
+                keycloak.token_endpoint,
+                data={"grant_type": "client_credentials", "scope": scope},
+                auth=(created.client_id, created.secret),
+                timeout=_TIMEOUT,
+            )
+            assert refused.status_code == 400, scope
+            assert refused.json()["error"] == "invalid_scope"
     finally:
         await provider.delete_client(created.client_uuid)
 
@@ -613,11 +634,47 @@ async def test_create_key_client_body_and_compensation() -> None:
     method, path, body = sent[0]
     assert (method, path) == ("POST", "/admin/realms/openit/clients")
     assert "protocolMappers" not in body
+    assert body["fullScopeAllowed"] is False
+    assert body["defaultClientScopes"] == []
+    assert body["optionalClientScopes"] == []
     assert body["clientId"].startswith("key-")
     assert body["name"] == body["clientId"]
     assert "label" not in json.dumps(body)
     assert "owner-sub" not in json.dumps(body)
     assert ("DELETE", "/admin/realms/openit/clients/the-uuid", None) in sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("realm_has_service_account", [True, False])
+async def test_create_key_client_leaves_only_the_audience_scope(
+    realm_has_service_account: bool,
+) -> None:
+    """Keycloak adds `service_account` (client address claims) to a client with service
+    accounts; the adapter takes it off again."""
+    sent: list[tuple[str, str]] = []
+    scopes = [{"id": "aud-id", "name": AUDIENCE_SCOPE}]
+    if realm_has_service_account:
+        scopes.append({"id": "sa-id", "name": "service_account"})
+
+    def admin(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path.removeprefix("/admin/realms/openit")))
+        if request.method == "POST":
+            return httpx.Response(201, headers={"Location": f"{_ADMIN}/clients/the-uuid"})
+        if request.url.path.endswith("/client-scopes"):
+            return httpx.Response(200, json=scopes)
+        if request.url.path.endswith("/client-secret"):
+            return httpx.Response(200, json={"value": "the-secret"})
+        return httpx.Response(204)
+
+    idp, http = _mock_provider(_Keycloak(admin))
+    async with http:
+        created = await idp.create_key_client("owner-sub", "label")
+
+    assert created.secret == "the-secret"
+    removed = [path for method, path in sent if method == "DELETE"]
+    expected = ["/clients/the-uuid/default-client-scopes/sa-id"]
+    assert removed == (expected if realm_has_service_account else [])
+    assert ("PUT", "/clients/the-uuid/default-client-scopes/aud-id") in sent
 
 
 @pytest.mark.asyncio
