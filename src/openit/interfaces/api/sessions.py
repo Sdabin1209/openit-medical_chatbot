@@ -17,6 +17,7 @@ Patient = Annotated[PatientId, Depends(api_patient)]
 
 @router.post("", status_code=201)
 async def create_session(patient: Patient, services: ServicesDep) -> SessionSummary:
+    services.rate_limits.check("session_start", patient)
     return await services.sessions.start(patient)
 
 

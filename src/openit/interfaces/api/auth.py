@@ -1,7 +1,8 @@
 """Credentials per route (phase 5 design §6, §15.1, §15.2; ruling R10).
 
 - `api_patient` (`/api/v1`): an `Authorization: Bearer` token only. Cookies are never
-  read, so the API is not open to CSRF.
+  read, so the API is not open to CSRF. Tokens tried are rate-limited per client address
+  before the identity provider is asked.
 - `web_patient` (`/account` and the web routes): the session cookie only. On an unsafe
   method the CSRF token is checked against the stored session before the session is
   authenticated, so a forged request never counts as activity. Its 401 for a cookie
@@ -22,6 +23,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 from openit.application.auth import AuthService, WebIdentity
 from openit.application.errors import NotAuthenticated
 from openit.domain.types import PatientId, StoredWebSession
+from openit.interfaces.api.rate_limit import client_address
 from openit.interfaces.api.services import ServicesDep
 
 SESSION_COOKIE: Final = "__Host-openit_session"
@@ -44,6 +46,7 @@ async def api_patient(request: Request, services: ServicesDep) -> PatientId:
     scheme, token = get_authorization_scheme_param(request.headers.get("Authorization"))
     if scheme.lower() != "bearer" or not token:
         raise NotAuthenticated("no_credentials")
+    services.rate_limits.check("bearer", client_address(request))
     return await services.auth.authenticate_bearer(token)
 
 

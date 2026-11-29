@@ -5,8 +5,10 @@ check CSRF on unsafe methods before the session is touched, and every authentica
 failure is a problem detail with one log line that names its kind and nothing else.
 """
 
+import asyncio
 import dataclasses
 import json
+import time
 from datetime import timedelta
 from typing import Annotated
 
@@ -405,6 +407,25 @@ async def test_readyz_includes_keycloak(api: ApiSetup) -> None:
         "status": "unavailable",
         "checks": {"database": True, "vllm_a": True, "vllm_b": True, "keycloak": False},
     }
+
+
+async def test_readyz_keycloak_check_that_hangs_counts_as_down(
+    api: ApiSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang() -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(api.idp, "ping", hang)
+    async with client_for(create_api(api.services())) as client:
+        started = time.monotonic()
+        async with asyncio.timeout(5):
+            response = await client.get("/readyz")
+        waited = time.monotonic() - started
+
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"keycloak": False}
+    assert 1.9 <= waited < 4
 
 
 async def test_web_identity_dependency_can_be_replaced(api: ApiSetup) -> None:

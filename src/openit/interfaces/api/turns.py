@@ -38,7 +38,10 @@ async def turn_events(
     patient: Annotated[PatientId, Depends(api_patient)],
     services: ServicesDep,
 ) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
-    """Begin the turn (its errors become problems), then hold its stream for the request."""
+    """Begin the turn (its errors become problems), then hold its stream for the request.
+
+    The rate limit comes first: a refused turn must not take the session's lease."""
+    services.rate_limits.check("turn", patient)
     ticket = await services.turns.begin(patient, session_id, body.utterance)
     async with contextlib.aclosing(services.turns.stream(ticket)) as events:
         yield events

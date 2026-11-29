@@ -4,6 +4,7 @@ from typing import Any
 import httpx
 import pytest_asyncio
 from fastapi import FastAPI, Header
+from limits.storage import MemoryStorage
 
 from openit.adapters.queue.local import LocalTurnSlots
 from openit.application.api_keys import ApiKeyService
@@ -12,6 +13,7 @@ from openit.application.sessions import SessionService
 from openit.domain.ports import Counselor, Interpreter
 from openit.domain.types import PatientId, SessionState, StoredSession
 from openit.interfaces.api.app import create_api
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.services import Services
 from tests.application.test_turns import Setup
 from tests.support.fake_identity import FakeIdentityProvider
@@ -48,6 +50,7 @@ class ApiSetup:
             auth=self.auth,
             api_keys=self.api_keys,
             readiness=ready,
+            rate_limits=RateLimits(MemoryStorage()),
         )
 
     def app(

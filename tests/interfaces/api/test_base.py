@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from fastapi import Depends
+from limits.storage import MemoryStorage
 
 from openit.adapters.clock import SystemClock
 from openit.application.api_keys import ApiKeyService
@@ -20,6 +21,7 @@ from openit.application.errors import (
 from openit.domain.types import PatientId
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.auth import api_patient
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.services import Services
 from tests.support.fake_identity import FakeIdentityProvider
 from tests.support.memory_uow import memory_uow_factory
@@ -36,6 +38,7 @@ def _services(readiness: Callable[[], Awaitable[dict[str, bool]]] | None = None)
         auth=AuthService(factory, idp, clock),
         api_keys=ApiKeyService(factory, idp, clock),
         readiness=readiness or ok,
+        rate_limits=RateLimits(MemoryStorage()),
     )
 
 

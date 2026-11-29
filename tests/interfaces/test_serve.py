@@ -12,9 +12,9 @@ from openit.interfaces import serve
 
 
 def _run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], **env: str
 ) -> tuple[tuple[Any, ...], dict[str, Any]]:
-    _settings_env(monkeypatch, tmp_path)
+    _settings_env(monkeypatch, tmp_path, **env)
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     configured: list[bool] = []
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append((a, kw)))
@@ -37,6 +37,8 @@ def test_serve_runs_the_factory_without_uvicorn_logging(
         "port": 8000,
         "log_config": None,
         "access_log": False,
+        "proxy_headers": True,
+        "forwarded_allow_ips": "127.0.0.1",
     }
     module, _, name = args[0].partition(":")
     assert callable(getattr(importlib.import_module(module), name))
@@ -46,6 +48,13 @@ def test_serve_takes_host_and_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     _, kwargs = _run(monkeypatch, tmp_path, ["--host", "0.0.0.0", "--port", "9001"])
 
     assert (kwargs["host"], kwargs["port"]) == ("0.0.0.0", 9001)
+
+
+def test_serve_passes_proxy_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _, kwargs = _run(monkeypatch, tmp_path, [], OPENIT_FORWARDED_ALLOW_IPS="10.0.0.2,10.0.0.3")
+
+    assert kwargs["proxy_headers"] is True
+    assert kwargs["forwarded_allow_ips"] == "10.0.0.2,10.0.0.3"
 
 
 def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **override: str) -> None:

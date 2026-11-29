@@ -10,6 +10,7 @@ from openit.application.api_keys import ApiKeyService
 from openit.application.auth import AuthService
 from openit.application.sessions import SessionService
 from openit.application.turns import TurnService
+from openit.interfaces.api.rate_limit import RateLimits
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class Services:
     auth: AuthService
     api_keys: ApiKeyService
     readiness: Callable[[], Awaitable[dict[str, bool]]]
+    rate_limits: RateLimits
 
 
 def get_services(request: Request) -> Services:

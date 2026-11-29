@@ -1,4 +1,6 @@
-"""Pure ASGI middleware, so streaming responses pass through untouched."""
+"""`X-Request-ID` on every response and on every log line of the request.
+
+Pure ASGI middleware, so streaming responses pass through untouched."""
 
 import re
 from uuid import uuid4

@@ -19,7 +19,7 @@ def main(argv: Sequence[str] | None = None) -> int | None:
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
     try:
-        AppSettings()  # type: ignore[call-arg]  # read from the environment
+        settings = AppSettings()  # type: ignore[call-arg]  # read from the environment
     except ValidationError as error:
         # Names only: the factory would fail the same way, with values in its traceback.
         print("\n".join(problem_lines(error)), file=sys.stderr)
@@ -28,6 +28,8 @@ def main(argv: Sequence[str] | None = None) -> int | None:
     # log_config=None keeps uvicorn from installing its plain-text handlers, so its own
     # lines go through the JSON handler; the access log carries client addresses and
     # paths, which the logs must not hold (design §15.16).
+    # Behind Caddy, the client address the rate limits key on comes from its forwarded
+    # headers, which are believed only from `forwarded_allow_ips` (phase 5 design §15.3).
     uvicorn.run(
         APP_FACTORY,
         factory=True,
@@ -35,5 +37,7 @@ def main(argv: Sequence[str] | None = None) -> int | None:
         port=args.port,
         log_config=None,
         access_log=False,
+        proxy_headers=True,
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
     return None

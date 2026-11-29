@@ -7,6 +7,7 @@ questionnaire data's own keys and codes (Q80); B's replies are short fixed texts
 framework never reads.
 """
 
+import dataclasses
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -19,6 +20,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import Header
+from limits import RateLimitItemPerMinute
+from limits.storage import MemoryStorage
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -27,6 +30,7 @@ from openit.adapters.db.unit_of_work import sql_uow_factory
 from openit.domain.ports import UnitOfWorkFactory
 from openit.domain.types import PatientId
 from openit.interfaces.api.app import create_app
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.settings import AppSettings
 from tests.domain.turn.fakes import NATIONAL_DIR, load_national
 from tests.domain.turn.scripts import (
@@ -122,13 +126,18 @@ def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> App
 
 
 @asynccontextmanager
-async def _running(settings: AppSettings) -> AsyncIterator[httpx.AsyncClient]:
-    """The app started through its lifespan, and a client for it; both closed on exit."""
+async def _running(
+    settings: AppSettings, rate_limits: RateLimits | None = None
+) -> AsyncIterator[httpx.AsyncClient]:
+    """The app started through its lifespan, and a client for it; both closed on exit.
+    `rate_limits` replaces the production limits."""
     app = create_app(settings, patient_dependency=_patient)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
+        if rate_limits is not None:
+            app.state.services = dataclasses.replace(app.state.services, rate_limits=rate_limits)
         yield client
 
 
@@ -200,9 +209,11 @@ def _page_fields(page: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
 async def test_full_questionnaire_to_end(postgres_url: str) -> None:
     await upgrade_to_head(postgres_url)
     script: Sequence[Turn] = all_yes(NATIONAL)
+    # The whole questionnaire runs in seconds here, faster than a patient's turn limit.
+    unhurried = RateLimits(MemoryStorage(), {"turn": RateLimitItemPerMinute(len(script) + 1)})
     async with (
         _models() as models,
-        _running(_settings(postgres_url, models, NATIONAL_DIR)) as client,
+        _running(_settings(postgres_url, models, NATIONAL_DIR), unhurried) as client,
     ):
         session_id = await _start(client)
         models.queue_turn(None)

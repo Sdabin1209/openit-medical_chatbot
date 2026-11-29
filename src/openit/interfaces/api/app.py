@@ -11,9 +11,11 @@ from typing import Final
 
 import httpx
 from fastapi import FastAPI
+from limits.storage import MemoryStorage
 from openai import AsyncOpenAI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from starlette.types import ASGIApp
 
 from openit.adapters.clock import SystemClock
 from openit.adapters.db.migrate import is_at_head
@@ -40,6 +42,7 @@ from openit.interfaces.api.auth import api_patient, web_patient
 from openit.interfaces.api.cache_control import NoStoreMiddleware
 from openit.interfaces.api.health import router as health_router
 from openit.interfaces.api.problems import register_problem_handlers
+from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.request_id import RequestIdMiddleware
 from openit.interfaces.api.services import Services
 from openit.interfaces.api.sessions import router as sessions_router
@@ -90,6 +93,17 @@ def logging_lifespan(inner: Lifespan | None = None) -> Lifespan:
     return lifespan
 
 
+class _ApiApp(FastAPI):
+    """FastAPI with the response-header middleware outside Starlette's
+    ServerErrorMiddleware (ruling R12).
+
+    `add_middleware` would put them inside it, where the 500 it builds for an unhandled
+    exception gets neither header and its log line no request ID."""
+
+    def build_middleware_stack(self) -> ASGIApp:
+        return RequestIdMiddleware(NoStoreMiddleware(super().build_middleware_stack()))
+
+
 def create_api(
     services: Services | None = None,
     *,
@@ -102,7 +116,7 @@ def create_api(
 
     The two dependency arguments replace the credential checks, for tests only. The API
     docs are served only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
-    app = FastAPI(
+    app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
         docs_url="/docs" if expose_api_docs else None,
         redoc_url="/redoc" if expose_api_docs else None,
@@ -114,8 +128,6 @@ def create_api(
         app.dependency_overrides[api_patient] = patient_dependency
     if web_identity_dependency is not None:
         app.dependency_overrides[web_patient] = web_identity_dependency
-    app.add_middleware(RequestIdMiddleware)
-    app.add_middleware(NoStoreMiddleware)
     register_problem_handlers(app)
     app.include_router(health_router)
     app.include_router(sessions_router)
@@ -270,6 +282,7 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         ),
         api_keys=ApiKeyService(uow_factory, idp, clock),
         readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
+        rate_limits=RateLimits(MemoryStorage()),
     )
 
     model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)
