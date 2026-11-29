@@ -168,7 +168,7 @@ interfaces (web, api)  ──▶  application  ──▶  domain
 
 - **[설계 판단] 웹 로그인:** OIDC 인가 코드 흐름 + PKCE. app이 confidential client다. 토큰은 서버 쪽 세션 저장소(DB)에만 두고, 브라우저에는 HttpOnly·Secure·SameSite 세션 쿠키만 간다. 상태를 바꾸는 요청에는 CSRF 방어를 둔다. 라이브러리는 Authlib다.
 - **가입과 승인(§2, §3):** Keycloak 자체 가입 화면에서 아이디와 비밀번호만 받는다. 가입한 사람에게는 문진 역할(realm role)이 없다. 관리자가 Keycloak 관리 화면에서 역할을 주면 승인, 빼면 회수다. 잠금 해제와 임시 비밀번호 발급도 Keycloak 관리 화면에서 한다(Q42).
-- **API 키(§3):** 환자가 웹에서 발급하면 app이 Keycloak 관리 API로 그 환자 전용 confidential client(client credentials만 허용)를 만들고, 비밀값을 한 번만 보여 준다. 목록과 폐기도 app이 Keycloak에서 한다. 키와 환자의 대응은 문진 DB에 둔다.
+- **API 키(§3):** 환자가 웹에서 발급하면 app이 Keycloak 관리 API로 그 환자 전용 confidential client(client credentials만 허용)를 만들고, 비밀값을 한 번만 보여 준다. 목록과 폐기도 app이 Keycloak에서 한다. 키와 환자의 대응은 문진 DB에 둔다. **만든 뒤(5단계):** 목록은 app이 문진 DB에서 읽는다. 폐기는 Keycloak의 client를 지운 뒤 DB의 행을 지운다. Keycloak의 client에는 주인과 이름을 남기지 않는다(판정 R8).
 - **[설계 판단] 회수 즉시 차단:** app은 요청마다 토큰을 Keycloak 토큰 검사(introspection, RFC 7662)로 확인하고, 그 토큰의 환자(API 키면 대응된 환자)가 지금 문진 역할을 가졌는지 확인한다. 토큰 수명에 기대면 수명만큼 늦게 막힌다. 같은 서버 안 호출이고 동시 한 명이 기준이라 비용이 작다. 정확한 호출 방식은 5단계에서 정한다.
 - **OTP:** 원하는 사람만 Keycloak 계정 화면에서 켠다(§3). ASVS 6.3.3 예외의 근거와 보완 통제(로그인 시도 제한, 비밀번호 정책 등)는 5단계 설계와 ADR에 남긴다(§10, Q71).
 - **관리자와 운영자:** 관리자는 Keycloak 관리 화면만 쓰고 결과를 보지 않는다. 모델 오류 기록은 운영자만 본다(§5). 두 역할은 같은 사람이 맡아도 된다(§2).

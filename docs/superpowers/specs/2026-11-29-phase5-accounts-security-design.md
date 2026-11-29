@@ -220,13 +220,14 @@
        - `user_status(sub) -> UserStatus | None(enabled, roles)`
        - `create_key_client(owner_sub, label) -> CreatedClient(client_id, client_uuid, secret)`
        - `delete_client(client_uuid)`(없으면 성공)
-       - `refresh(refresh_token) -> Tokens`
+       - `list_key_clients() -> [(client_id, client_uuid)]`(만든 뒤 더함: 정리 작업이 쓴다)
+       - `refresh(refresh_token) -> Tokens | None`(만든 뒤: Keycloak이 refresh 토큰을 거절하면 None)
        - `end_session(refresh_token)`
        - `ping() -> bool`
      - 작업 단위에 `web_sessions`와 `api_keys` 저장소를 더한다.
    - domain `types.py`: `Introspection`, `UserStatus`, `Tokens`, `StoredWebSession`, `StoredApiKey`, `CreatedClient`.
    - application:
-     - `AuthService`: `authenticate_bearer`, `authenticate_session`, `start_session(tokens) -> (session_id, csrf)`, `end_session`
+     - `AuthService`: `authenticate_bearer`, `authenticate_session`, `start_session(tokens, sub, replace_session_id) -> NewSession(session_id, csrf_token)`(만든 뒤: 주인 `sub`와 바꿀 옛 세션 ID를 받는다), `end_session`
      - `ApiKeyService`
      - 오류: `NotAuthenticated`, `NotApproved`, `CsrfMismatch`, `RateLimited`, `IdentityUnavailable`
    - `patient` 역할 이름은 설정(`patient_role`, 기본 `patient`)이고 `AuthService`가 받는다.
@@ -269,7 +270,7 @@
       3. 행을 넣지 못하면 client를 지운다(최선 노력).
     - 폐기 순서: Keycloak에서 지우고(404도 성공), 그 뒤 행을 지운다.
     - 매일 정리 작업이 두 경우를 정리한다. 주인이 Keycloak에 없는 행과 client를 지우고, `key-` 접두사인데 표에 없는 client도 지운다.
-    - 5개 한도는 `pg_advisory_xact_lock(주인 해시)` 안에서 센다. 메모리 구현은 프로세스 안 잠금이다.
+    - 5개 한도는 `pg_advisory_xact_lock(주인 해시)` 안에서 센다. 만든 뒤: 메모리 구현에는 잠금이 없다(판정 R3). 시험용 대역이고, 실제로 지키는 것은 PostgreSQL 잠금이다.
 11. **"누가"의 한계(11) [R §9, ASVS 16.2.1].**
     - 앱 로그는 R §9 칸만 쓰므로 실패한 사람을 담지 않는다. Keycloak 이벤트와 시각으로 맞춘다.
     - 앱이 스스로 판정하는 실패(승인 안 됨, CSRF, 속도 제한)는 누구인지 앱 로그로 되찾을 수 없다. 이것은 R §9이 정한 것이고 점검표에 예외로 적는다.
@@ -337,6 +338,8 @@
       - 16.2.4: 로그 처리기와 Keycloak 로그 형식
     - 7.5.1은 7단계의 프록시 차단으로 넘긴다(R23). 프록시가 생기기 전에는 배포가 없고, 지금 막으려면 환자에게 필요한 계정 화면을 없애야 할 것으로 본다.
     - 10.4.11은 `openit-web`에 대해 예외다(R25). 토큰에 사용자의 역할이 모두 담긴다. `fullScopeAllowed`를 끄는 구성은 26.8.2에서 확인하지 않았다.
+
+24. **만들며 정한 값(판정 R29).** API 키 이름은 1~64자(제어 문자 없음), 진행 중 로그인 캐시는 10,000건, 비밀값 설정 셋은 빈 문자열을 받지 않음, `next`는 2,048자 이하, 접근 토큰은 만료 10초 전에 끝난 것으로 봄, CSRF를 보지 않는 메서드는 GET·HEAD·OPTIONS, realm은 잠금 시간 값(대기 증가 60초·최대 900초, 1초 안 연속 실패는 60초, 기록 12시간)과 `bruteForceStrategy=MULTIPLE`, `duplicateEmailsAllowed=true`, `rememberMe=false`, `sslRequired=external`, `adminEventsDetailsEnabled=true`다.
 
 ## 16. 사용자 결정(2026-11-29)
 
