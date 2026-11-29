@@ -52,8 +52,9 @@ def browser_server() -> Iterator[str]:
         .with_command(f"npx -y playwright@{SERVER_VERSION} run-server --port {PORT} --host 0.0.0.0")
     )
     container.waiting_for(LogMessageWaitStrategy("Listening on").with_startup_timeout(120))
-    container.start()
     try:
+        # The wait runs inside start(); a timeout there must still stop the container.
+        container.start()
         yield f"ws://{container.get_container_host_ip()}:{container.get_exposed_port(PORT)}/"
     finally:
         container.stop()
