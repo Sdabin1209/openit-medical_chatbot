@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from functools import partial
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -44,6 +45,7 @@ pytestmark = pytest.mark.integration
 PASSWORD = "correct horse battery staple"
 ADMIN_CONSOLE_CLIENT_ID = "security-admin-console"
 ACCOUNT_CONSOLE_CLIENT_ID = "account-console"
+ADMIN_CONSOLE_FLOW = "openit admin console"
 # Keycloak locks for a minute on two failures closer together than this (its default
 # quickLoginCheckMilliSeconds, 1000), so the brute-force tests pace their failures.
 _FAILURE_GAP_S = 1.2
@@ -157,7 +159,7 @@ def _refusal(call: Callable[[], object]) -> dict[str, Any]:
 def _admin_token(keycloak: KeycloakRealm, username: str, password: str, otp_secret: str) -> str:
     """An openit-realm admin's token, got the way Keycloak's admin console gets one:
     browser login with password and OTP, then the code with PKCE."""
-    console = f"{keycloak.url}/admin/{keycloak.realm}/console/"
+    console = _console_url(keycloak)
     verifier, challenge = pkce_pair()
     with FormBrowser(keycloak.url) as browser:
         asked = _browser_login(
@@ -423,6 +425,127 @@ def test_admin_cannot_impersonate_or_gain_realm_admin(keycloak: KeycloakRealm) -
         r["name"] for r in keycloak.admin.get_composite_client_roles_of_user(admin_id, management)
     }
     assert held == {"manage-users", "view-users", "query-users", "view-realm", "query-groups"}
+
+
+# The admin console's own flow: Q87, item 16.
+
+
+def _console_url(keycloak: KeycloakRealm) -> str:
+    """The admin console's address, which is also its redirect URI."""
+    return f"{keycloak.url}/admin/{keycloak.realm}/console/"
+
+
+def _open_admin_console(
+    keycloak: KeycloakRealm, browser: FormBrowser, **extra: str
+) -> httpx.Response:
+    """The authorization request the admin console sends when it opens."""
+    _, challenge = pkce_pair()
+    params = _authorize_params(
+        challenge, client_id=ADMIN_CONSOLE_CLIENT_ID, redirect_uri=_console_url(keycloak)
+    )
+    return browser.settle(
+        browser.get(keycloak.auth_endpoint, params | extra), stop_at=_console_url(keycloak)
+    )
+
+
+def _enter_password_again(
+    keycloak: KeycloakRealm, browser: FormBrowser, username: str
+) -> httpx.Response:
+    """Open the admin console in a browser with an SSO session: it must show the login
+    form, not a code. Submit the password and return the next page."""
+    page = _open_admin_console(keycloak, browser)
+    assert callback_code(page, _console_url(keycloak)) is None
+    assert page.status_code == 200, page.text
+    asked = page_forms(page.text).inputs["kc-form-login"]
+    assert "password" in asked
+    fields = {"username": username, "password": PASSWORD}
+    sent = browser.submit(page, "kc-form-login", {k: v for k, v in fields.items() if k in asked})
+    return browser.settle(sent, stop_at=_console_url(keycloak))
+
+
+def test_admin_console_flow_has_no_cookie_step(keycloak: KeycloakRealm) -> None:
+    """Only the admin console is bound to its own flow, which has no step that accepts
+    an SSO session. The other clients keep the realm's browser flow."""
+    flows = keycloak.admin.connection.raw_get(
+        f"admin/realms/{keycloak.realm}/authentication/flows"
+    ).json()
+    [own] = [f for f in flows if f["alias"] == ADMIN_CONSOLE_FLOW]
+    bound = {
+        c["clientId"]: c["authenticationFlowBindingOverrides"]
+        for c in keycloak.admin.get_clients()
+        if c.get("authenticationFlowBindingOverrides")
+    }
+    assert bound == {ADMIN_CONSOLE_CLIENT_ID: {"browser": own["id"]}}
+    executions = keycloak.admin.connection.raw_get(
+        f"admin/realms/{keycloak.realm}/authentication/flows/{quote(ADMIN_CONSOLE_FLOW)}/executions"
+    ).json()
+    used = [e["providerId"] for e in executions if "providerId" in e]
+    assert "auth-cookie" not in used
+    assert used.count("auth-username-password-form") == 1
+    assert used.count("auth-otp-form") == 2  # the admins', and everyone else's who has OTP
+    assert keycloak.admin.get_realm(keycloak.realm)["browserFlow"] == "openit browser"
+
+
+def test_admin_granted_during_a_session_logs_in_again_and_sets_up_otp(
+    keycloak: KeycloakRealm,
+) -> None:
+    """The gap of item 16: someone logged in without OTP is made an admin. The live SSO
+    session opens nothing at the admin console: password, then the OTP setup."""
+    username = _name("promoted")
+    user_id = keycloak.make_user(username, PASSWORD)
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD)
+        group = keycloak.admin.get_group_by_path("/" + ADMIN_GROUP)
+        keycloak.admin.group_user_add(user_id, group["id"])
+
+        # Silently, as the console first tries: no code.
+        silent = _open_admin_console(keycloak, browser, prompt="none")
+        assert "error=login_required" in silent.headers.get("location", ""), silent.text
+
+        after = _enter_password_again(keycloak, browser, username)
+        assert callback_code(after, _console_url(keycloak)) is None
+        assert "kc-totp-settings-form" in page_forms(after.text).actions
+
+        # The setup can be finished here, and the login goes on to a code.
+        hidden = page_forms(after.text).hidden["kc-totp-settings-form"]
+        secret = base64.b32encode(hidden["totpSecret"].encode()).decode("ascii")
+        sent = browser.submit(
+            after,
+            "kc-totp-settings-form",
+            {**hidden, "totp": totp(secret), "userLabel": "phone"},
+        )
+        landed = browser.settle(sent, stop_at=_console_url(keycloak))
+        assert callback_code(landed, _console_url(keycloak)) is not None, landed.text
+
+        # The account console still takes the SSO session: other clients are unchanged.
+        console = _account_console(keycloak)
+        _, challenge = pkce_pair()
+        params = _authorize_params(
+            challenge, client_id=ACCOUNT_CONSOLE_CLIENT_ID, redirect_uri=console
+        )
+        reused = browser.settle(browser.get(keycloak.auth_endpoint, params), stop_at=console)
+        assert callback_code(reused, console) is not None, reused.text
+
+
+def test_admin_with_a_session_enters_password_and_code_at_the_console(
+    keycloak: KeycloakRealm,
+) -> None:
+    username, otp_secret = _name("again-admin"), new_otp_secret()
+    keycloak.make_user(username, PASSWORD, groups=(ADMIN_GROUP,), otp_secret=otp_secret)
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, username, PASSWORD, otp_secret)
+        asked = _enter_password_again(keycloak, browser, username)
+        assert callback_code(asked, _console_url(keycloak)) is None
+        # A code is accepted once, so this is the next period's, within the look-ahead.
+        code = totp(otp_secret, time.time() + 30)
+        landed = browser.settle(
+            browser.submit(asked, "kc-otp-login-form", {"otp": code}),
+            stop_at=_console_url(keycloak),
+        )
+
+    assert callback_code(landed, _console_url(keycloak)) is not None, landed.text
 
 
 # Clients and tokens: design §4, §15.14, ruling R5.

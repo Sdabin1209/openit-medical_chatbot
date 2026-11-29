@@ -62,6 +62,7 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 
 - **Generate `session_secret` and the client secrets as random values at install;** the settings accept any non-empty string.
 - The first admin is made at install, with the password shown once (Q59). Admins need OTP (Q83): put the user in `openit-admins` and check that the first login demands the OTP setup.
+- **Admins are new dedicated accounts** (ASVS item 16, Q87; the runbook rule below applies to the first admin too).
 - Delete the bootstrap admin of the master realm afterwards (6.3.2). The master realm is outside Q83; decide how the operator protects it.
 
 ## Operator runbook
@@ -75,7 +76,10 @@ Until these two tests exist and pass, the deployment is open; do not release wit
   - Decided (Q86): the `keys revoke` command above. Keys are not revoked automatically on password reset.
 - **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
 - One realm must not serve two app databases: each would delete the other's `key-` clients.
-- **After granting admin, log that user out** (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`). Otherwise the SSO session opens the admin console without OTP (ADR 0010, residual risk 2).
+- **Admins are new dedicated accounts** (ASVS item 16, Q87). Make a new account for each admin and put it in `openit-admins` before its first login. Never grant admin to a patient account or to any account that has logged in before; an admin who is also a patient has two accounts.
+  - Why: the admin console has its own login flow (`openit admin console`, no cookie step), so a live SSO session opens nothing there and the console asks for the password and OTP each time it is opened or reloaded. That covers new logins only. Someone who logged in at the admin console with a password alone *before* being granted admin holds that console's tokens, and they act as admin right after the grant (measured on 26.8.2: the same access token and a refreshed one).
+  - If admin was ever granted to an existing account, end its sessions at once (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`).
+- **Check the admin console binding after every realm update.** The realm file binds `security-admin-console` to the flow by a fixed flow id. Confirm that `keycloak-config-cli` keeps the binding when it re-applies the file (it may recreate a changed flow with a new id); a deploy test reads the client's `authenticationFlowBindingOverrides` after an update and opens the console with a live SSO session.
 - Temporary password (Q42, Q85): a random value, handed over directly, with "Temporary" on. Identity check before removing someone's OTP (6.4.4).
 - Watch the cleanup logs: `cleanup:idp_unavailable` and `cleanup:all_owners_missing` mean that run removed nothing, neither a row nor a client (rulings R20, R28). An owner check that always fails stalls the whole cleanup, as do rows that all belong to deleted patients when there are two or more of them. A row of a deleted patient whose client is already gone is never removed by the cleanup.
 - Secret rotation (checklist appendix G): client secrets, `session_secret`, DB password, HF token; yearly and on suspected leak.
