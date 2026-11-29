@@ -625,6 +625,17 @@
       },
       "TurnRequest": {
         "properties": {
+          "after_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Seq"
+          },
           "utterance": {
             "anyOf": [
               {

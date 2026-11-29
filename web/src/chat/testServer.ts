@@ -16,6 +16,7 @@ export function message(seq: number, utterance: string | null, reply: string): M
 /** One POST to the turn route. */
 export interface SentTurn {
   utterance: string | null;
+  afterSeq: number | undefined;
   csrf: string | null;
   signal: AbortSignal | undefined;
   token(text: string): void;
@@ -46,7 +47,12 @@ function problem({ status, type, retryAfter }: Refusal): Response {
   });
 }
 
-function openStream(utterance: string | null, init: RequestInit): { turn: SentTurn; response: Response } {
+function openStream(
+  sent: { utterance: string | null; after_seq?: number },
+  init: RequestInit,
+  save: (reply: string, status: SessionStatus) => void,
+): { turn: SentTurn; response: Response } {
+  const { utterance } = sent;
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
@@ -56,11 +62,13 @@ function openStream(utterance: string | null, init: RequestInit): { turn: SentTu
     controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
   const turn: SentTurn = {
     utterance,
+    afterSeq: sent.after_seq,
     csrf: new Headers(init.headers).get("X-CSRF-Token"),
     signal,
     token: (text) => send("token", { text }),
     waiting: () => send("waiting", {}),
     done: (reply, status = "active") => {
+      save(reply, status);
       send("done", { reply, status } satisfies DoneData);
       controller.close();
     },
@@ -80,6 +88,7 @@ function openStream(utterance: string | null, init: RequestInit): { turn: SentTu
   return { turn, response: new Response(body, { headers: { "content-type": "text/event-stream" } }) };
 }
 
+/** Like the real one, it saves a turn that is done and refuses one sent from an older reading. */
 export function fakeServer(
   initial: { status?: SessionStatus; messages?: Message[]; page?: QuestionnairePage } = {},
 ) {
@@ -101,13 +110,19 @@ export function fakeServer(
           return json({ id: "s2" }, 201);
         }
         if (url !== `${BASE}/turns`) return problem({ status: 404, type: "about:blank" });
-        const { utterance } = JSON.parse(init.body as string) as { utterance: string | null };
+        const sent = JSON.parse(init.body as string) as { utterance: string | null; after_seq?: number };
         const refusal = server.refuse;
         if (refusal !== null) {
           server.refuse = null;
           return problem(refusal);
         }
-        const { turn, response } = openStream(utterance, init);
+        if (sent.after_seq !== undefined && sent.after_seq !== lastSeq()) {
+          return problem({ status: 409, type: "/problems/turn-out-of-date" });
+        }
+        const { turn, response } = openStream(sent, init, (reply, status) => {
+          server.messages = [...server.messages, message(lastSeq() + 1, sent.utterance, reply)];
+          server.status = status;
+        });
         server.turns.push(turn);
         return response;
       }
@@ -119,6 +134,7 @@ export function fakeServer(
       return problem({ status: 404, type: "/problems/session-not-found" });
     }),
   };
+  const lastSeq = () => server.messages.at(-1)?.seq ?? 0;
   vi.stubGlobal("fetch", server.fetch);
   return server;
 }

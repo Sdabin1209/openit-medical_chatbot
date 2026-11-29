@@ -58,7 +58,7 @@ describe("streamTurn", () => {
     );
     const h = handlers();
 
-    const result = await streamTurn("s1", "머리가 아파요", "csrf", h);
+    const result = await streamTurn("s1", "머리가 아파요", 3, "csrf", h);
 
     expect(result).toBe("done");
     expect(h.onWaiting).toHaveBeenCalledTimes(1);
@@ -68,19 +68,19 @@ describe("streamTurn", () => {
 
   it("posts the utterance with the CSRF token to the web turn route", async () => {
     const fetchMock = stream(frame("done", { reply: "", status: "active" }));
-    await streamTurn("abc", null, "tok", handlers());
+    await streamTurn("abc", null, 0, "tok", handlers());
     const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
     expect(url).toBe("/account/sessions/abc/turns");
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
     expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("tok");
-    expect(init.body).toBe('{"utterance":null}');
+    expect(init.body).toBe('{"utterance":null,"after_seq":0}');
   });
 
   it("ignores comment pings", async () => {
     stream(`: ping\n\n${frame("token", { text: "가" })}: ping\n\n${frame("done", { reply: "가", status: "active" })}`);
     const h = handlers();
-    expect(await streamTurn("s", "x", "c", h)).toBe("done");
+    expect(await streamTurn("s", "x", 1, "c", h)).toBe("done");
     expect(h.onToken).toHaveBeenCalledTimes(1);
   });
 
@@ -94,7 +94,7 @@ describe("streamTurn", () => {
     };
     stream(frame("token", { text: "가" }) + frame("error", data));
     const h = handlers();
-    expect(await streamTurn("s", "x", "c", h)).toBe("error");
+    expect(await streamTurn("s", "x", 1, "c", h)).toBe("error");
     expect(h.onError).toHaveBeenCalledWith(data);
     expect(h.onDone).not.toHaveBeenCalled();
   });
@@ -105,12 +105,12 @@ describe("streamTurn", () => {
     h.onToken.mockImplementation(() => {
       throw new Error("handler bug");
     });
-    await expect(streamTurn("s", "x", "c", h)).rejects.toThrow("handler bug");
+    await expect(streamTurn("s", "x", 1, "c", h)).rejects.toThrow("handler bug");
   });
 
   it("is broken when the body ends without done or error", async () => {
     stream(frame("token", { text: "가" }));
-    expect(await streamTurn("s", "x", "c", handlers())).toBe("broken");
+    expect(await streamTurn("s", "x", 1, "c", handlers())).toBe("broken");
   });
 
   it("is broken when the connection fails while reading", async () => {
@@ -121,7 +121,7 @@ describe("streamTurn", () => {
       },
     });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(failing, { status: 200 })));
-    expect(await streamTurn("s", "x", "c", handlers())).toBe("broken");
+    expect(await streamTurn("s", "x", 1, "c", handlers())).toBe("broken");
   });
 
   it("throws an ApiProblem before the stream on a non-2xx answer, and 401 calls the handler", async () => {
@@ -136,7 +136,7 @@ describe("streamTurn", () => {
         }),
       ),
     );
-    const error = await streamTurn("s", "x", "c", handlers()).catch((e: unknown) => e);
+    const error = await streamTurn("s", "x", 1, "c", handlers()).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiProblem);
     expect(error).toMatchObject({ status: 401, type: "/problems/not-authenticated" });
     expect(handler).toHaveBeenCalledTimes(1);
@@ -154,7 +154,7 @@ describe("streamTurn", () => {
         }),
       ),
     );
-    await expect(streamTurn("s", "x", "c", handlers())).rejects.toMatchObject({ status: 409 });
+    await expect(streamTurn("s", "x", 1, "c", handlers())).rejects.toMatchObject({ status: 409 });
     expect(handler).not.toHaveBeenCalled();
   });
 });

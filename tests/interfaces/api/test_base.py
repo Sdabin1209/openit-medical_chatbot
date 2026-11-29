@@ -18,6 +18,7 @@ from openit.application.errors import (
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
+    TurnOutOfDate,
 )
 from openit.domain.types import PatientId
 from openit.interfaces.api.app import create_api
@@ -161,6 +162,7 @@ async def test_lifespan_sets_services_when_not_given() -> None:
         (SessionNotFound(), 404, "/problems/session-not-found"),
         (SessionBusy(), 409, "/problems/session-busy"),
         (SessionNotActive(), 409, "/problems/session-not-active"),
+        (TurnOutOfDate(), 409, "/problems/turn-out-of-date"),
         (InvalidUtterance("empty"), 422, "/problems/invalid-utterance"),
         (NoActiveQuestionnaire(), 503, "/problems/no-questionnaire"),
         (QuestionnaireVersionConflict("u", "1"), 500, "about:blank"),
@@ -281,6 +283,7 @@ async def test_problem_types() -> None:
         "session-not-found": SessionNotFound(),
         "session-busy": SessionBusy(),
         "session-not-active": SessionNotActive(),
+        "turn-out-of-date": TurnOutOfDate(),
         "invalid-utterance": InvalidUtterance("x"),
         "api-key-limit": ApiKeyLimitReached(),
         "api-key-not-found": ApiKeyNotFound(),

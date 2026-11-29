@@ -555,6 +555,8 @@ export interface components {
         TurnErrorKind: "format_violation" | "server_error" | "no_response" | "timeout_after_first_token" | "truncated" | "unbuildable" | "internal" | "client_disconnected";
         /** TurnRequest */
         TurnRequest: {
+            /** After Seq */
+            after_seq?: number | null;
             /** Utterance */
             utterance?: string | null;
         };

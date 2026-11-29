@@ -118,6 +118,22 @@ function without(draft: string, words: string | null): string {
   return draft.startsWith(`${words}\n`) ? draft.slice(words.length + 1) : draft;
 }
 
+/**
+ * Turns the screen had not shown have appeared: another window's, or one whose stream broke. Words
+ * left in the box may answer a question that is past. If they are the last ones saved, they are
+ * recorded already; otherwise the patient has to look before sending them.
+ */
+function movedOn(next: State, reading: Reading): State {
+  const last = reading.turns.at(-1)!;
+  const shown = { ...next, announcement: last.reply, replies: next.replies + 1 };
+  if (next.draft === "") return shown;
+  if (next.draft === last.utterance) return { ...shown, draft: "", notice: null };
+  return {
+    ...shown,
+    notice: reading.status === "active" ? said("대화가 이미 더 진행되었습니다. 확인한 뒤 보내 주세요.") : null,
+  };
+}
+
 /** The server's reading replaces the screen's; `sent` tells which words to look for in it. */
 function synced(state: State, reading: Reading, sent: Sent | null): State {
   const next: State = {
@@ -128,8 +144,10 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
     unconfirmed: null,
     notice: null,
   };
+  const moved = lastSeq(reading.turns) > lastSeq(state.turns);
   if (sent === null) {
-    return { ...next, draft: restored(state.draft, state.pending?.utterance ?? null) };
+    const back = { ...next, draft: restored(state.draft, state.pending?.utterance ?? null) };
+    return moved ? movedOn(back, reading) : back;
   }
   // A late check (after a reading failed): the words are in the box already.
   const inBox = state.unconfirmed !== null;
@@ -143,11 +161,12 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
     };
   }
   const again = sent.utterance === null ? "다시 시도해 주세요." : "다시 보내 주세요.";
-  return {
+  const unsaved: State = {
     ...next,
     draft: inBox ? state.draft : restored(state.draft, sent.utterance),
     notice: reading.status === "active" ? said(`연결이 끊겨 답을 받지 못했습니다. ${again}`) : null,
   };
+  return moved ? movedOn(unsaved, reading) : unsaved;
 }
 
 function reduce(state: State, action: Action): State {
@@ -315,6 +334,7 @@ export function useConversation(sessionId: string, csrf: string) {
         const outcome = await streamTurn(
           sessionId,
           utterance,
+          after,
           csrf,
           {
             onWaiting: () => dispatch({ type: "waiting" }),
@@ -338,10 +358,10 @@ export function useConversation(sessionId: string, csrf: string) {
           await resync({ utterance, after });
           return;
         }
-        // Another window moved the session on: read where it is now.
-        const moved =
-          error.type === "/problems/session-not-active" || (utterance === null && error.status === 422);
-        if (moved) {
+        // The session moved on (another window, or a turn saved late): read where it is now.
+        const stale =
+          error.type === "/problems/session-not-active" || error.type === "/problems/turn-out-of-date";
+        if (stale) {
           await resync(null);
           return;
         }

@@ -27,6 +27,9 @@ from openit.interfaces.api.services import ServicesDep
 
 class TurnRequest(BaseModel):
     utterance: str | None = None
+    # The seq of the last message the client has shown, 0 when there is none. Optional: when
+    # given, a turn from a conversation that has moved on is refused (409).
+    after_seq: int | None = None
 
 
 class WaitingData(BaseModel):
@@ -96,7 +99,9 @@ def turn_router(prefix: str, patient_dependency: Callable[..., Awaitable[Patient
 
         The rate limit comes first: a refused turn must not take the session's lease."""
         services.rate_limits.check("turn", patient)
-        ticket = await services.turns.begin(patient, session_id, body.utterance)
+        ticket = await services.turns.begin(
+            patient, session_id, body.utterance, after_seq=body.after_seq
+        )
         async with contextlib.aclosing(services.turns.stream(ticket)) as events:
             yield events
 

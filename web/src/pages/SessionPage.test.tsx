@@ -112,9 +112,8 @@ describe("SessionPage: loading and the first turn", () => {
     expect((await turnNumber(server, 1)).utterance).toBeNull();
   });
 
-  it("reads again when the first turn is refused because the greeting is already there", async () => {
+  it("reads again when the first turn is out of date: the greeting is already there", async () => {
     const server = fakeServer({ messages: [] });
-    server.refuse = { status: 422, type: "/problems/invalid-utterance" };
     const answer = server.fetch.getMockImplementation()!;
     server.fetch.mockImplementation(async (url, init) => {
       // Another window gets the greeting just as this one asks for it.
@@ -124,6 +123,7 @@ describe("SessionPage: loading and the first turn", () => {
     show();
     await waitFor(() => expect(bubbles()).toEqual(["상담원: 다른 창의 인사"]));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(server.turns).toHaveLength(0);
   });
 
   it("says so when the session cannot be read", async () => {
@@ -390,7 +390,70 @@ describe("SessionPage: a failed turn", () => {
     await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
     await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 그 답"));
     expect(box()).toHaveValue("내 말");
+    expect(screen.getByRole("alert")).toHaveTextContent("대화가 이미 더 진행되었습니다");
+  });
+
+  it("sends the seq of the last message it has shown", async () => {
+    const server = fakeServer({ messages: [] });
+    await open(server);
+    const first = await turnNumber(server, 0);
+    expect(first.afterSeq).toBe(0);
+    await emit(() => first.done("인사"));
+    const second = await say(server, "말");
+    expect(second.afterSeq).toBe(1);
+    await emit(() => second.done("답"));
+    expect((await say(server, "또")).afterSeq).toBe(2);
+  });
+
+  /** The stream breaks before the server has saved the turn: the words come back to the box. */
+  async function breakBeforeSaving() {
+    const { server } = await open();
+    const turn = await say(server, "예");
+    await emit(() => turn.cut());
+    expect(box()).toHaveValue("예");
+    const saveLate = () => {
+      server.messages = [...server.messages, message(2, "예", "다음 질문")];
+    };
+    return { server, saveLate };
+  }
+
+  it("does not record the words again when the turn was saved after the re-reading", async () => {
+    const { server, saveLate } = await breakBeforeSaving();
+    saveLate();
+    await userEvent.type(box(), "{Enter}");
+    await waitFor(() => expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 예", "상담원: 다음 질문"]));
+    expect(box()).toHaveValue("");
+    expect(server.turns).toHaveLength(1);
+    expect(server.messages).toHaveLength(2);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(announcer().textContent).toBe("다음 질문");
+  });
+
+  it("does not record them again after a busy answer and a check either", async () => {
+    const { server, saveLate } = await breakBeforeSaving();
+    server.refuse = { status: 409, type: "/problems/session-busy" };
+    await userEvent.type(box(), "{Enter}");
+    await screen.findByRole("button", { name: "다시 확인" });
+    saveLate();
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await waitFor(() => expect(bubbles().at(-1)).toBe("상담원: 다음 질문"));
+    expect(box()).toHaveValue("");
+    await userEvent.type(box(), "{Enter}");
+    await settle();
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("keeps other words and says the conversation moved on", async () => {
+    const { server } = await open();
+    server.messages = [...server.messages, message(2, "다른 창의 말", "그 답")];
+    await userEvent.type(box(), "내 말{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("대화가 이미 더 진행되었습니다");
+    expect(bubbles().at(-1)).toBe("상담원: 그 답");
+    expect(box()).toHaveValue("내 말");
+    expect(server.turns).toHaveLength(0);
+    // Having seen it, the patient can send.
+    await userEvent.type(box(), "{Enter}");
+    expect((await turnNumber(server, 0)).afterSeq).toBe(2);
   });
 
   it("reads the session again when it is no longer active", async () => {
@@ -446,7 +509,6 @@ describe("SessionPage: a session that is over", () => {
   it("replaces the box when the last turn ends the session", async () => {
     const { server } = await open();
     const turn = await say(server, "말");
-    server.status = "ended";
     await emit(() => turn.done("마칩니다", "ended"));
     expect(screen.getByText("문진이 끝났습니다")).toBeVisible();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();

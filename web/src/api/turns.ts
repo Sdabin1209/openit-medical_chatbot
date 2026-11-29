@@ -12,11 +12,15 @@ export interface TurnHandlers {
 
 export type TurnOutcome = "done" | "error" | "broken";
 
-/** `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the
+/** `afterSeq` is the seq of the last message shown (0: none): the server refuses the turn
+ * (`/problems/turn-out-of-date`) if the conversation has moved on since.
+ *
+ * `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the
  * server. An abort through `signal` also gives `broken`, so check `signal.aborted` before reloading. */
 export async function streamTurn(
   sessionId: string,
   utterance: string | null,
+  afterSeq: number,
   csrf: string,
   handlers: TurnHandlers,
   signal?: AbortSignal,
@@ -29,7 +33,7 @@ export async function streamTurn(
       Accept: "text/event-stream",
       "X-CSRF-Token": csrf,
     },
-    body: JSON.stringify({ utterance }),
+    body: JSON.stringify({ utterance, after_seq: afterSeq }),
   };
   if (signal) init.signal = signal;
 

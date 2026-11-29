@@ -13,6 +13,10 @@ class SessionNotActive(Exception):
     """The session has ended, been aborted or been closed."""
 
 
+class TurnOutOfDate(Exception):
+    """The turn was sent from a conversation that has since moved on."""
+
+
 class InvalidUtterance(Exception):
     """The patient's utterance cannot be sent to the model; `reason` says why."""
 

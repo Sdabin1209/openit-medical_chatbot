@@ -24,6 +24,7 @@ from openit.application.errors import (
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
+    TurnOutOfDate,
 )
 from openit.interfaces.api.auth import WebNotAuthenticated, delete_session_cookie
 from openit.interfaces.api.login import LoginCallbackFailed
@@ -159,6 +160,15 @@ async def _not_active(_request: Request, _exc: Exception) -> JSONResponse:
     return problem(409, "종료된 문진", "이미 종료된 문진입니다.", "session-not-active")
 
 
+async def _out_of_date(_request: Request, _exc: Exception) -> JSONResponse:
+    return problem(
+        409,
+        "지난 대화에 대한 말",
+        "대화가 이미 더 진행되었습니다. 대화를 다시 읽고 확인한 뒤 보내세요.",
+        "turn-out-of-date",
+    )
+
+
 async def _invalid_utterance(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("invalid_input")
     return problem(422, "보낼 수 없는 말", "입력한 내용을 처리할 수 없습니다.", "invalid-utterance")
@@ -212,6 +222,7 @@ def register_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SessionNotFound, _not_found)
     app.add_exception_handler(SessionBusy, _busy)
     app.add_exception_handler(SessionNotActive, _not_active)
+    app.add_exception_handler(TurnOutOfDate, _out_of_date)
     app.add_exception_handler(InvalidUtterance, _invalid_utterance)
     app.add_exception_handler(RequestValidationError, _validation)
     app.add_exception_handler(NoActiveQuestionnaire, _no_questionnaire)
