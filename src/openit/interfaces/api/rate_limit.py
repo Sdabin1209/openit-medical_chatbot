@@ -3,7 +3,8 @@
 `limits` is called directly in a dependency or route, before the work it guards, so a
 refused request locks no session and starts none of that work. Only a refused bearer
 request is sure to have reached no identity provider: its check by address runs before
-authentication, while the checks by patient need the patient that authentication names.
+authentication (unless `OPENIT_ADDRESS_LIMITS` is `off`, which drops the checks by address,
+ADR 0014), while the checks by patient need the patient that authentication names.
 A refused request is not counted. The counts live in this process: there is one app
 process (ADR 0004). The daily maintenance drops the keys whose window has emptied
 (ruling R15).

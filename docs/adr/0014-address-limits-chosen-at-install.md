@@ -2,7 +2,7 @@
 
 `OPENIT_ADDRESS_LIMITS`는 `on` 또는 `off`이고 **기본값이 없다.** 비어 있으면 시작하지 않는다. `on`은 일반 리눅스에, `off`는 Docker Desktop에 권장한다. 프록시(nginx)의 로그인·가입·토큰 제한과 앱의 주소별 제한(로그인, API 토큰)에 함께 적용한다. 계정별 잠금, 환자별 제한, 비밀번호 규칙은 주소와 무관하게 그대로다(사용자 결정 Q91, Q92, 2026-11-29).
 
-지원 구성은 일반 리눅스와, Docker Desktop이 WSL2에 Docker를 넘겨주는 구성이다(Q91). Docker Desktop은 접속을 대신 받아 새로 연결하므로 프록시에는 모든 접속이 같은 주소로 보인다(실측, `docs/research/wsl2-docker-client-ip.md`). 그 상태에서 주소별 제한을 걸면 전원이 한 통을 쓰게 되어, 공격자 한 사람이 모두의 로그인을 막을 수 있다. `off`에서는 여러 계정에 대한 비밀번호 대입을 늦추는 장치가 없으므로 ASVS 해당 항목은 Docker Desktop 설치의 예외로 적는다.
+지원 구성은 일반 리눅스와, Docker Desktop이 WSL2에 Docker를 넘겨주는 구성이다(Q91). Docker Desktop은 접속을 대신 받아 새로 연결하므로 프록시에는 모든 접속이 같은 주소로 보인다(실측, `docs/research/wsl2-docker-client-ip.md`). 그 상태에서 주소별 제한을 걸면 전원이 한 통을 쓰게 되어, 공격자 한 사람이 모두의 로그인을 막을 수 있다. `off`에서는 여러 계정에 대한 비밀번호 대입을 늦추는 장치가 없으므로 ASVS 해당 항목은 Docker Desktop 설치의 예외로 적는다. 또 `off`에서는 인증되지 않은 Bearer 시도도 주소별로 막히지 않으므로, 틀린 토큰을 계속 보내면 그 수만큼 Keycloak introspection 호출이 제한 없이 일어난다.
 
 ## Considered Options
 
