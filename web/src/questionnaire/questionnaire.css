@@ -4,6 +4,8 @@
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   background: var(--color-background);
+  /* The layout follows the paper's own width: a phone, or the column beside a conversation. */
+  container-type: inline-size;
 }
 
 .paper-title {
@@ -112,8 +114,14 @@
   font-weight: var(--font-weight-strong);
 }
 
+/* A tag right after its own field, so it cannot be read as part of the next one. */
 .reason {
-  display: block;
+  display: inline-block;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius);
+  font-size: var(--font-size-small);
   font-style: italic;
 }
 
@@ -139,4 +147,53 @@
   padding: var(--space-1) var(--space-2);
   text-align: left;
   font-weight: var(--font-weight-strong);
+}
+
+/* Too narrow for two columns of text: the number and the question go above what they belong to.
+   Column tables keep their columns and scroll inside .block-parts if they have to. */
+@container (max-width: 32rem) {
+  .block {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .block-number {
+    flex-basis: auto;
+  }
+
+  .grid--rows,
+  .grid--rows caption,
+  .grid--rows tbody,
+  .grid--rows tr {
+    display: block;
+  }
+
+  .grid--rows tr {
+    margin-bottom: var(--space-2);
+  }
+
+  .grid--rows th,
+  .grid--rows td {
+    display: block;
+  }
+
+  .grid--rows td {
+    border-top: 0;
+  }
+
+  .grid--rows tr[data-current="true"] > th {
+    border: 3px solid var(--color-accent);
+    border-bottom: 0;
+  }
+
+  .grid--rows tr[data-current="true"] > td {
+    border: 3px solid var(--color-accent);
+    border-top: 0;
+  }
+}
+
+@media (max-width: 32rem) {
+  .paper {
+    padding: var(--space-3) var(--space-2);
+  }
 }

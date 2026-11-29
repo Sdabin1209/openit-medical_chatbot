@@ -5,6 +5,9 @@ body {
   font-family: var(--font-body);
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
+  /* Korean lines break between words; only a word wider than its box breaks inside. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 a {

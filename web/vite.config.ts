@@ -13,5 +13,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["src/test-setup.ts"],
     restoreMocks: true,
+    // Stylesheet tests read the real text (`?raw`); jsdom does no layout.
+    css: { include: [/\.css/] },
   },
 });

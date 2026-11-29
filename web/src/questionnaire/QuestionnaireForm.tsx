@@ -109,9 +109,9 @@ function FieldCell({
   );
 }
 
-function UnitHeader({ unit, showReason }: { unit: Unit; showReason: boolean }) {
+function UnitHeader({ unit, showReason, role }: { unit: Unit; showReason: boolean; role?: "rowheader" }) {
   return (
-    <th scope="row">
+    <th scope="row" role={role}>
       {unit.label}
       {showReason && unit.applicabilityText !== null && (
         <span className="applicability">{unit.applicabilityText}</span>
@@ -171,14 +171,16 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
       </table>
     );
   }
+  // On a narrow paper these rows stack (display: block), which can drop a table's meaning in some
+  // browsers; the roles keep it.
   return (
-    <table className="grid">
+    <table className="grid grid--rows" role="table">
       {caption}
-      <tbody>
+      <tbody role="rowgroup">
         {part.units.map((unit) => (
-          <tr key={unit.key} className={rowClass(unit)} {...currentProps(unit, current)}>
-            <UnitHeader unit={unit} showReason={showReason} />
-            <td>
+          <tr key={unit.key} role="row" className={rowClass(unit)} {...currentProps(unit, current)}>
+            <UnitHeader unit={unit} showReason={showReason} role="rowheader" />
+            <td role="cell">
               <div className="fields">
                 {unit.fields.map((field) => (
                   <FieldCell
