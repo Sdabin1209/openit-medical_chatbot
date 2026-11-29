@@ -14,6 +14,7 @@ type Load = { kind: "loading" } | { kind: "ready"; keys: ApiKeyView[] } | { kind
 
 /** What the patient was shown when a key was issued. It lives in this component's state only. */
 interface Secret {
+  clientId: string;
   label: string;
   secret: string;
 }
@@ -25,6 +26,7 @@ export function KeysPage() {
   const [label, setLabel] = useState("");
   const [issuing, setIssuing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [revokeProblem, setRevokeProblem] = useState<string | null>(null);
   const [secret, setSecret] = useState<Secret | null>(null);
   const [copied, setCopied] = useState<"none" | "done" | "failed">("none");
   const [asking, setAsking] = useState<ApiKeyView | null>(null);
@@ -54,9 +56,10 @@ export function KeysPage() {
 
   async function issue(event: FormEvent) {
     event.preventDefault();
-    if (issuing) return;
+    if (issuing || load.kind !== "ready") return;
     setProblem(null);
-    if (label.length === 0 || label.length > MAX_LABEL) {
+    const name = label.trim();
+    if (name.length === 0 || name.length > MAX_LABEL) {
       setProblem("이름은 1자에서 64자 사이로 적어 주세요.");
       labelBox.current?.focus();
       return;
@@ -65,11 +68,11 @@ export function KeysPage() {
     try {
       const issued = await api<IssuedKey>("/account/api-keys", {
         method: "POST",
-        body: { label },
+        body: { label: name },
         csrf,
       });
       const { secret: value, ...view } = issued;
-      setSecret({ label: view.label, secret: value });
+      setSecret({ clientId: view.client_id, label: view.label, secret: value });
       setCopied("none");
       setLabel("");
       setLoad((was) => (was.kind === "ready" ? { kind: "ready", keys: [...was.keys, view] } : was));
@@ -99,15 +102,21 @@ export function KeysPage() {
 
   async function revoke(key: ApiKeyView) {
     setRevoking(true);
-    setProblem(null);
+    setRevokeProblem(null);
     try {
-      await api(`/account/api-keys/${encodeURIComponent(key.client_id)}`, { method: "DELETE", csrf });
+      try {
+        await api(`/account/api-keys/${encodeURIComponent(key.client_id)}`, { method: "DELETE", csrf });
+      } catch (error) {
+        // Already gone (revoked elsewhere): the list should say so too.
+        if (!(error instanceof ApiProblem && error.status === 404)) throw error;
+      }
+      setSecret((shown) => (shown?.clientId === key.client_id ? null : shown));
       setLoad((was) =>
         was.kind === "ready" ? { kind: "ready", keys: was.keys.filter((k) => k.client_id !== key.client_id) } : was,
       );
       setRemoved((n) => n + 1);
     } catch {
-      setProblem("키를 폐기하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.");
+      setRevokeProblem("키를 폐기하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.");
     } finally {
       setRevoking(false);
       setAsking(null);
@@ -138,7 +147,7 @@ export function KeysPage() {
           aria-describedby={problem !== null ? "key-problem" : undefined}
           onChange={(event) => setLabel(event.target.value)}
         />
-        <button type="submit" className="button" disabled={issuing}>
+        <button type="submit" className="button" aria-disabled={issuing || load.kind !== "ready"}>
           키 발급
         </button>
       </form>
@@ -159,7 +168,11 @@ export function KeysPage() {
             <button type="button" className="button" onClick={() => void copy(secret.secret)}>
               복사
             </button>
-            <button type="button" className="button button--quiet" onClick={() => setSecret(null)}>
+            <button type="button" className="button button--quiet" onClick={() => {
+                setSecret(null);
+                labelBox.current?.focus();
+              }}
+            >
               닫기
             </button>
           </div>
@@ -173,6 +186,7 @@ export function KeysPage() {
       <h2 ref={listHeading} tabIndex={-1}>
         발급한 키
       </h2>
+      {revokeProblem !== null && <p role="alert">{revokeProblem}</p>}
       {load.kind === "loading" && <p role="status">불러오는 중입니다.</p>}
       {load.kind === "failed" && <p role="alert">키 목록을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>}
       {load.kind === "ready" && load.keys.length === 0 && <p>발급한 키가 없습니다.</p>}

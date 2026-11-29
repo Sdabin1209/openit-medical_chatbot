@@ -112,6 +112,43 @@ describe("SessionsPage", () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it("drops a session that is already gone (404) from the list", async () => {
+    show([summary("a")], (call) => (call.method === "DELETE" ? new Response("x", { status: 404 }) : undefined));
+    await screen.findAllByRole("listitem");
+    await userEvent.click(within(rows()[0]!).getByRole("button", { name: /삭제/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+    await waitFor(() => expect(screen.queryAllByRole("listitem")).toHaveLength(0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the dialog open when it is closed during the request, and ties the warning to it", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((resolve) => (release = resolve));
+    show([summary("a")], (call) => (call.method === "DELETE" ? (gate as unknown as Response) : undefined));
+    await screen.findAllByRole("listitem");
+    await userEvent.click(within(rows()[0]!).getByRole("button", { name: /삭제/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveAccessibleDescription(/되돌릴 수 없습니다/);
+    const confirm = within(dialog).getByRole("button", { name: "삭제" });
+    await userEvent.click(confirm);
+    expect(confirm).toHaveFocus();
+    (dialog as HTMLDialogElement).close();
+    expect(dialog).toHaveAttribute("open");
+    release(new Response(null, { status: 204 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("goes away when the dialog is closed while idle, and the row stays", async () => {
+    show([summary("a")]);
+    await screen.findAllByRole("listitem");
+    await userEvent.click(within(rows()[0]!).getByRole("button", { name: /삭제/ }));
+    (await screen.findByRole("dialog") as HTMLDialogElement).close();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(1);
+    await userEvent.click(within(rows()[0]!).getByRole("button", { name: /삭제/ }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  });
+
   it("starts a session and opens it; a double click posts once", async () => {
     const { calls, router } = show([], (call) =>
       call.method === "POST" ? json(summary("new"), 201) : undefined,

@@ -145,6 +145,88 @@ describe("KeysPage", () => {
     expect(screen.getByRole("link", { name: /계정/ })).toHaveAttribute("href", "https://kc.example/account");
   });
 
+  it("puts focus on the name box when the secret is closed", async () => {
+    show([], issueOk);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(screen.getByRole("textbox", { name: /이름/ })).toHaveFocus();
+  });
+
+  it("refuses a name of spaces only, and sends the name trimmed", async () => {
+    const { calls } = show([], issueOk);
+    await issue("   ");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/1자에서 64자/);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.clear(screen.getByRole("textbox", { name: /이름/ }));
+    await issue("  내 키 ");
+    await screen.findByText("SECRET-VALUE");
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ label: "내 키" });
+  });
+
+  it("shows a failed revoke beside the list, not under the issue form", async () => {
+    show([key("k1", "첫 키")], (call) => (call.method === "DELETE" ? new Response("x", { status: 500 }) : undefined));
+    await screen.findAllByRole("listitem");
+    await userEvent.click(screen.getByRole("button", { name: /폐기/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "폐기" }));
+    const alert = await screen.findByRole("alert");
+    expect(screen.getByRole("textbox", { name: /이름/ })).not.toHaveAttribute("aria-describedby");
+    expect(alert.compareDocumentPosition(screen.getByRole("heading", { name: "발급한 키" }))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+  });
+
+  it("drops a key that is already gone (404) from the list", async () => {
+    show([key("k1", "첫 키")], (call) => (call.method === "DELETE" ? problem(404, "about:blank") : undefined));
+    await screen.findAllByRole("listitem");
+    await userEvent.click(screen.getByRole("button", { name: /폐기/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "폐기" }));
+    await waitFor(() => expect(screen.queryAllByRole("listitem")).toHaveLength(0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not issue before the list is loaded", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((resolve) => (release = resolve));
+    const calls = fakeFetch((call) => (call.method === "GET" ? gate : issueOk(call)));
+    const router = createMemoryRouter([{ path: "/keys", element: <KeysPage /> }], { initialEntries: ["/keys"] });
+    render(
+      <SessionContext.Provider value={{ csrf: "tok", accountUrl: null }}>
+        <RouterProvider router={router} />
+      </SessionContext.Provider>,
+    );
+    await userEvent.type(await screen.findByRole("textbox", { name: /이름/ }), "내 키");
+    await userEvent.click(screen.getByRole("button", { name: "키 발급" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    release(json([]));
+    await screen.findByText("발급한 키가 없습니다.");
+    await userEvent.click(screen.getByRole("button", { name: "키 발급" }));
+    await screen.findByText("SECRET-VALUE");
+  });
+
+  it("removes the shown secret when its key is revoked", async () => {
+    show([], issueOk);
+    await issue("내 키");
+    await screen.findByText("SECRET-VALUE");
+    await userEvent.click(screen.getByRole("button", { name: /폐기/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "폐기" }));
+    await waitFor(() => expect(screen.queryByText("SECRET-VALUE")).not.toBeInTheDocument());
+  });
+
+  it("keeps focus on the issue button while it works (aria-disabled, not disabled)", async () => {
+    let release: (r: Response) => void = () => {};
+    const gate = new Promise<Response>((resolve) => (release = resolve));
+    show([], (call) => (call.method === "POST" ? (gate as unknown as Response) : undefined));
+    await userEvent.type(await screen.findByRole("textbox", { name: /이름/ }), "내 키");
+    const button = screen.getByRole("button", { name: "키 발급" });
+    await userEvent.click(button);
+    expect(button).toHaveFocus();
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    release(json(issued, 201));
+    await screen.findByText("SECRET-VALUE");
+  });
+
   it("has no axe violations, with the secret and the dialog showing", async () => {
     const { container } = show([key("k1", "첫 키")], issueOk);
     const check = async () =>

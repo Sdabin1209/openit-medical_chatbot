@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
 interface Props {
   title: string;
@@ -16,13 +16,18 @@ interface Props {
  */
 export function ConfirmDialog({ title, confirmLabel, busy, onConfirm, onCancel, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  /** True once this component ends the dialog itself, so its own close is not mistaken for the patient's. */
+  const ending = useRef(false);
+  const id = useId();
 
   useEffect(() => {
     const element = dialog.current;
     if (element === null) return;
     const opener = document.activeElement;
+    ending.current = false;
     element.showModal();
     return () => {
+      ending.current = true;
       element.close();
       // Back to what opened the question, unless that is gone (a deleted row): the caller then places focus.
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
@@ -33,19 +38,26 @@ export function ConfirmDialog({ title, confirmLabel, busy, onConfirm, onCancel, 
     <dialog
       ref={dialog}
       className="confirm"
-      aria-labelledby="confirm-title"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-body`}
+      onClose={(event) => {
+        if (ending.current) return;
+        // Closed some other way (a second Escape): keep it while work runs, otherwise it is a cancel.
+        if (busy) event.currentTarget.showModal();
+        else onCancel();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onCancel();
       }}
     >
-      <h2 id="confirm-title">{title}</h2>
-      <div>{children}</div>
+      <h2 id={`${id}-title`}>{title}</h2>
+      <div id={`${id}-body`}>{children}</div>
       <div className="confirm-actions">
-        <button type="button" className="button button--quiet" disabled={busy} onClick={onCancel}>
+        <button type="button" className="button button--quiet" aria-disabled={busy} onClick={() => !busy && onCancel()}>
           취소
         </button>
-        <button type="button" className="button" disabled={busy} onClick={onConfirm}>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => !busy && onConfirm()}>
           {confirmLabel}
         </button>
       </div>

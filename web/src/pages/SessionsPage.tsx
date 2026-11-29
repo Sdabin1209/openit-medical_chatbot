@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { api } from "../api/client";
+import { ApiProblem, api } from "../api/client";
 import type { SessionSummary } from "../api/types";
 import { useSession } from "../auth";
 import { NewSessionButton } from "../chat/NewSessionButton";
@@ -40,7 +40,12 @@ export function SessionsPage() {
     setDeleting(true);
     setDeleteFailed(false);
     try {
-      await api(`/account/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE", csrf });
+      try {
+        await api(`/account/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE", csrf });
+      } catch (error) {
+        // Already gone (deleted elsewhere): the list should say so too.
+        if (!(error instanceof ApiProblem && error.status === 404)) throw error;
+      }
       setLoad((was) =>
         was.kind === "ready" ? { kind: "ready", sessions: was.sessions.filter((s) => s.id !== session.id) } : was,
       );
