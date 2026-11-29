@@ -54,6 +54,8 @@ interface State {
   unconfirmed: Sent | null;
   /** The server asked to wait before the next turn. */
   blocked: boolean;
+  /** The session is being read again; nothing is sent meanwhile. */
+  reading: boolean;
   /** The last reply, whole, for the screen reader. */
   announcement: string;
   /** Replies that arrived since the screen opened. */
@@ -72,6 +74,7 @@ const START: State = {
   notice: null,
   unconfirmed: null,
   blocked: false,
+  reading: false,
   announcement: "",
   replies: 0,
 };
@@ -93,6 +96,7 @@ type Action =
   | { type: "turnFailed"; data: ErrorData }
   | { type: "refused"; notice: Notice | null; blocked: boolean }
   | { type: "unblocked" }
+  | { type: "reading" }
   | { type: "synced"; reading: Reading; sent: Sent | null }
   | { type: "unreachable"; sent: Sent | null }
   | { type: "page"; page: QuestionnairePage }
@@ -141,6 +145,7 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
     status: reading.status,
     turns: reading.turns,
     pending: null,
+    reading: false,
     unconfirmed: null,
     notice: null,
   };
@@ -226,12 +231,15 @@ function reduce(state: State, action: Action): State {
       };
     case "unblocked":
       return { ...state, blocked: false, notice: null };
+    case "reading":
+      return { ...state, reading: true };
     case "synced":
       return synced(state, action.reading, action.sent);
     case "unreachable":
       return {
         ...state,
         pending: null,
+        reading: false,
         draft: restored(state.draft, pending?.utterance ?? null),
         unconfirmed: action.sent,
         notice: {
@@ -308,6 +316,7 @@ export function useConversation(sessionId: string, csrf: string) {
     async (sent: Sent | null) => {
       const signal = life.current.signal;
       busy.current = true;
+      dispatch({ type: "reading" });
       formReading.current += 1;
       try {
         const reading = await read(path);
@@ -397,7 +406,11 @@ export function useConversation(sessionId: string, csrf: string) {
   }, [path, run]);
 
   const free =
-    state.status === "active" && state.pending === null && state.unconfirmed === null && !state.blocked;
+    state.status === "active" &&
+    state.pending === null &&
+    state.unconfirmed === null &&
+    !state.blocked &&
+    !state.reading;
   /** No greeting yet: the only turn to take is the first one, without words. */
   const needsStart = free && state.turns.length === 0;
   const length = [...state.draft].length;

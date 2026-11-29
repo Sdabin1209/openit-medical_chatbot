@@ -46,7 +46,11 @@ function Session({ sessionId }: { sessionId: string }) {
           </section>
         </div>
       ) : (
-        <SessionTabs chat={chat} form={form} replies={talk.replies} />
+        <SessionTabs
+          chat={chat}
+          form={form}
+          news={{ replies: talk.replies, notice: talk.notice, status: talk.status }}
+        />
       )}
       <p className="visually-hidden" aria-live="polite" data-testid="announcer">
         {talk.announcement}

@@ -309,7 +309,9 @@ describe("SessionPage: a failed turn", () => {
     const turn = await say(server, "말");
     server.status = "aborted";
     await emit(() => turn.error({ status: "aborted", retryable: false, failure_streak: 3 }));
-    expect(screen.getByRole("alert")).toHaveTextContent("문진이 중단되었습니다");
+    const end = screen.getByText(/문진이 중단되었습니다/);
+    expect(end).toHaveAttribute("role", "status");
+    expect(end).toHaveFocus();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/sessions/s2"));
@@ -505,6 +507,68 @@ describe("SessionPage: a failed turn", () => {
   });
 });
 
+describe("SessionPage: focus and the reading state", () => {
+  it("returns to the box after sending with the button", async () => {
+    const { server } = await open();
+    await userEvent.type(box(), "말");
+    await userEvent.click(sendButton());
+    await turnNumber(server, 0);
+    expect(box()).toHaveFocus();
+  });
+
+  it("returns to the box after trying the first turn again", async () => {
+    const server = fakeServer({ messages: [] });
+    await open(server);
+    const first = await turnNumber(server, 0);
+    await emit(() => first.error());
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(box()).toHaveFocus();
+  });
+
+  it("returns to the box after a check, and shows that it is reading until it has", async () => {
+    const { server } = await open();
+    server.refuse = { status: 409, type: "/problems/session-busy" };
+    await userEvent.type(box(), "내 말{Enter}");
+    await screen.findByRole("button", { name: "다시 확인" });
+    expect(sendButton()).toBeEnabled();
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const answer = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) => {
+      await held;
+      return answer(url, init);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    expect(box()).toHaveFocus();
+    expect(sendButton()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "다시 확인" })).toBeDisabled();
+    expect(screen.getByText("다시 읽는 중입니다.")).toBeVisible();
+
+    await emit(release);
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    expect(screen.queryByText("다시 읽는 중입니다.")).not.toBeInTheDocument();
+  });
+
+  it("moves to the end message when it takes the box's place, in a region that was there before", async () => {
+    const { server, container } = await open();
+    const region = container.querySelector(".session-end")!;
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toBeEmptyDOMElement();
+    const turn = await say(server, "말");
+    await emit(() => turn.done("마칩니다", "ended"));
+    expect(container.querySelector(".session-end")).toBe(region);
+    expect(region).toHaveTextContent("문진이 끝났습니다");
+    expect(region).toHaveFocus();
+  });
+
+  it("takes no focus when the session was over already", async () => {
+    await open(fakeServer({ status: "ended" }));
+    await settle();
+    expect(document.body).toHaveFocus();
+  });
+});
+
 describe("SessionPage: a session that is over", () => {
   it("replaces the box when the last turn ends the session", async () => {
     const { server } = await open();
@@ -529,6 +593,17 @@ describe("SessionPage: a session that is over", () => {
     expect(screen.queryByRole("button", { name: "새 문진 시작" }) !== null).toBe(offersNew);
     await settle();
     expect(server.turns).toHaveLength(0);
+  });
+
+  it("does not open a new session the patient has stopped waiting for", async () => {
+    const server = fakeServer({ status: "aborted" });
+    const { router } = await open(server);
+    let answer!: (response: Response) => void;
+    server.fetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+    await userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }));
+    await act(() => router.navigate("/"));
+    await emit(() => answer(new Response(JSON.stringify({ id: "s2" }), { status: 201 })));
+    expect(router.state.location.pathname).toBe("/");
   });
 
   it("says when a new session cannot be started", async () => {
@@ -584,6 +659,23 @@ describe("SessionPage: narrow screen", () => {
     expect(tab(/대화/)).not.toHaveTextContent("새 답");
   });
 
+  it.each([
+    ["a failed turn", (turn: SentTurn) => turn.error(), "알림"],
+    ["a stopped session", (turn: SentTurn) => turn.error({ status: "aborted", retryable: false }), "알림"],
+    ["an ending reply", (turn: SentTurn) => turn.done("마칩니다", "ended"), "새 답"],
+  ])("marks the conversation tab for %s while the form is shown", async (_, happen, mark) => {
+    const { server } = await open();
+    const turn = await say(server, "말");
+    await userEvent.click(tab(/문진표/));
+    expect(tab(/대화/).textContent).toBe("대화");
+    await emit(() => happen(turn));
+    expect(tab(/대화/).textContent).toBe(`대화${mark}`);
+    await userEvent.click(tab(/대화/));
+    expect(tab(/대화/).textContent).toBe("대화");
+    await userEvent.click(tab(/문진표/));
+    expect(tab(/대화/).textContent).toBe("대화");
+  });
+
   it("brings the current item into view when the form is opened, not while it is hidden", async () => {
     const original = Element.prototype.scrollIntoView;
     const scroll = vi.fn();
@@ -598,24 +690,40 @@ describe("SessionPage: narrow screen", () => {
     }
   });
 
-  it("adds no style element, which the CSP would refuse", async () => {
-    // React Aria adds one for pressable elements unless the page already has its id (or in tests).
-    vi.stubEnv("NODE_ENV", "development");
-    const head = new DOMParser().parseFromString(indexHtml, "text/html").head;
-    const added = [...head.querySelectorAll("[id]")].map((node) => document.head.appendChild(node.cloneNode()));
+  describe("React Aria's style element, which the CSP would refuse", () => {
+    // It adds one for pressable elements unless the page has its id already, and never under test.
+    const ID = "react-aria-pressable-style";
+    beforeEach(() => vi.stubEnv("NODE_ENV", "development"));
     // The test run itself puts the imported stylesheets on the page.
     const styles = () => [...document.querySelectorAll("style")];
-    const before = styles();
-    try {
+    const squeeze = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
+
+    async function useTabs() {
       await open();
       await userEvent.click(tab(/문진표/));
-      expect(styles()).toEqual(before);
-      // The rule the library would have added is in our stylesheet.
-      expect(baseCss).toMatch(/\[data-react-aria-pressable\]\s*\{\s*touch-action:\s*pan-x pan-y pinch-zoom;/);
-    } finally {
-      added.forEach((node) => node.parentNode?.removeChild(node));
-      styles().forEach((node) => before.includes(node) || node.remove());
     }
+
+    it("has its rules in our stylesheet", async () => {
+      await useTabs();
+      const injected = document.getElementById(ID)!;
+      expect(injected.tagName).toBe("STYLE");
+      const rules = /^@layer \{ (.*) \}$/.exec(squeeze(injected.textContent!))?.[1];
+      expect(rules).toBeDefined();
+      expect(squeeze(baseCss)).toContain(rules);
+      injected.remove();
+    });
+
+    it("is not added to our page", async () => {
+      const head = new DOMParser().parseFromString(indexHtml, "text/html").head;
+      const marker = document.head.appendChild(head.querySelector(`#${ID}`)!.cloneNode());
+      const before = styles();
+      try {
+        await useTabs();
+        expect(styles()).toEqual(before);
+      } finally {
+        marker.parentNode?.removeChild(marker);
+      }
+    });
   });
 });
 

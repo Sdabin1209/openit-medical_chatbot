@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from "react";
+import { useId, useRef, type KeyboardEvent, type RefObject } from "react";
 import { MAX_LENGTH } from "./useConversation";
 
 interface Props {
@@ -6,13 +6,16 @@ interface Props {
   canSend: boolean;
   onChange(text: string): void;
   onSend(): void;
+  boxRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 const count = (n: number): string => n.toLocaleString("ko-KR");
 
 /** The box for the patient's words. Enter sends, Shift+Enter breaks the line. */
-export function Composer({ draft, canSend, onChange, onSend }: Props) {
+export function Composer({ draft, canSend, onChange, onSend, boxRef }: Props) {
   const id = useId();
+  const own = useRef<HTMLTextAreaElement>(null);
+  const box = boxRef ?? own;
   const length = [...draft].length;
   const tooLong = length > MAX_LENGTH;
 
@@ -30,6 +33,8 @@ export function Composer({ draft, canSend, onChange, onSend }: Props) {
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
+        // The button is disabled while the turn runs; the focus would fall to the page.
+        box.current?.focus();
         onSend();
       }}
     >
@@ -37,6 +42,7 @@ export function Composer({ draft, canSend, onChange, onSend }: Props) {
         보낼 말
       </label>
       <textarea
+        ref={box}
         id={`${id}-words`}
         className="composer-box"
         rows={3}

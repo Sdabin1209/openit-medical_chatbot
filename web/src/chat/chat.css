@@ -189,3 +189,7 @@
 .session-over p {
   margin: 0 0 var(--space-2);
 }
+
+.session-over p:empty {
+  margin: 0;
+}

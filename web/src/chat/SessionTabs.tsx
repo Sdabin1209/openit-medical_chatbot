@@ -1,20 +1,36 @@
 import { useState, type ReactNode } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components/Tabs";
+import type { SessionStatus } from "../sessionStatus";
+import type { Notice } from "./useConversation";
 
 type Side = "chat" | "form";
+
+/** What the conversation side can tell that the patient should not miss. */
+export interface News {
+  replies: number;
+  notice: Notice | null;
+  status: SessionStatus;
+}
 
 interface Props {
   chat(visible: boolean): ReactNode;
   form(visible: boolean): ReactNode;
-  /** Replies so far; one that arrives while the form is shown marks the conversation tab. */
-  replies: number;
+  news: News;
+}
+
+/** The mark for what came since `seen`, or null. */
+function markOf(news: News, seen: News): string | null {
+  if (news.replies > seen.replies) return "새 답";
+  const notice = news.notice !== null && news.notice !== seen.notice;
+  return notice || news.status !== seen.status ? "알림" : null;
 }
 
 /** The narrow screen. Both panels stay mounted, so changing the tab never stops a stream. */
-export function SessionTabs({ chat, form, replies }: Props) {
+export function SessionTabs({ chat, form, news }: Props) {
   const [side, setSide] = useState<Side>("chat");
-  const [seen, setSeen] = useState(replies);
-  const unread = side === "form" && replies > seen;
+  /** What the conversation side showed when it was last left. */
+  const [seen, setSeen] = useState(news);
+  const mark = side === "form" ? markOf(news, seen) : null;
 
   return (
     <Tabs
@@ -22,13 +38,13 @@ export function SessionTabs({ chat, form, replies }: Props) {
       selectedKey={side}
       onSelectionChange={(key) => {
         setSide(key as Side);
-        setSeen(replies);
+        setSeen(news);
       }}
     >
       <TabList aria-label="보기" className="tab-list">
         <Tab id="chat" className="tab">
           대화
-          {unread && <span className="tab-new">새 답</span>}
+          {mark !== null && <span className="tab-new">{mark}</span>}
         </Tab>
         <Tab id="form" className="tab">
           문진표

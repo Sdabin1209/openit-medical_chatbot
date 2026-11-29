@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
 import type { SessionSummary } from "../api/types";
@@ -9,12 +9,21 @@ export function NewSessionButton() {
   const { csrf } = useSession();
   const navigate = useNavigate();
   const [state, setState] = useState<"idle" | "starting" | "failed">("idle");
+  /** False once the patient has left: a late answer must not pull them back. */
+  const here = useRef(false);
+
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   async function start() {
     setState("starting");
     try {
       const { id } = await api<SessionSummary>("/account/sessions", { method: "POST", csrf });
-      await navigate(`/sessions/${id}`);
+      if (here.current) await navigate(`/sessions/${id}`);
     } catch {
       setState("failed");
     }
