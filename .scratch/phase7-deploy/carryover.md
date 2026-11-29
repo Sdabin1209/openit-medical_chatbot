@@ -210,14 +210,19 @@ Sources: the part 2 ledger (`.superpowers/sdd/2026-11-29-phase7b-compose-bundle/
 
 ### GPU-server checklist (requirements §12; the user opens the server)
 
-- vLLM **0.34.0** (the pinned image) has never been started with these flags; only 0.33.0 ran here, one server at share 0.75 on a 12 GB card.
-- Both servers at `--gpu-memory-utilization 0.45` on one 24 GB GPU: unmeasured (KV cache size at lengths 5120 and 4096).
-- The download from the private repository (`models-fetch` with token and commit hash) has never run, nor the offline start after it.
-- B's real wait-then-serve (`deploy/vllm/wait_for.py` handing over to a second real server).
-- `shm_size: 2gb` has not run on a GPU; the GPU-missing start was not tested.
-- vLLM 0.34.0 refuses `/v1` without the key; it does not log request content (ASVS 16.1.1, appendix K).
-- The GPU smoke test's final version (`test_models.py::test_model_a_serves_the_local_weights_on_this_gpu`, log following) has had no successful run.
-- Carried: the e2e overall time limit, R12 interference.
+Run on 2026-11-30 on a rented RTX A6000 48 GB with the shares at 0.225 (= 0.45 of 24 GB); results in `docs/research/gpu-real-model-e2e.md`.
+
+- ~~vLLM 0.34.0 with these flags~~ DONE: both servers started with the bundle's arguments.
+- ~~Both servers at 0.45 of 24 GB~~ DONE as 0.225 of 48 GB: about 10.0-10.7 GB each, KV cache 20,992-25,600 tokens per server. A real 24 GB card was not used; about 3 GB stays free there, so nothing else may hold GPU memory.
+- ~~The private-repository download and the offline start after it~~ DONE: 210 s for both folders, then offline start.
+- ~~B's real wait-then-serve~~ DONE.
+- ~~`shm_size: 2gb` on a GPU~~ DONE (both servers, the visit and the real-model test). The GPU-missing start is still untested.
+- ~~vLLM refuses `/v1` without the key; no request content in its log~~ DONE: 401 without or with a wrong key; no patient text in any service's log after the visit.
+- ~~The GPU smoke test~~ DONE: `test_models.py::test_model_a_serves_the_local_weights_on_this_gpu` passed on the server (144 s).
+- ~~The e2e overall time limit~~ DONE (`tests/e2e/test_real_vllm.py`, `OPENIT_E2E_TIMEOUT_SECONDS`, default 180).
+- R12 interference (answers kept on an item that became disabled, Q79): not exercised; in the visit the disabled item had no stored answer yet.
+- Model behaviour seen in the visit (corrections of earlier answers not applied, a CORRECT on the wrong field): a training-data matter, recorded in the research note.
+- Two or more patients at once on the real models: not run.
 
 ### Not tested in part 2
 
