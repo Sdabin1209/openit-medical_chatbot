@@ -44,6 +44,20 @@ describe("SessionsPage", () => {
     expect(within(row).getByText("Last words")).toBeVisible();
   });
 
+  it("encodes the session ID into its links and into the screen a new session opens", async () => {
+    const odd = "a b?c#d";
+    const { router } = show([summary(odd)], (call) =>
+      call.method === "POST" ? json(summary(odd), 201) : undefined,
+    );
+    const row = (await screen.findAllByRole("listitem"))[0]!;
+    const encoded = "/sessions/a%20b%3Fc%23d";
+    expect(within(row).getByRole("link", { name: /이어 하기/ })).toHaveAttribute("href", encoded);
+    expect(within(row).getByRole("link", { name: /문진표 보기/ })).toHaveAttribute("href", `${encoded}/form`);
+    await userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(encoded));
+    expect(router.state.location.search).toBe("");
+  });
+
   it("offers to continue and to view the form on an active row, only the form on the others", async () => {
     show([summary("a"), summary("b", { status: "ended" }), summary("c", { status: "aborted" }), summary("d", { status: "closed" })]);
     await screen.findAllByRole("listitem");

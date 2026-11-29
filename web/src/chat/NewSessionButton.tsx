@@ -23,7 +23,7 @@ export function NewSessionButton() {
     setState("starting");
     try {
       const { id } = await api<SessionSummary>("/account/sessions", { method: "POST", csrf });
-      if (here.current) await navigate(`/sessions/${id}`);
+      if (here.current) await navigate(`/sessions/${encodeURIComponent(id)}`);
     } catch {
       setState("failed");
     }

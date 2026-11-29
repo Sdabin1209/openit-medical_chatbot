@@ -85,11 +85,11 @@ export function SessionsPage() {
                 {session.last_reply !== null && <p className="row-reply">{session.last_reply}</p>}
                 <div className="row-actions">
                   {session.status === "active" && (
-                    <Link className="button" to={`/sessions/${session.id}`}>
+                    <Link className="button" to={`/sessions/${encodeURIComponent(session.id)}`}>
                       이어 하기{hidden}
                     </Link>
                   )}
-                  <Link className="button button--quiet" to={`/sessions/${session.id}/form`}>
+                  <Link className="button button--quiet" to={`/sessions/${encodeURIComponent(session.id)}/form`}>
                     문진표 보기{hidden}
                   </Link>
                   <button type="button" className="button button--quiet" onClick={() => setAsking(session)}>
