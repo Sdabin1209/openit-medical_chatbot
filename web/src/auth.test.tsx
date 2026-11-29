@@ -1,0 +1,123 @@
+import { render, screen, act, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, setUnauthorizedHandler } from "./api/client";
+import { AuthGate, useSession } from "./auth";
+
+const replaceLocation = vi.hoisted(() => vi.fn());
+vi.mock("./navigate", () => ({ replaceLocation }));
+
+type Reply = { status: number; body?: unknown; problem?: boolean };
+
+/** Answers by path; an unlisted path fails the test loudly. */
+function server(replies: Record<string, Reply>) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const reply = replies[String(input)];
+    if (!reply) throw new Error(`unexpected request ${String(input)}`);
+    return Promise.resolve(
+      new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
+        status: reply.status,
+        headers: {
+          "content-type": reply.problem ? "application/problem+json" : "application/json",
+        },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function Screen() {
+  const { csrf, accountUrl } = useSession();
+  return (
+    <p>
+      화면 내용 {csrf} {accountUrl ?? "없음"}
+    </p>
+  );
+}
+
+function renderGate(path = "/sessions/7?x=1") {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthGate>
+        <Screen />
+      </AuthGate>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => replaceLocation.mockReset());
+afterEach(() => {
+  setUnauthorizedHandler(null);
+  vi.unstubAllGlobals();
+});
+
+describe("AuthGate", () => {
+  it("shows the app with the session from a 200", async () => {
+    server({
+      "/account/session": {
+        status: 200,
+        body: { csrf_token: "tok", account_console_url: "https://auth.example/account" },
+      },
+    });
+    renderGate();
+    expect(await screen.findByText("화면 내용 tok https://auth.example/account")).toBeVisible();
+  });
+
+  it("shows the login link, with the current path as next, on a 401", async () => {
+    server({
+      "/account/session": { status: 401, problem: true, body: { type: "/problems/not-authenticated" } },
+    });
+    renderGate();
+    const link = await screen.findByRole("link", { name: "로그인" });
+    expect(link).toHaveAttribute("href", `/auth/login?next=${encodeURIComponent("/sessions/7?x=1")}`);
+    expect(screen.queryByText(/화면 내용/)).not.toBeInTheDocument();
+    expect(replaceLocation).not.toHaveBeenCalled();
+  });
+
+  it("shows the not-approved page, saying nothing of pending or revoked", async () => {
+    server({
+      "/account/session": { status: 403, problem: true, body: { type: "/problems/not-approved" } },
+      "/auth/session": { status: 200, body: { csrf_token: "stored" } },
+      "/auth/logout": { status: 204 },
+    });
+    const fetchMock = vi.mocked(fetch);
+    renderGate();
+    expect(await screen.findByText(/관리자 승인 후 이용할 수 있습니다/)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/대기|회수|취소|거부/);
+
+    await userEvent.click(screen.getByRole("button", { name: "로그아웃" }));
+
+    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
+    const logout = fetchMock.mock.calls.find(([url]) => String(url) === "/auth/logout")!;
+    expect(new Headers((logout[1] as RequestInit).headers).get("X-CSRF-Token")).toBe("stored");
+  });
+
+  it("shows a message on a 503", async () => {
+    server({
+      "/account/session": { status: 503, problem: true, body: { type: "/problems/identity-provider-unavailable" } },
+    });
+    renderGate();
+    expect(await screen.findByRole("alert")).toHaveTextContent("로그인 서비스에 연결할 수 없습니다");
+  });
+
+  it("test_expired_session_removes_screen_content", async () => {
+    server({
+      "/account/session": { status: 200, body: { csrf_token: "tok", account_console_url: null } },
+      "/account/sessions": { status: 401, problem: true, body: { type: "/problems/not-authenticated" } },
+    });
+    renderGate();
+    expect(await screen.findByText(/화면 내용/)).toBeVisible();
+
+    await act(async () => {
+      await api("/account/sessions").catch(() => undefined);
+    });
+
+    expect(screen.queryByText(/화면 내용/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "다시 로그인" })).toHaveAttribute(
+      "href",
+      `/auth/login?next=${encodeURIComponent("/sessions/7?x=1")}`,
+    );
+  });
+});
