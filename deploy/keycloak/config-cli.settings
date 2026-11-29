@@ -30,7 +30,16 @@ IMPORT_CACHE_ENABLED=false
 # the realm's default role, which would put account roles into their tokens.
 IMPORT_BEHAVIORS_REMOVEDEFAULTROLEFROMUSER=true
 
-# Delete nothing that the files do not name.
+# no-delete, for every kind config-cli can manage: a client, role, group, flow, component
+# and so on that the files do not name is never deleted (the app's `key-` clients, what the
+# operator makes in the console), and neither is a scope mapping. It does not protect the
+# lists of an object the files do name; an apply sets those to the files'. Measured on
+# 6.6.0 with Keycloak 26.8.2, removed again: openit-admins' roles of a client the file
+# lists for it; openit-backend's service account's other roles and groups; composites
+# added to the file's roles; a file client's other default and optional client scopes,
+# redirect URIs and values. Kept: a realm role given to openit-admins (the file lists no
+# realm role for it), scope mappings, and openit-backend's `service_account` scope.
+# So taking something out of the files does not always take it out of an installed realm.
 IMPORT_MANAGED_AUTHENTICATIONFLOW=no-delete
 IMPORT_MANAGED_CLIENT=no-delete
 IMPORT_MANAGED_CLIENTAUTHORIZATIONPOLICIES=no-delete

@@ -14,6 +14,7 @@ import secrets
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -47,6 +48,14 @@ ADMIN_CONSOLE_CLIENT_ID = "security-admin-console"
 # The id the realm file gives the admin console's flow, and binds the client to.
 ADMIN_CONSOLE_FLOW_ID = "ce6d1962-bec3-49d3-9cd8-366c14eda0f0"
 ADMIN_CONSOLE_FLOW = "openit admin console"
+# The realm's own bindings: the web login and the password grant, both with admin OTP (Q83).
+BOUND_FLOWS = {"browserFlow": "openit browser", "directGrantFlow": "openit direct grant"}
+# A step of each of these flows that the changed file turns off, by the flow that holds it.
+CHANGED_STEPS = {
+    ADMIN_CONSOLE_FLOW: "openit admin console optional OTP",
+    "openit browser forms": "openit browser optional OTP",
+    "openit direct grant": "openit direct grant optional OTP",
+}
 PUBLIC_AUTH_URL = f"https://{AUTH_DOMAIN}"
 MASTER_URL = f"{PUBLIC_AUTH_URL}:8443"
 _TIMEOUT = 10.0
@@ -240,19 +249,17 @@ def test_the_service_client_still_logs_in_after_a_restart(keycloak: BundleKeyclo
 
 
 def _changed_realm_file(directory: Path) -> Path:
-    """The realm file with a realm value changed, and a step of the admin console's flow,
-    which makes config-cli delete that flow and create it again."""
+    """The realm file with a realm value changed, and a step of the admin console's, the
+    browser's and the direct grant's flow, which makes config-cli delete each of those
+    flows and create it again."""
     realm = json.loads(REALM_FILE.read_text(encoding="utf-8"))
     assert realm["ssoSessionIdleTimeout"] == 1800
     realm["ssoSessionIdleTimeout"] = 1500
-    [flow] = [f for f in realm["authenticationFlows"] if f["alias"] == ADMIN_CONSOLE_FLOW]
-    [step] = [
-        e
-        for e in flow["authenticationExecutions"]
-        if e.get("flowAlias", "").endswith("optional OTP")
-    ]
-    assert step["requirement"] == "CONDITIONAL"
-    step["requirement"] = "DISABLED"
+    for holder, changed_step in CHANGED_STEPS.items():
+        [flow] = [f for f in realm["authenticationFlows"] if f["alias"] == holder]
+        [step] = [e for e in flow["authenticationExecutions"] if e.get("flowAlias") == changed_step]
+        assert step["requirement"] == "CONDITIONAL"
+        step["requirement"] = "DISABLED"
     changed = directory / REALM_FILE.name
     # Secrets are not in the file, only their placeholders.
     changed.write_text(json.dumps(realm), encoding="utf-8")
@@ -262,7 +269,8 @@ def _changed_realm_file(directory: Path) -> Path:
 
 def test_applying_again_keeps_what_was_made_since(keycloak: BundleKeycloak, tmp_path: Path) -> None:
     """Plan review focus 3, design §7: accounts, sessions, key clients, what the operator
-    made and the console's flow binding survive an update; the file's change applies."""
+    made and the flow bindings (the console's, the browser's, the direct grant's) survive
+    an update; the file's change applies."""
     admin = keycloak.admin()
     patient_name, admin_name = f"patient-{uuid4().hex[:8]}", f"admin-{uuid4().hex[:8]}"
     patient_id = admin.create_user(
@@ -291,6 +299,16 @@ def test_applying_again_keeps_what_was_made_since(keycloak: BundleKeycloak, tmp_
     )
     group = admin.get_group_by_path("/" + ADMIN_GROUP)
     admin.group_user_add(admin_id, group["id"])
+    # An admin who has not set up OTP: a password alone must never give them a token.
+    new_admin_name = f"new-admin-{uuid4().hex[:8]}"
+    new_admin_id = admin.create_user(
+        {
+            "username": new_admin_name,
+            "enabled": True,
+            "credentials": [{"type": "password", "value": PASSWORD, "temporary": False}],
+        }
+    )
+    admin.group_user_add(new_admin_id, group["id"])
 
     # A key client, the way the app makes one.
     key_id, key_secret = f"key-{uuid4()}", secrets.token_urlsafe(32)
@@ -338,11 +356,43 @@ def test_applying_again_keeps_what_was_made_since(keycloak: BundleKeycloak, tmp_
     admin = keycloak.admin()
     # The changed values applied.
     assert admin.get_realm(REALM)["ssoSessionIdleTimeout"] == 1500
-    executions = admin.connection.raw_get(
-        f"admin/realms/{REALM}/authentication/flows/{ADMIN_CONSOLE_FLOW}/executions"
-    ).json()
-    [step] = [e for e in executions if e["displayName"].endswith("optional OTP")]
-    assert step["requirement"] == "DISABLED"
+
+    def steps(flow_alias: str) -> list[dict[str, Any]]:
+        """Every execution of a flow, its sub-flows' included."""
+        found = admin.connection.raw_get(
+            f"admin/realms/{REALM}/authentication/flows/{quote(flow_alias)}/executions"
+        )
+        assert found.status_code == 200, found.text
+        listed: list[dict[str, Any]] = found.json()
+        return listed
+
+    for flow_alias in (ADMIN_CONSOLE_FLOW, *BOUND_FLOWS.values()):
+        listed = steps(flow_alias)
+        [step] = [e for e in listed if e["displayName"].endswith("optional OTP")]
+        assert step["requirement"] == "DISABLED", flow_alias
+        # Admin OTP stays required (Q83), and the conditions still have their settings.
+        [admin_otp] = [e for e in listed if e["displayName"].endswith("admin OTP")]
+        assert admin_otp["requirement"] == "CONDITIONAL", flow_alias
+        conditions = [e for e in listed if e.get("providerId") == "conditional-user-role"]
+        assert len(conditions) == 2, flow_alias
+        assert all(e.get("authenticationConfig") for e in conditions), flow_alias
+
+    # The realm is still bound to its own two flows, and so a password alone still gets a
+    # new admin nothing.
+    bound = admin.get_realm(REALM)
+    assert {name: bound[name] for name in BOUND_FLOWS} == BOUND_FLOWS
+
+    def password_grant(username: str) -> dict[str, str]:
+        return {
+            "grant_type": "password",
+            "client_id": public_id,
+            "username": username,
+            "password": PASSWORD,
+        }
+
+    keycloak.token(REALM, password_grant(patient_name))
+    with pytest.raises(httpx.HTTPStatusError):
+        keycloak.token(REALM, password_grant(new_admin_name))
 
     # The flow was made again under the same id, and the console is still bound to it.
     flows = admin.connection.raw_get(f"admin/realms/{REALM}/authentication/flows").json()
@@ -350,9 +400,6 @@ def test_applying_again_keeps_what_was_made_since(keycloak: BundleKeycloak, tmp_
     assert not any(f["alias"].startswith("TEMPORARY") for f in flows)
     console = _client(admin, ADMIN_CONSOLE_CLIENT_ID)
     assert console["authenticationFlowBindingOverrides"] == {"browser": ADMIN_CONSOLE_FLOW_ID}
-    # The OTP conditions of the remade flow still have their settings.
-    conditions = [e for e in executions if e.get("providerId") == "conditional-user-role"]
-    assert len(conditions) == 2 and all(e.get("authenticationConfig") for e in conditions)
 
     # Accounts and what they hold.
     assert admin.get_user_id(patient_name) == patient_id

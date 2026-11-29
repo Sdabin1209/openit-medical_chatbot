@@ -25,6 +25,12 @@ from tests.deploy.compose_support import (
     bundle,
 )
 from tests.support.docker_probe import docker_unreachable
+from tests.support.keycloak import (
+    DEFAULT_CONFIG_IMAGE,
+    config_cli_environment,
+    install_values,
+    master_url_environment,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -194,6 +200,22 @@ def test_an_optional_setting_reaches_the_app_only_when_it_is_set(unstarted: Bund
     assert app["environment"]["OPENIT_SESSION_IDLE_MINUTES"] == "10"
     assert app["environment"]["OPENIT_SHUTDOWN_GRACE_SECONDS"] == "100"
     assert app["stop_grace_period"] == "2m0s"
+
+
+def test_the_keycloak_tests_apply_the_realm_with_the_bundles_environment(
+    unstarted: Bundle,
+) -> None:
+    """tests/support/keycloak.py must not hand the one-shots more than the install does."""
+    services = _model(unstarted)["services"]
+    values = install_values("https://openit.test", "web", "backend", "config")
+    applied = config_cli_environment(values)
+    given = services["keycloak-config"]["environment"]
+
+    assert set(applied) == set(given)
+    for name in set(applied) - set(values):  # config-cli.settings; `config` doubles each $
+        assert applied[name] == given[name].replace("$$", "$"), name
+    assert set(master_url_environment(values)) == set(services["keycloak-master"]["environment"])
+    assert services["keycloak-config"]["image"] == DEFAULT_CONFIG_IMAGE
 
 
 # --- The running install ----------------------------------------------------------------

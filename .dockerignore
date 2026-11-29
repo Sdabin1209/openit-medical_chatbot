@@ -4,8 +4,8 @@
 .superpowers
 .scratch
 .claude
-.env
-.env.*
+**/.env
+**/.env.*
 NoneCommit
 tests
 docs
@@ -15,5 +15,5 @@ deploy
 .pytest_cache
 .mypy_cache
 .ruff_cache
-web/node_modules
+**/node_modules
 web/dist

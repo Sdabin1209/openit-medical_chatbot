@@ -78,6 +78,14 @@ REDIRECT_URI = PUBLIC_BASE_URL + "/auth/callback"
 # Test value of the install-time OPENIT_AUTH_DOMAIN, the login server's public name.
 AUTH_DOMAIN = "auth.openit.test"
 
+# The install values the bundle gives keycloak-config.
+_CONFIG_CLI_VALUES = (
+    "KEYCLOAK_CLIENTSECRET",
+    "OPENIT_PUBLIC_BASE_URL",
+    "OPENIT_WEB_CLIENT_SECRET",
+    "OPENIT_BACKEND_CLIENT_SECRET",
+)
+
 _TIMEOUT = 10.0
 _START_TIMEOUT_S = 180.0
 _APPLY_TIMEOUT_S = 300
@@ -226,6 +234,25 @@ def install_values(
     }
 
 
+def config_cli_environment(values: Mapping[str, str]) -> dict[str, str]:
+    """keycloak-config-cli's environment, exactly as the bundle's: the settings file and
+    the install values it is given (one that `values` lacks is left out)."""
+    environment: dict[str, str] = {}
+    for name, value in dotenv_values(CONFIG_SETTINGS, interpolate=False).items():
+        assert value is not None, name
+        environment[name] = value
+    return environment | {name: values[name] for name in _CONFIG_CLI_VALUES if name in values}
+
+
+def master_url_environment(values: Mapping[str, str]) -> dict[str, str]:
+    """set-master-url.sh's environment."""
+    sources = (
+        ("OPENIT_AUTH_DOMAIN", "OPENIT_AUTH_DOMAIN"),
+        ("KC_CLI_CLIENT_SECRET", "KEYCLOAK_CLIENTSECRET"),
+    )
+    return {name: values[source] for name, source in sources if source in values}
+
+
 class ApplyError(RuntimeError):
     """A one-shot step of the apply ended with an error; the message ends with its log."""
 
@@ -246,11 +273,9 @@ def apply_realm_file(
 ) -> None:
     """Run keycloak-config-cli once against the Keycloak named `keycloak` on `network`,
     as the bundle's one-shot service does."""
-    settings = dotenv_values(CONFIG_SETTINGS, interpolate=False)
     container = DockerContainer(os.environ.get(CONFIG_IMAGE_ENV, DEFAULT_CONFIG_IMAGE))
     container.with_network(network)
-    for name, value in {**settings, **values}.items():
-        assert value is not None, name
+    for name, value in config_cli_environment(values).items():
         container.with_env(name, value)
     container.with_volume_mapping(realm_file, f"/config/{REALM_FILE.name}", "ro")
     _run_once(container, "keycloak-config-cli")
@@ -263,12 +288,8 @@ def set_master_url(network: Network, values: Mapping[str, str]) -> None:
     container.with_network(network)
     container.with_kwargs(entrypoint=["/bin/sh", MASTER_URL_SCRIPT_IN_CONTAINER])
     container.with_volume_mapping(MASTER_URL_SCRIPT, MASTER_URL_SCRIPT_IN_CONTAINER, "ro")
-    for name, source in (
-        ("OPENIT_AUTH_DOMAIN", "OPENIT_AUTH_DOMAIN"),
-        ("KC_CLI_CLIENT_SECRET", "KEYCLOAK_CLIENTSECRET"),
-    ):
-        if source in values:
-            container.with_env(name, values[source])
+    for name, value in master_url_environment(values).items():
+        container.with_env(name, value)
     _run_once(container, "set-master-url")
 
 
