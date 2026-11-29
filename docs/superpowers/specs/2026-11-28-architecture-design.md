@@ -61,7 +61,7 @@
                  인터넷
                     │ 443
                ┌────▼────┐
-               │  proxy  │  Caddy: TLS(운영자 인증서), 보안 헤더, auth.<도메인> → keycloak, <도메인> → app (5단계 설계 §16, Q84)
+               │  proxy  │  nginx: TLS(운영자 인증서), 보안 헤더, auth.<도메인> → keycloak, <도메인> → app (5단계 설계 §16, Q84)
                └──┬───┬──┘
         ┌─────────┘   └─────────┐
    ┌────▼────┐             ┌────▼─────┐
@@ -83,7 +83,7 @@
 
 | 서비스 | 이미지(공식) | 맡는 일 |
 |---|---|---|
-| proxy | `caddy` | HTTPS 종단(운영자가 준 인증서), HTTP→HTTPS, 보안 헤더, 경로별 전달. **[설계 판단]** nginx와 비교해 TLS 기본값이 안전해 맞출 설정이 적다. |
+| proxy | `nginx`(안정판, 판과 digest 고정) | HTTPS 종단(운영자가 준 인증서), HTTP→HTTPS, 보안 헤더, 경로별 전달, 로그인·가입·토큰 주소의 속도 제한, 막을 경로 차단. **[U Q87, 2026-11-29]** Caddy를 바꿨다. 속도 제한이 기본 기능이 아니기 때문이다. 대안 비교는 `docs/research/reverse-proxy-choice.md`, ADR 0012. |
 | app | 자체 이미지(Python 3.12) | 웹 화면, 공개 API, 문진 엔진, 관리 작업(보관 기간 정리). 프로세스 하나(uvicorn 워커 1개). 이유는 7장의 대기열. |
 | keycloak | `quay.io/keycloak/keycloak` | 가입, 로그인, OTP, 토큰, 관리자 화면(§2, §3). realm 설정은 설치 때 파일로 가져온다. |
 | postgres | `postgres` | 문진 DB와 Keycloak DB를 같은 인스턴스의 다른 DB와 다른 계정으로 둔다. |
