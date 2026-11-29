@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,30 +40,15 @@ describe("Shell", () => {
     expect(screen.queryByRole("link", { name: "계정 설정" })).not.toBeInTheDocument();
   });
 
-  it("logs out with the CSRF token, then replaces the location", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetchMock);
-    renderShell(null);
-
-    await userEvent.click(screen.getByRole("button", { name: "로그아웃" }));
-
-    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
-    const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
-    expect(url).toBe("/auth/logout");
-    expect(init.method).toBe("POST");
-    expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("tok");
-    expect(fetchMock.mock.invocationCallOrder[0]!).toBeLessThan(replaceLocation.mock.invocationCallOrder[0]!);
-  });
-
 });
 
 const INFO = { csrf_token: "tok", account_console_url: null, idle_timeout_seconds: 1800, expires_in_seconds: 43200 };
 
 /** The shell behind the login gate, which takes the whole tree away when a logout fails. */
-function renderGated(logout: () => Promise<Response>) {
-  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>((url) =>
+function renderGated(logout: (init?: RequestInit) => Promise<Response>) {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>((url, init) =>
     url === "/auth/logout"
-      ? logout()
+      ? logout(init)
       : Promise.resolve(new Response(JSON.stringify(INFO), { headers: { "content-type": "application/json" } })),
   );
   vi.stubGlobal("fetch", fetchMock);
@@ -87,6 +72,57 @@ function cleared() {
   expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   expect(replaceLocation).not.toHaveBeenCalled();
 }
+
+/** A logout request that answers only by being given up. */
+const hung = (init?: RequestInit) =>
+  new Promise<Response>((_, reject) =>
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError"))),
+  );
+
+/** Stands in for `AbortSignal.timeout`: the test says when the time is up. */
+function stubTimeout() {
+  const given: { ms: number; elapse: () => void }[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    given.push({ ms, elapse: () => controller.abort() });
+    return controller.signal;
+  });
+  return given;
+}
+
+describe("logging out", () => {
+  it("logs out with the CSRF token, then replaces the location", async () => {
+    const fetchMock = renderGated(() => Promise.resolve(new Response(null, { status: 204 })));
+    await leave();
+    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe("/auth/logout");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe("tok");
+  });
+
+  it("clears the screen as soon as it is pressed, before the server answers", async () => {
+    stubTimeout();
+    renderGated(hung);
+    await leave();
+    expect(screen.getByText(/로그아웃하는 중입니다/)).toBeVisible();
+    cleared();
+  });
+
+  it("gives up after ten seconds and says it could not confirm, on the retry too", async () => {
+    const given = stubTimeout();
+    renderGated(hung);
+    await leave();
+    expect(given.map((t) => t.ms)).toEqual([10_000]);
+    act(() => given[0]!.elapse());
+    expect(await unconfirmed()).toBeVisible();
+    cleared();
+
+    await userEvent.click(screen.getByRole("button", { name: "다시 로그아웃" }));
+    act(() => given[1]!.elapse());
+    expect(await screen.findByText(/아직 로그아웃하지 못했습니다/)).toBeVisible();
+  });
+});
 
 describe("a logout that could not be confirmed", () => {
   it.each([

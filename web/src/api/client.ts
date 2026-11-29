@@ -46,6 +46,7 @@ export interface ApiOptions {
   method?: string;
   body?: unknown;
   csrf?: string;
+  signal?: AbortSignal;
 }
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
@@ -59,6 +60,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     headers.set("Content-Type", "application/json");
     init.body = JSON.stringify(options.body);
   }
+  if (options.signal !== undefined) init.signal = options.signal;
   const sentAt = Date.now();
   const response = await fetch(path, init);
   answered(path, response.status, sentAt);

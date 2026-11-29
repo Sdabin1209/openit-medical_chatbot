@@ -13,9 +13,15 @@ export interface Lifetime {
 }
 
 /**
+ * A timer does not count the time the computer sleeps and runs late in a hidden tab, so no wait is
+ * longer than this, and the clock is read again after each.
+ */
+const MAX_WAIT_MS = 30_000;
+
+/**
  * Calls `expired` when the server would stop accepting the login, without asking it. Times are of
- * sending, so the screen is never later than the server. A hidden tab's timers run late, so the
- * deadline is checked again when the tab is shown.
+ * sending, so the screen is never later than the server. The deadline is also checked when the tab
+ * is shown or gets the focus. A streaming turn holds the idle limit, never the maximum age.
  */
 export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void): void {
   useEffect(() => {
@@ -28,13 +34,16 @@ export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void)
     const check = () => {
       window.clearTimeout(timer);
       if (over) return;
-      const left = Math.min(seenAt + idleMs, endsAt) - Date.now();
+      const now = Date.now();
+      const left = Math.min(seenAt + idleMs, endsAt) - now;
       if (left > 0) {
-        timer = window.setTimeout(check, left);
-      } else if (!expiryHeld()) {
-        // A streaming turn is not cut; its end checks again.
+        timer = window.setTimeout(check, Math.min(left, MAX_WAIT_MS));
+      } else if (now >= endsAt || !expiryHeld()) {
         over = true;
         expired();
+      } else {
+        // A streaming turn is not cut; its end checks again, and the maximum age still holds.
+        timer = window.setTimeout(check, Math.min(endsAt - now, MAX_WAIT_MS));
       }
     };
 
@@ -52,6 +61,7 @@ export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void)
     });
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pageshow", check);
+    window.addEventListener("focus", check);
     tellOtherTabs({ type: "seen", login, at: seenAt });
     check();
 
@@ -63,6 +73,7 @@ export function useSessionExpiry(lifetime: Lifetime | null, expired: () => void)
       stopHearing();
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("pageshow", check);
+      window.removeEventListener("focus", check);
     };
   }, [lifetime, expired]);
 }

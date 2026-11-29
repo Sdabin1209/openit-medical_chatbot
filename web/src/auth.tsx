@@ -2,9 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useLocation } from "react-router";
 import { ApiProblem, api, setUnauthorizedHandler } from "./api/client";
 import type { AccountSessionInfo } from "./api/types";
-import { isStaleToken } from "./logout";
-import { LogoutFailedContext, type FailedLogout } from "./logoutFailed";
+import { endLogin, isStaleToken, storedToken } from "./logout";
+import { LogoutContext } from "./logoutContext";
 import { ExpiredPage } from "./pages/ExpiredPage";
+import { LoggingOutPage } from "./pages/LoggingOutPage";
 import { LoginPage } from "./pages/LoginPage";
 import { LogoutUnconfirmedPage } from "./pages/LogoutUnconfirmedPage";
 import { NotApprovedPage } from "./pages/NotApprovedPage";
@@ -33,6 +34,7 @@ type State =
   | { kind: "login-service-down" }
   | { kind: "failed" }
   | { kind: "expired" }
+  | { kind: "logging-out" }
   | { kind: "logout-unconfirmed"; csrf: string | null; stale: boolean };
 
 const NOT_APPROVED = "/problems/not-approved";
@@ -65,7 +67,7 @@ async function loadSession(): Promise<State> {
 /**
  * Decides what the visitor sees from `GET /account/session`. Once in, the end of the login takes
  * the whole tree away, however it is learnt: a 401, the server's time limits running out, a logout
- * in another tab, or a logout the server did not confirm (ASVS 14.3.1).
+ * in another tab, or a logout started here (ASVS 14.3.1).
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -110,9 +112,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
     });
   }, [login, unconfirmed]);
 
-  const logoutFailed = useCallback(({ csrf, error }: FailedLogout) => {
+  // The screen is cleared before the server is asked: an answer may be long in coming.
+  const leave = useCallback((csrf: string | null) => {
+    setState({ kind: "logging-out" });
+    // The other tabs clear now too; the logout that succeeds tells them so.
     tellOtherTabs({ type: "logout-unconfirmed" });
-    setState({ kind: "logout-unconfirmed", csrf, stale: isStaleToken(error) });
+    void (async () => {
+      let token = csrf;
+      try {
+        token ??= await storedToken();
+      } catch {
+        // `endLogin` asks again, and handles a login that is gone.
+      }
+      try {
+        await endLogin(token);
+      } catch (error) {
+        setState({ kind: "logout-unconfirmed", csrf: token, stale: isStaleToken(error) });
+      }
+    })();
   }, []);
 
   switch (state.kind) {
@@ -122,9 +139,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return <LoginPage next={next} />;
     case "not-approved":
       return (
-        <LogoutFailedContext.Provider value={logoutFailed}>
+        <LogoutContext.Provider value={leave}>
           <NotApprovedPage />
-        </LogoutFailedContext.Provider>
+        </LogoutContext.Provider>
       );
     case "login-service-down":
       return (
@@ -142,13 +159,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
       );
     case "expired":
       return <ExpiredPage next={next} />;
+    case "logging-out":
+      return <LoggingOutPage />;
     case "logout-unconfirmed":
       return <LogoutUnconfirmedPage csrf={state.csrf} stale={state.stale} />;
     case "ready":
       return (
-        <LogoutFailedContext.Provider value={logoutFailed}>
+        <LogoutContext.Provider value={leave}>
           <SessionContext.Provider value={state.session}>{children}</SessionContext.Provider>
-        </LogoutFailedContext.Provider>
+        </LogoutContext.Provider>
       );
   }
 }

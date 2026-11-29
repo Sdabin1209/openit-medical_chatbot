@@ -2,12 +2,21 @@ import { ApiProblem, api } from "./api/client";
 import { replaceLocation } from "./navigate";
 import { tellOtherTabs } from "./sessionChannel";
 
+/** How long a request of a logout may take before the patient is told it is not confirmed. */
+const LOGOUT_TIMEOUT_MS = 10_000;
+
+/** The token of the login the server holds for this browser, approved or not. */
+export async function storedToken(): Promise<string> {
+  const signal = AbortSignal.timeout(LOGOUT_TIMEOUT_MS);
+  return (await api<{ csrf_token: string }>("/auth/session", { signal })).csrf_token;
+}
+
 /**
  * Ends the login on the server, tells the other tabs, then opens `/` as a new document so no
  * conversation stays in memory.
  */
-export async function logout(csrf: string): Promise<void> {
-  await api<void>("/auth/logout", { method: "POST", csrf });
+async function logout(csrf: string): Promise<void> {
+  await api<void>("/auth/logout", { method: "POST", csrf, signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) });
   tellOtherTabs({ type: "logout" });
   replaceLocation("/");
 }
@@ -17,7 +26,7 @@ export async function endLogin(csrf: string | null): Promise<void> {
   let token = csrf;
   if (token === null) {
     try {
-      token = (await api<{ csrf_token: string }>("/auth/session")).csrf_token;
+      token = await storedToken();
     } catch (error) {
       // No stored login any more: nothing is left to end.
       if (error instanceof ApiProblem && error.status === 401) {

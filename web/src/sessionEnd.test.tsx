@@ -132,6 +132,34 @@ describe("the login running out", () => {
     expect(expired()).toBeVisible();
   });
 
+  it("notices within half a minute that the clock jumped, as after the computer slept", async () => {
+    await open();
+    // The clock moves on and no timer has run for it; no event tells the page either.
+    vi.setSystemTime(Date.now() + 31 * MINUTE);
+    await later(0.5);
+    expect(expired()).toBeVisible();
+  });
+
+  it("checks again when the window gets the focus", async () => {
+    await open();
+    vi.setSystemTime(Date.now() + 31 * MINUTE);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(expired()).toBeVisible();
+  });
+
+  it("does not let a hung stream hold the maximum age", async () => {
+    await open(undefined, { ...INFO, expires_in_seconds: 40 * 60 });
+    const release = holdExpiry();
+    await later(39);
+    expect(content()).toBeInTheDocument();
+    await later(2);
+    expect(content()).not.toBeInTheDocument();
+    expect(expired()).toBeVisible();
+    release();
+  });
+
   it("counts what another tab of the same login did", async () => {
     await open();
     await later(20);
