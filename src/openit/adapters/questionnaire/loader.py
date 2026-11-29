@@ -19,14 +19,13 @@ from openit.adapters.questionnaire.phrase_models import (
     QuestionnaireRef,
     key_matches,
 )
-from openit.domain.types import REASK_LIMIT, Field, PageWords, Questionnaire, ValueKind
+from openit.domain.types import BLANK_MARK, REASK_LIMIT, Field, PageWords, Questionnaire, ValueKind
 
 BODY_FILE = "questionnaire.json"
 PHRASES_FILE = "phrases.yaml"
 TABLES_FILE = "phrase-tables.yaml"
 _NUMERIC = (ValueKind.INTEGER, ValueKind.DECIMAL)
 # A blank in a field's text.
-_BLANK = "( )"
 
 
 @dataclass(frozen=True)
@@ -272,23 +271,23 @@ class _Checker:
             layout = page.fields.get(field.key)
             if (
                 field.kind in _NUMERIC
-                and field.text.count(_BLANK) >= 2
+                and field.text.count(BLANK_MARK) >= 2
                 and (layout is None or layout.split is None)
             ):
                 self.problem(
                     f"page.fields['{field.key}']",
-                    f"칸 문구에 {_BLANK}가 둘 이상이면 split이 있어야 한다",
+                    f"칸 문구에 {BLANK_MARK}가 둘 이상이면 split이 있어야 한다",
                 )
 
     def check_split(self, where: str, field: Field, split: tuple[int, ...]) -> None:
         if field.kind not in _NUMERIC:
             self.problem(where, f"split은 integer나 decimal 칸에만 쓴다({field.kind})")
             return
-        blanks = field.text.count(_BLANK)
+        blanks = field.text.count(BLANK_MARK)
         if len(split) < 2 or len(split) != blanks:
             self.problem(
                 where,
-                f"split 수({len(split)})는 칸 문구의 {_BLANK} 수({blanks})와 같고 "
+                f"split 수({len(split)})는 칸 문구의 {BLANK_MARK} 수({blanks})와 같고 "
                 "2 이상이어야 한다",
             )
         if any(unit < 1 for unit in split) or any(a <= b for a, b in pairwise(split)):

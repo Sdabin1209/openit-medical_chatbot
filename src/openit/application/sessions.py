@@ -8,7 +8,7 @@ comes only from the phrase book.
 
 import builtins
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -19,6 +19,7 @@ from openit.application.questionnaires import QuestionnaireService
 from openit.domain.enablement import enablement
 from openit.domain.ports import Clock, ReadQuestionnaire, UnitOfWorkFactory
 from openit.domain.types import (
+    BLANK_MARK,
     Enablement,
     Field,
     PageWords,
@@ -31,8 +32,6 @@ from openit.domain.types import (
     ValueKind,
     number_text,
 )
-
-BLANK_MARK = "( )"  # where a numeric field's value goes in its label
 
 
 class _Frozen(BaseModel):
@@ -167,13 +166,18 @@ def _blanks(field: Field, value: SavedValue | None, split: tuple[int, ...] | Non
     if value is None or isinstance(value, (bool, str)):
         return [""] * count
     if not split:
-        return [number_text(value)] + [""] * (count - 1)
-    rest = Decimal(str(value))
-    blanks = []
-    for factor in split[:-1]:
-        part, rest = divmod(rest, factor)
-        blanks.append(_whole(part))
-    return [*blanks, _whole(rest)]
+        # Several blanks and no unit split (a version without page): the form cannot
+        # tell which blank takes the value, so it shows `display` instead.
+        return [number_text(value)] if count == 1 else []
+    try:
+        rest = Decimal(str(value))
+        blanks = []
+        for factor in split[:-1]:
+            part, rest = divmod(rest, factor)
+            blanks.append(_whole(part))
+        return [*blanks, _whole(rest)]
+    except InvalidOperation:
+        return []
 
 
 def _field_view(

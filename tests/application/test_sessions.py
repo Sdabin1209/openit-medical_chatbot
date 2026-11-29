@@ -415,3 +415,25 @@ async def test_current_item_only_while_active() -> None:
 
     assert (await s.service.page(PATIENT, ended.id)).current_item is None
     assert (await s.service.page(PATIENT, stored.id)).current_item == "Q3"
+
+
+async def test_two_blanks_without_split_send_no_blanks() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q8_1.days": 3, "Q8_2.duration_minutes": 90})
+    read = await s.questionnaires.version(s.version_id)
+    s.questionnaires.version = AsyncMock(return_value=replace(read, page=None))  # type: ignore[method-assign]
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    field = {f.key: f for item in page.items for f in item.fields}["Q8_2.duration_minutes"]
+    assert field.value == 90
+    assert field.blanks == []
+
+
+@pytest.mark.parametrize("value", [10**30, 1e30])
+async def test_huge_split_value_sends_no_blanks(value: SavedValue) -> None:
+    s = await Setup().open()
+
+    fields = await _fields(s, saved={"Q8_1.days": 3, "Q8_2.duration_minutes": value})
+
+    assert fields["Q8_2.duration_minutes"].blanks == []

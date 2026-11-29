@@ -108,6 +108,10 @@ class PageWords(_Frozen):
     hidden_when_empty: frozenset[str] = frozenset()
 
 
+# Where a numeric field's value goes in its text.
+BLANK_MARK: Final = "( )"
+
+
 def number_text(number: int | float) -> str:
     """A number as text: without a decimal point when it is a whole number (3.0 -> "3"),
     else Python's `str` (2.5 -> "2.5")."""
