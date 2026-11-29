@@ -80,7 +80,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     let current = true;
     void loadSession().then((loaded) => {
-      if (current) setState(loaded);
+      if (!current) return;
+      setState(loaded);
+      // Older tabs of another login clear: on a shared PC they must not go on showing its data.
+      if (loaded.kind === "ready") tellOtherTabs({ type: "login", login: loaded.session.csrf });
+      else if (loaded.kind === "not-approved") tellOtherTabs({ type: "login", login: null });
     });
     return () => {
       current = false;
@@ -123,6 +127,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (message.type === "logout") setState({ kind: "expired" });
       else if (message.type === "expired" && message.login === login) setState({ kind: "expired" });
       else if (message.type === "replaced" && message.login === login) setState({ kind: "replaced" });
+      else if (message.type === "login" && login !== null && message.login !== login) setState({ kind: "replaced" });
       else if (message.type === "logout-unconfirmed" && login !== null) {
         setState({ kind: "logout-unconfirmed", csrf: login, stale: false });
       }
