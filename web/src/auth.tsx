@@ -14,6 +14,7 @@ import { PageTitle } from "./PageTitle";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 import { useSessionExpiry, type Lifetime } from "./sessionExpiry";
 import { SessionWarning } from "./SessionWarning";
+import { SessionWarningContext } from "./sessionWarningContext";
 
 export interface Session {
   csrf: string;
@@ -191,8 +192,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return (
         <LogoutContext.Provider value={leave}>
           <SessionContext.Provider value={state.session}>
-            {warning !== null && <SessionWarning warning={warning} login={state.session.csrf} onReplaced={() => refused("replaced")} />}
-            {children}
+            <SessionWarningContext.Provider value={warning !== null}>
+              {warning !== null && <SessionWarning warning={warning} login={state.session.csrf} onReplaced={() => refused("replaced")} />}
+              {children}
+            </SessionWarningContext.Provider>
           </SessionContext.Provider>
         </LogoutContext.Provider>
       );

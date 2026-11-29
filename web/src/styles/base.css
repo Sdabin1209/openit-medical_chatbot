@@ -40,6 +40,11 @@ a {
   background: var(--color-surface);
 }
 
+/* The sticky tab row would cover the sticky warning on a narrow screen (WCAG 2.4.11): it scrolls meanwhile. */
+body:has(.session-warning) .tab-list {
+  position: static;
+}
+
 .session-warning p {
   margin: 0 0 var(--space-2);
 }
