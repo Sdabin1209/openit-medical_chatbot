@@ -1092,6 +1092,12 @@
       "roles": [
         "offline_access"
       ]
+    },
+    {
+      "client": "openit-web",
+      "roles": [
+        "patient"
+      ]
     }
   ],
   "clientScopeMappings": {
@@ -1422,6 +1428,7 @@
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
+      "fullScopeAllowed": false,
       "defaultClientScopes": [
         "basic",
         "roles",

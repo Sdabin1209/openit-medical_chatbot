@@ -1,7 +1,7 @@
 """The realm in deploy/keycloak/openit-realm.json, pinned on a real Keycloak.
 
 Each test names the requirement or design item it pins: requirements §2, §3 (Q16, Q42,
-Q83, Q85), design §4, §15.14, §15.15, §16, rulings R5 and R21, and the ASVS rows of
+Q83, Q85, Q87), design §4, §15.14, §15.15, §16, rulings R5 and R21, and the ASVS rows of
 docs/security/asvs-5-l2.md whose evidence it is.
 """
 
@@ -90,6 +90,34 @@ def _browser_login(
     assert page.status_code == 200, page.text
     sent = browser.submit(page, "kc-form-login", {"username": username, "password": password})
     return browser.settle(sent)
+
+
+def _web_tokens(
+    keycloak: KeycloakRealm, username: str, password: str, otp_secret: str | None = None
+) -> dict[str, Any]:
+    """openit-web's token response for a real login: code with PKCE and the secret."""
+    verifier, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        landed = _browser_login(keycloak, browser, username, password, challenge)
+        if otp_secret is not None:
+            sent = browser.submit(landed, "kc-otp-login-form", {"otp": totp(otp_secret)})
+            landed = browser.settle(sent)
+    code = callback_code(landed)
+    assert code is not None, landed.text
+    exchanged = httpx.post(
+        keycloak.token_endpoint,
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+            "code_verifier": verifier,
+        },
+        auth=(WEB_CLIENT_ID, keycloak.web_client_secret),
+        timeout=_TIMEOUT,
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    body: dict[str, Any] = exchanged.json()
+    return body
 
 
 def _register(keycloak: KeycloakRealm, username: str, password: str) -> httpx.Response:
@@ -405,23 +433,7 @@ def test_tokens_carry_backend_audience(keycloak: KeycloakRealm) -> None:
     keycloak.make_user(username, PASSWORD, roles=(PATIENT_ROLE,))
 
     # A web login token: authorization code with PKCE on openit-web.
-    verifier, challenge = pkce_pair()
-    with FormBrowser(keycloak.url) as browser:
-        code = callback_code(_browser_login(keycloak, browser, username, PASSWORD, challenge))
-    assert code is not None
-    exchanged = httpx.post(
-        keycloak.token_endpoint,
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-        auth=(WEB_CLIENT_ID, keycloak.web_client_secret),
-        timeout=_TIMEOUT,
-    )
-    assert exchanged.status_code == 200, exchanged.text
-    web_token = exchanged.json()["access_token"]
+    web_token = _web_tokens(keycloak, username, PASSWORD)["access_token"]
     assert BACKEND_CLIENT_ID in audiences(jwt_claims(web_token))
     seen = keycloak.introspect(web_token)
     assert seen["active"] is True
@@ -927,6 +939,71 @@ def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> 
         assert set(client["defaultClientScopes"]) == default, client_id
         assert client["optionalClientScopes"] == [], client_id
 
+    # Q87, item 14: of the user's roles, only `patient` can reach a web token.
+    web_uuid = keycloak.admin.get_client_id(WEB_CLIENT_ID)
+    assert web_uuid is not None
+    assert keycloak.admin.get_client(web_uuid)["fullScopeAllowed"] is False
+    mapped = keycloak.admin.connection.raw_get(
+        f"admin/realms/{keycloak.realm}/clients/{web_uuid}/scope-mappings"
+    ).json()
+    assert [r["name"] for r in mapped["realmMappings"]] == [PATIENT_ROLE]
+    assert mapped.get("clientMappings", {}) == {}
+
+
+def test_web_token_carries_the_patient_role_and_nothing_else(keycloak: KeycloakRealm) -> None:
+    """ASVS 10.4.11 (Q87, item 14). The user also has the default roles, the account
+    ones among them; none reaches the token. Introspection still gives the roles now."""
+    username = _name("narrow")
+    user_id = keycloak.make_user(username, PASSWORD, roles=(PATIENT_ROLE,))
+    assert {PATIENT_ROLE, "uma_authorization"} <= _effective_realm_roles(keycloak, user_id)
+    tokens = _web_tokens(keycloak, username, PASSWORD)
+
+    claims = jwt_claims(tokens["access_token"])
+    assert claims["aud"] == BACKEND_CLIENT_ID
+    assert claims["realm_access"] == {"roles": [PATIENT_ROLE]}
+    assert claims["scope"].split() == ["openid"]
+    # No account roles, profile, email, origins or other claim.
+    assert set(claims) == {
+        "aud",
+        "auth_time",
+        "azp",
+        "exp",
+        "iat",
+        "iss",
+        "jti",
+        "realm_access",
+        "scope",
+        "sid",
+        "sub",
+        "typ",
+    }
+
+    def roles_now() -> list[str]:
+        seen = keycloak.introspect(tokens["access_token"])
+        assert seen["active"] is True
+        assert "resource_access" not in seen
+        roles: list[str] = seen.get("realm_access", {}).get("roles", [])
+        return roles
+
+    patient = keycloak.admin.get_realm_role(PATIENT_ROLE)
+    assert roles_now() == [PATIENT_ROLE]
+    keycloak.admin.delete_realm_roles_of_user(user_id, [patient])
+    assert roles_now() == []
+    keycloak.admin.assign_realm_roles(user_id, [patient])
+    assert roles_now() == [PATIENT_ROLE]
+
+    # A refresh does not widen the token.
+    refreshed = httpx.post(
+        keycloak.token_endpoint,
+        data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]},
+        auth=(WEB_CLIENT_ID, keycloak.web_client_secret),
+        timeout=_TIMEOUT,
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    again = jwt_claims(refreshed.json()["access_token"])
+    assert again["realm_access"] == {"roles": [PATIENT_ROLE]}
+    assert "resource_access" not in again
+
 
 # The paths of the account API's credentials, with and without the version segment and a
 # trailing slash, and what Keycloak 26.8.2 answers to a DELETE there. The phase 7 proxy
@@ -1024,36 +1101,12 @@ def test_no_client_turns_on_token_encryption(keycloak: KeycloakRealm) -> None:
     assert {k["algorithm"] for k in keys if k["use"] == "ENC"} == {"AES", "RSA-OAEP"}
 
 
-def test_web_token_reaches_the_account_api(keycloak: KeycloakRealm) -> None:
-    """The recorded exception to ASVS 10.4.11 (ruling R25): openit-web has full scope,
-    so its token carries the user's account roles, which the app never uses. The account
-    API takes it for reading and for ending sessions. It removes no credential, since
-    without the `acr` scope the token states no level of authentication. The token
-    stays on the server."""
-    username, otp_secret = _name("fullscope"), new_otp_secret()
-    user_id = keycloak.make_user(username, PASSWORD, otp_secret=otp_secret)
-    verifier, challenge = pkce_pair()
-    with FormBrowser(keycloak.url) as browser:
-        asked = _browser_login(keycloak, browser, username, PASSWORD, challenge)
-        landed = browser.settle(
-            browser.submit(asked, "kc-otp-login-form", {"otp": totp(otp_secret)})
-        )
-    code = callback_code(landed)
-    assert code is not None, landed.text
-    exchanged = httpx.post(
-        keycloak.token_endpoint,
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": REDIRECT_URI,
-            "code_verifier": verifier,
-        },
-        auth=(WEB_CLIENT_ID, keycloak.web_client_secret),
-        timeout=_TIMEOUT,
-    )
-    assert exchanged.status_code == 200, exchanged.text
-    token = exchanged.json()["access_token"]
-    assert "manage-account" in jwt_claims(token)["resource_access"]["account"]["roles"]
+def test_account_api_rejects_the_web_token(keycloak: KeycloakRealm) -> None:
+    """ASVS 10.4.11 (Q87, item 14): the token holds no account role, so the account API
+    neither reads with it nor ends sessions or removes credentials."""
+    username, otp_secret = _name("narrowed"), new_otp_secret()
+    user_id = keycloak.make_user(username, PASSWORD, roles=(PATIENT_ROLE,), otp_secret=otp_secret)
+    token = _web_tokens(keycloak, username, PASSWORD, otp_secret)["access_token"]
 
     [otp] = [c for c in keycloak.admin.get_credentials(user_id) if c["type"] == "otp"]
     account = _account_console(keycloak)
@@ -1061,12 +1114,15 @@ def test_web_token_reaches_the_account_api(keycloak: KeycloakRealm) -> None:
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         timeout=_TIMEOUT,
     ) as api:
-        assert api.get(f"{account}sessions/devices").status_code == 200
+        read = api.get(f"{account}sessions/devices")
+        assert read.status_code == 401, read.text
         for path in ("credentials", "v1alpha1/credentials"):
-            refused = api.delete(f"{account}{path}/{otp['id']}")
-            assert refused.status_code == 403, refused.text
-        assert api.delete(f"{account}sessions", params={"current": "true"}).status_code == 204
-    assert keycloak.introspect(token)["active"] is False
+            removed = api.delete(f"{account}{path}/{otp['id']}")
+            assert removed.status_code == 401, removed.text
+        ended = api.delete(f"{account}sessions", params={"current": "true"})
+        assert ended.status_code == 401, ended.text
+    assert keycloak.introspect(token)["active"] is True
+    assert "otp" in {c["type"] for c in keycloak.admin.get_credentials(user_id)}
 
 
 def test_reauthentication_asks_an_otp_user_for_the_code(keycloak: KeycloakRealm) -> None:
