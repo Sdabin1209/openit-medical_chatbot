@@ -213,17 +213,18 @@ async def test_revoke_keeps_the_row_when_the_provider_fails() -> None:
     assert len(await setup.rows()) == 1
 
 
-async def test_cleanup_removes_orphans_both_ways() -> None:
+async def test_cleanup_removes_ownerless_rows_and_keeps_rowless_clients() -> None:
     setup = Setup()
     kept = await setup.service.issue(ALICE, "kept")
     ownerless = await setup.service.issue(BOB, "ownerless")
     setup.idp.delete_user(BOB)
     stray = await setup.idp.create_key_client(ALICE, "no row")
-    assert await setup.service.cleanup() == 2
+    assert await setup.service.cleanup() == 1
     assert [row.client_id for row in await setup.rows()] == [kept.client_id]
-    assert [client_id for client_id, _ in await setup.clients()] == [kept.client_id]
     assert ownerless.client_id not in [row.client_id for row in await setup.rows()]
-    assert stray.client_id not in [client_id for client_id, _ in await setup.clients()]
+    # A client without a row is kept: only `sweep` removes it (Q93).
+    clients = [client_id for client_id, _ in await setup.clients()]
+    assert sorted(clients) == sorted([kept.client_id, stray.client_id])
     assert await setup.service.cleanup() == 0
 
 
@@ -442,7 +443,7 @@ async def _assert_sweep_deletes_nothing(setup: Setup, caplog: pytest.LogCaptureF
     assert await setup.rows() == rows
     assert await setup.clients() == clients
     [record] = caplog.records
-    assert getattr(record, "error_kind", None) == "cleanup:no_known_client"
+    assert getattr(record, "error_kind", None) == "cleanup:rowless_clients"
     for private in (ALICE, BOB, *(client_id for client_id, _ in clients)):
         assert private not in record.getMessage()
 
@@ -479,16 +480,13 @@ async def test_cleanup_deletes_no_client_when_no_row_is_listed(
     await _assert_sweep_deletes_nothing(setup, caplog)
 
 
-async def test_cleanup_still_removes_a_stray_beside_a_known_key() -> None:
+async def test_cleanup_keeps_a_stray_beside_a_known_key_and_warns(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     setup = Setup()
-    kept = await setup.service.issue(ALICE, "kept")
-    stray = await setup.idp.create_key_client(ALICE, "no row")
-
-    assert await setup.service.cleanup() == 1
-
-    clients = [client_id for client_id, _ in await setup.clients()]
-    assert clients == [kept.client_id]
-    assert stray.client_id not in clients
+    await setup.service.issue(ALICE, "kept")
+    await setup.idp.create_key_client(ALICE, "no row")
+    await _assert_sweep_deletes_nothing(setup, caplog)
 
 
 async def test_revoke_all_removes_only_that_owners_keys() -> None:
@@ -546,11 +544,11 @@ async def test_cleanup_is_silent_when_the_provider_lists_no_key_clients(
     assert caplog.records == []
 
 
-async def test_cleanup_warns_when_rows_exist_but_the_provider_lists_no_key_clients(
+async def test_cleanup_keeps_rows_the_provider_does_not_list_and_stays_silent(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A database with keys against a provider that has none (the wrong realm, or a
-    # provider restored without its clients) is not a fresh install: say so, delete nothing.
+    # A database with keys against a provider that has none: no client is without a row,
+    # and no row's client is listed, so nothing is removed and there is nothing to warn of.
     setup = Setup()
     async with setup.factory() as uow:
         added = await uow.api_keys.add_if_under_limit(
@@ -565,4 +563,89 @@ async def test_cleanup_warns_when_rows_exist_but_the_provider_lists_no_key_clien
         )
         assert added
         await uow.commit()
-    await _assert_sweep_deletes_nothing(setup, caplog)
+    with caplog.at_level(logging.WARNING, logger="openit.application.api_keys"):
+        assert await setup.service.cleanup() == 0
+    assert len(await setup.rows()) == 1
+    assert caplog.records == []
+
+
+async def _rowless_setup() -> tuple[Setup, str, str]:
+    setup = Setup()
+    kept = await setup.service.issue(ALICE, "kept")
+    stray = await setup.idp.create_key_client(ALICE, "no row")
+    return setup, kept.client_id, stray.client_id
+
+
+async def test_sweep_lists_without_deleting() -> None:
+    setup, kept, stray = await _rowless_setup()
+    result = await setup.service.sweep(delete=False)
+    assert (result.listed, result.known) == (2, 1)
+    assert result.rowless == (stray,)
+    assert result.deleted == ()
+    assert len(await setup.clients()) == 2
+    assert kept not in result.rowless
+
+
+async def test_sweep_delete_removes_only_clients_without_a_row() -> None:
+    setup, kept, stray = await _rowless_setup()
+    result = await setup.service.sweep(delete=True)
+    assert result.deleted == (stray,)
+    assert [client_id for client_id, _ in await setup.clients()] == [kept]
+
+
+async def test_sweep_delete_refuses_when_the_database_knows_no_client() -> None:
+    setup = Setup()
+    await setup.idp.create_key_client(ALICE, "one")
+    result = await setup.service.sweep(delete=True)
+    assert result.refused
+    assert result.deleted == ()
+    assert len(await setup.clients()) == 1
+
+
+async def test_sweep_delete_spares_a_client_whose_row_arrives_during_the_settle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup, _, stray = await _rowless_setup()
+    uuid = next(u for c, u in await setup.clients() if c == stray)
+
+    async def late_row() -> None:
+        async with setup.factory() as uow:
+            await uow.api_keys.add_if_under_limit(
+                StoredApiKey(
+                    client_id=stray,
+                    client_uuid=uuid,
+                    owner_sub=ALICE,
+                    label="late",
+                    created_at=NOW,
+                ),
+                5,
+            )
+            await uow.commit()
+
+    async def settle(seconds: float) -> None:
+        await late_row()
+
+    monkeypatch.setattr(asyncio, "sleep", settle)
+    result = await setup.service.sweep(delete=True, settle_seconds=10)
+    assert result.deleted == ()
+    assert len(await setup.clients()) == 2
+
+
+async def test_sweep_does_not_hide_a_provider_failure() -> None:
+    setup, _, _ = await _rowless_setup()
+    setup.idp.unreachable = True
+    with pytest.raises(IdentityProviderError):
+        await setup.service.sweep(delete=False)
+
+
+async def test_sweep_delete_reports_a_provider_failure_part_way() -> None:
+    setup, _, stray = await _rowless_setup()
+
+    async def down(client_uuid: str) -> None:
+        raise IdentityProviderError("down")
+
+    setup.idp.delete_client = down  # type: ignore[method-assign]
+    result = await setup.service.sweep(delete=True)
+    assert result.failed
+    assert result.deleted == ()
+    assert stray in result.rowless

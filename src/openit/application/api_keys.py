@@ -51,6 +51,19 @@ class RevokedKeys(_Frozen):
         return self.remaining > 0
 
 
+class SweepResult(_Frozen):
+    """What `sweep` found: the provider's key clients, how many of them a row names, the
+    ones none does, and what was deleted. `refused`: deletion was asked for but the
+    database knows none of the clients. `failed`: the provider failed part-way."""
+
+    listed: int
+    known: int
+    rowless: tuple[str, ...]
+    deleted: tuple[str, ...] = ()
+    refused: bool = False
+    failed: bool = False
+
+
 class ApiKeyService:
     def __init__(
         self,
@@ -145,48 +158,78 @@ class ApiKeyService:
         return RevokedKeys(client_ids=tuple(done))
 
     async def cleanup(self) -> int:
-        """Remove rows whose owner is gone and key clients that have no row. Returns how
-        many items were removed. A failed owner check keeps every row; a failed delete
-        skips that item.
+        """Remove rows whose owner is gone, and their clients. Returns how many were
+        removed. A failed owner check keeps every row; a failed delete skips that row.
 
         A deleted key cannot be brought back, so nothing happens unless the provider
         first gives its client list: an admin API that answers 404 to everything would
         make every owner look gone. And when the owners cannot be trusted, the run ends
-        there, so the clients without a row stay too (ruling R28). Nor does anything
-        happen unless at least one row names a listed client: a database that knows
-        none of the keys proves nothing about them. A provider that lists no key clients
-        at all is the exception when the database has no key rows either: a fresh install
-        has nothing to protect, and no warning. Rows with no listed client keep the warning.
+        there (ruling R28).
 
-        Known limit: a partly restored older backup that still knows some of the keys
-        passes that test, and the newer clients it lacks then count as stray and go."""
+        Key clients that have no row are never deleted here: a database that is empty,
+        new, foreign or restored from an older backup cannot be told from a provider
+        with strays, and a deleted key cannot return. The run only warns
+        (`cleanup:rowless_clients`); the operator decides with `sweep` (user decision Q93)."""
         async with self._lock:
             listed = await self._key_clients()
             if listed is None:
                 return 0
-            if not listed and not await self._has_rows():
-                return 0  # a fresh install: nothing to protect or remove, and no warning
-            listed_ids = {client_id for client_id, _ in listed}
-            if not await self._knows_a_client(listed_ids):
-                _log.warning(
-                    "api key cleanup removed nothing",
-                    extra={"error_kind": "cleanup:no_known_client"},
-                )
-                return 0
-            removed = await self._remove_ownerless_rows(listed_ids)
+            removed = await self._remove_ownerless_rows({client_id for client_id, _ in listed})
             if removed is None:
                 return 0
-            return removed + await self._remove_rowless_clients()
+            rowless = await self._rowless_clients(listed_now=await self._key_clients())
+            if rowless:
+                _log.warning(
+                    "api key cleanup found key clients without a row and kept them",
+                    extra={"error_kind": "cleanup:rowless_clients"},
+                )
+            return removed
 
-    async def _knows_a_client(self, listed: set[str]) -> bool:
-        """Whether any row names a client the provider lists. An empty, new, foreign or
-        half-restored database knows none, and then every client would look stray."""
-        async with self._uow_factory() as uow:
-            return any(row.client_id in listed for row in await uow.api_keys.all())
+    async def sweep(self, *, delete: bool, settle_seconds: float = 0) -> SweepResult:
+        """List the key clients that no row names, or with `delete` remove them.
 
-    async def _has_rows(self) -> bool:
+        `IdentityProviderError` and database errors propagate: a failure is not "nothing
+        to do". Deleting is refused when the database knows none of the provider's key
+        clients. It then waits `settle_seconds` and reads the rows again, so a key being
+        issued in the app (client first, row after) is not lost; only clients still
+        without a row are deleted. The command is a separate process, so it does not
+        hold the app's lock."""
         async with self._uow_factory() as uow:
-            return bool(await uow.api_keys.all())
+            rows = await uow.api_keys.all()
+        listed = await self._idp.list_key_clients()
+        known = {row.client_id for row in rows}
+        rowless = [client for client in listed if client[0] not in known]
+        result = SweepResult(
+            listed=len(listed),
+            known=len(listed) - len(rowless),
+            rowless=tuple(client_id for client_id, _ in rowless),
+        )
+        if not delete or not rowless:
+            return result
+        if result.known == 0:
+            return result.model_copy(update={"refused": True})
+        await asyncio.sleep(settle_seconds)
+        async with self._uow_factory() as uow:
+            known = {row.client_id for row in await uow.api_keys.all()}
+        deleted: builtins.list[str] = []
+        for client_id, client_uuid in rowless:
+            if client_id in known:
+                continue
+            try:
+                await self._idp.delete_client(client_uuid)
+            except IdentityProviderError:
+                return result.model_copy(update={"deleted": tuple(deleted), "failed": True})
+            deleted.append(client_id)
+        return result.model_copy(update={"deleted": tuple(deleted)})
+
+    async def _rowless_clients(
+        self, *, listed_now: builtins.list[tuple[str, str]] | None
+    ) -> builtins.list[tuple[str, str]]:
+        if not listed_now:
+            return []
+        async with self._uow_factory() as uow:
+            known = {key.client_id for key in await uow.api_keys.all()}
+        return [client for client in listed_now if client[0] not in known]
 
     async def _key_clients(self) -> builtins.list[tuple[str, str]] | None:
         """The provider's key clients, or None when it does not give them."""
@@ -236,24 +279,6 @@ class ApiKeyService:
                 removed += 1
             except IdentityProviderError as error:
                 _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
-        return removed
-
-    async def _remove_rowless_clients(self) -> int:
-        """Delete the key clients that no row names, from a fresh list."""
-        clients = await self._key_clients()
-        if clients is None:
-            return 0
-        async with self._uow_factory() as uow:
-            known = {key.client_id for key in await uow.api_keys.all()}
-        removed = 0
-        for client_id, client_uuid in clients:
-            if client_id in known:
-                continue
-            try:
-                await self._idp.delete_client(client_uuid)
-                removed += 1
-            except IdentityProviderError as error:
-                _log.warning("api key cleanup skipped a client: %s", type(error).__name__)
         return removed
 
     async def _compensate(self, client_uuid: str) -> None:
