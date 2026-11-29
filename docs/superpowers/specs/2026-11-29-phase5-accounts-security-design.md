@@ -361,3 +361,10 @@
    - API 키는 비밀번호를 바꿔도 남고, 회수나 비활성화는 키를 잠시 막을 뿐이다. 그래서 계정 사고 대응에 한 단계를 넣는다.
    - 명령은 `openit-admin keys revoke --owner <Keycloak 사용자 ID>`다. 종료 코드는 0 폐기, 1 키 없음, 2 설정 오류, 3 인증 서버 실패다.
    - 순서는 `patient` 역할 빼기, 폐기, 비밀번호 재설정, 다시 승인이다. 명령은 앱과 다른 프로세스라 앱의 잠금을 공유하지 않는다. 순서는 절차에 적고 명령이 강제하지 않는다(ADR 0010 남은 위험 4).
+5. **ASVS 예외와 남은 위험 20건을 항목별로 정했다 [U Q87, 2026-11-29].** 근거와 대안은 `docs/research/asvs-exception-options.md`, 항목별 결정은 점검표의 "사용자 결정"이다. 위 장(§4, §12, §15.14, §15.18, §15.21~§15.23, 판정 R5·R25)과 어긋나면 이 항목을 따른다.
+   - **14:** `openit-web`은 `fullScopeAllowed`가 거짓이고 realm 역할 `patient`만 `scopeMappings`로 연결한다. realm 파일 가져오기로 됨을 26.8.2에서 확인했다. 10.4.11은 충족이다(R25를 뒤집음).
+   - **16:** `security-admin-console`은 쿠키 단계가 없는 전용 흐름 `openit admin console`에 고정 id로 묶는다. OTP 규칙은 `openit browser`와 같다. 환자의 흐름은 그대로다. 관리자는 새 전용 계정으로 만든다(7단계 운영 절차).
+   - **6:** `revokeRefreshToken` 참, 재사용 0(R5를 뒤집음). 앱은 세션 ID 해시마다 잠금을 걸어 한 번만 갱신한다(ADR 0011).
+   - **20:** 로그인 `auth_time`의 시계 오차는 5초다.
+   - **18:** 7단계의 프록시는 Caddy 대신 nginx의 `limit_req`를 쓴다. Traefik 등이 필요한 기능을 모두 하면서 결합성이 더 좋으면 그것을 쓴다(`docs/research/reverse-proxy-choice.md`).
+   - **그 밖:** 1~5, 7~13, 17, 19는 받아들였고, 따라오는 일(설치 문서, 안내 문구, vLLM `--api-key`, 로그 설정 자리, 비밀값 관리, 사고 대응)은 6·7단계의 carryover에 있다. 15는 Q86이다.
