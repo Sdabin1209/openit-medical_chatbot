@@ -129,7 +129,7 @@
 | 후보 | 실행 중 `<style>`·스타일 속성 | 판단 |
 |---|---|---|
 | 네이티브 요소 + 직접 쓴 CSS | 없음 | 버튼·입력·라디오·체크박스·`<details>`·`<dialog>`는 네이티브 의미를 그대로 쓴다 |
-| React Aria Components 1.22.1 | `<style>` 주입 흔적 없음 [실측: 배포 파일 grep으로 `createElement("style")`, `insertRule`, `<style` 검색, 0건]. 스타일은 기본 제공 안 함, 상태는 `data-*` 속성으로 노출, `className`·`style` prop을 받음 [문서] <https://react-aria.adobe.com/styling>. CSP를 다루는 문서는 못 찾음 | 필요할 때 쓸 후보 1순위. 접근성 동작(키보드, 포커스 관리, 읽기 도구 알림)을 맡음 |
+| React Aria Components 1.22.1 | **(6단계에서 바로잡음: `<style>`을 넣는다.** 누를 수 있는 요소의 규칙과 덮개의 스크롤 잠금이 실행 중에 `<style>`을 만들어 CSP가 거절한다. 처음의 grep 0건은 이것을 놓쳤다. 대응은 ADR 0013.) 스타일은 기본 제공 안 함, 상태는 `data-*` 속성으로 노출, `className`·`style` prop을 받음 [문서] <https://react-aria.adobe.com/styling>. CSP를 다루는 문서는 못 찾음 | 필요할 때 쓸 후보 1순위. 접근성 동작(키보드, 포커스 관리, 읽기 도구 알림)을 맡음 |
 | Radix Primitives(`@radix-ui/react-tabs` 1.2.1 등) | `<style>` 주입 흔적 없음 [실측: 같은 grep 0건]. 스타일 없음 [문서] <https://www.radix-ui.com/primitives/docs/overview/introduction> | 대안. 통합 패키지 `radix-ui` 또는 개별 패키지(개별이면 함께 올려야 함) |
 | shadcn/ui | CLI가 컴포넌트 소스를 프로젝트에 복사. 수동 설치는 Tailwind를 요구 [문서] <https://ui.shadcn.com/docs/installation/vite> | Tailwind + Radix + 복사된 소스를 같이 얹게 되어 "큰 도구 하나" 원칙과 맞지 않고, 복사본을 우리가 유지해야 한다. 제외 |
 | MUI 9.6.0 | Emotion이 `<style>` 태그를 주입하고 태그마다 nonce가 필요하다. 일부 컴포넌트가 동적 값에 인라인 `style` 속성을 쓰므로 `style-src-attr 'unsafe-inline'`도 안내한다 [문서] <https://mui.com/material-ui/guides/content-security-policy/>. 이 서비스의 정적 파일 서빙은 요청마다 nonce를 만들 수 없다 | 제외 |
@@ -236,7 +236,7 @@ COPY --from=web /web/dist /app/static
 | 빌드·개발 서버 | vite 8.4.0 + @vitejs/plugin-react 6.3.0 | 인라인 스크립트 0개, 세 엔진에서 엄격 CSP 통과 [실측] |
 | 라우터·데이터 | react-router 8.5.3, 데이터 모드(`createBrowserRouter`) | 라우팅·loader·action·대기 상태를 하나로 덮고 서버 상태 라이브러리가 필요 없음 |
 | 언어 | typescript 6.0.3 | typescript-eslint(`<6.1`)와 openapi-typescript 범위 때문. 7.0.2는 보류 |
-| 컴포넌트 | 네이티브 요소 + 직접 쓴 CSS, 복합 위젯이 필요하면 react-aria-components 1.22.1 | `<style>` 주입 없음, 접근성 동작을 맡음 |
+| 컴포넌트 | 네이티브 요소 + 직접 쓴 CSS, 복합 위젯이 필요하면 react-aria-components 1.22.1 | `<style>`을 넣으므로 예외 처리가 필요(6단계에서 바로잡음, ADR 0013), 접근성 동작을 맡음 |
 | SSE | fetch + eventsource-parser 4.1.3 | 줄 규칙 분할을 직접 쓰지 않음 |
 | 타입 | openapi-typescript 7.13.0 (`overrides`로 peer 해결) | FastAPI 스키마에서 타입 생성 |
 | 단위·컴포넌트 시험 | vitest 5.1.2 + jsdom 31.0.1 + @testing-library/react 16.3.3 + user-event 14.6.13 + axe-core 4.14.1 | Vite 설정 공유. 대비 검사는 jsdom에서 불가 |

@@ -2,7 +2,7 @@
 
 웹 화면은 `web/`의 React 앱(Vite, React Router 데이터 모드)이고, FastAPI가 빌드 결과(`web/dist`, 설정 `OPENIT_WEB_DIR`)를 API와 같은 출처에서 서빙한다(사용자 결정 Q89, 2026-11-29). [ADR 0002](0002-server-rendered-web.md)의 서버 렌더링과 htmx를 대신한다. ADR 0002의 둘째 결정은 그대로다: **OIDC 토큰은 서버만 가진다**(ASVS 10.1.1). 브라우저는 `__Host-` 세션 쿠키(`HttpOnly`)와 그 세션의 CSRF 토큰만 쓰고([ADR 0011](0011-credentials-per-route.md)), 토큰을 받는 경로는 없다. 화면이 부르는 것은 `/account`, `/auth` 아래의 웹 경로이고, 턴의 SSE는 `fetch`로 읽는다([ADR 0008](0008-turns-stream-over-post-sse.md)).
 
-대가는 Node 빌드 단계와 npm 의존성이다. 운영 이미지에는 Node가 없다(7단계의 다단계 빌드가 결과만 넣는다). 판은 `package-lock.json`과 `--ignore-scripts`, `npm audit`으로 고정하고 살핀다.
+대가는 Node 빌드 단계와 npm 의존성이다. 운영 이미지에는 Node가 없다(7단계의 다단계 빌드가 결과만 넣는다). 판은 `package-lock.json`으로 고정하고 설치는 `npm ci --ignore-scripts`로 한다. 취약점을 살피는 `npm audit` 단계는 아직 없다(7단계 몫).
 
 보안 머리글은 앱이 모든 응답에 붙인다: `script-src 'self'; style-src 'self'`를 포함한 CSP. 그래서 인라인 스크립트나 `<style>`을 만드는 도구는 쓰지 않는다.
 

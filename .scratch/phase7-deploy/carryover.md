@@ -25,13 +25,19 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
 - No response buffering for `text/event-stream`, and forward client disconnects to the app.
 - A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
-- HSTS (one year, subdomains). Since phase 6 the app sends `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response of its own (`interfaces/api/security_headers.py`), so **nginx adds no second CSP** (two policies both apply, and a stricter or looser copy drifts) and does not repeat the other two on the app host. Still open for the proxy: `sandbox` or a `Sec-Fetch-*` rule for API responses (3.2.1), and what Keycloak's host needs beyond Keycloak's own headers (3.4.x).
+- **Which layer sends which security header** (phase 6):
+  - The app sends `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response of its own (`interfaces/api/security_headers.py`). nginx adds none of the three on the app host: a second CSP applies beside the first and drifts from it.
+  - nginx sends HSTS (one year, subdomains) on both hosts. Keycloak already sends one; check that a response carries it once.
+  - CSP `sandbox` for API responses (3.2.1) is not there yet. If phase 7 uses it, add the directive to the **app's** policy for the JSON and SSE routes, not in nginx. A `Sec-Fetch-*` rule instead would be a request check and may live in nginx.
+  - Keycloak's host: Keycloak sends its own headers, from the realm's `browserSecurityHeaders`. nginx adds no CSP there either (see "Keycloak" below, 3.4.3).
 - **Keep the app's caching:** `/assets/*` (content-hashed names) answers `public, max-age=31536000, immutable`; everything else `no-store`. The proxy passes both through, overrides neither, and keeps no response cache of its own.
 - Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.
 - TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x). nginx: name `ssl_protocols` and `ssl_ciphers`.
 
 ## Web screens (phase 6)
 
+- **Open a questionnaire in a real Firefox** before release (start one, answer a few items, look at the form). Playwright's Firefox segfaults under axe on that screen; it never did without axe, but no real Firefox release has been tried.
+- **Session limits reach the page:** `/account/session` gives the idle limit and the time left from `OPENIT_SESSION_IDLE_MINUTES` and `OPENIT_SESSION_MAX_HOURS`, and the page clears itself by them (ASVS 14.3.1). Changing them needs no web change.
 - **`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.
 - **Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.
 - **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1).
@@ -71,6 +77,7 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
 - **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
 - **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):
+  - **A stricter CSP on Keycloak's screens (3.4.3, moved from phase 6).** Measured 2026-11-29 on 26.8.2 with the realm file: the login, registration, wrong-password, account console and error pages all send `Content-Security-Policy: frame-src 'self'; frame-ancestors 'self'; object-src 'none';` (with `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS one year with subdomains). There is no `base-uri`, `default-src` or `script-src`, and the pages carry 3 to 7 inline scripts, an import map among them; none has a `<base>` element. Set `browserSecurityHeaders.contentSecurityPolicy` in the realm file: at least `base-uri 'none'` and `object-src 'none'`, and a script restriction if the 26.8.2 themes work under one. Inline scripts rule out a bare `script-src 'self'`; find out whether Keycloak can send nonces or whether hashes hold, and if neither works, ask the user about an exception. Check every screen in a browser (login, registration, OTP setup, account console) for CSP refusals, and test the headers.
   - An event retention (`eventsExpiration`); events, with usernames and IP addresses, grow without limit today.
   - Consider `sslRequired: all` behind the proxy.
   - Phase 5 already set `max_auth_age=0`, turned recovery codes and the `account` client's flow off, made the RSA keys 3072 and narrowed `openit-web`. The file now names `requiredActions` and the key providers, and naming any replaces all of Keycloak's defaults: after a Keycloak upgrade, add new default required actions to the file.
@@ -130,6 +137,6 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 
 ## ASVS rows owned by phase 7
 
-2.4.1, 3.2.1, 3.4.1, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
+2.4.1, 3.2.1, 3.4.1, 3.4.3, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
 
 Exceptions with a deployment part: 12.3.1 (TLS for the weights download), 12.3.3, 13.3.1.

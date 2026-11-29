@@ -9,7 +9,7 @@
 
 ## 자동 검사 (`tests/browser/test_web_flow.py`, 통합)
 
-환자 한 사람의 전체 이용(가입, 로그인, 승인 대기, 문진, 실패한 턴, 결과, 삭제, API 키, 로그인 만료, 로그아웃)을 Chromium, Firefox, WebKit, iPhone 13 크기 Chromium, 320px 폭 Chromium에서 돌리며 화면마다 다음을 본다.
+환자 한 사람의 전체 이용(가입, 로그인, 승인 대기, 문진, 실패한 턴, 거듭 실패해 중단된 문진, 결과, 삭제, API 키, 로그인 만료, 확인 못 한 로그아웃, 로그아웃)을 Chromium, Firefox, WebKit, iPhone 13 크기 Chromium, 320px 폭 Chromium에서 돌리며 거치는 화면마다 다음을 본다. 30분 비활동으로 지워진 화면은 따로 세 브라우저에서 본다. 아래의 "모든 화면"은 이 시험이 거치는 화면이다. 거치지 않는 것: 불러오는 중과 불러오기 실패, 로그인 서비스 불통, 없는 주소, 끝남·닫힘 문진(중단과 같은 자리에 문구만 다름), 턴의 "대기 중".
 
 | 검사 | 결과 |
 |---|---|
@@ -31,9 +31,9 @@
 
 ## 1. 키보드만으로 모든 일 (2.1.1, 2.1.2)
 
-- **확인:** `test_everything_works_with_the_keyboard_alone`(세 브라우저와 320px)이 Tab, Enter, Escape, 화살표만으로 로그인, 문진 시작, 말 적고 보내기, 문진표 칸으로 가기(좁은 화면은 탭 전환), 삭제 확인 대화 상자(Escape로 닫으면 연 단추로 돌아감), 키 발급·닫기·폐기, 로그아웃을 마친다. 키보드 함정은 없었다. WebKit은 Safari처럼 Tab이 링크를 건너뛰므로 Option+Tab을 썼다.
+- **확인:** `test_everything_works_with_the_keyboard_alone`(세 브라우저와 320px)이 Tab, Enter, Escape, 화살표만으로 로그인, 문진 시작, 말 적고 보내기, 문진표 칸으로 가기(좁은 화면은 탭 전환), 삭제 확인 대화 상자(Escape로 닫으면 연 단추로 돌아감), 키 발급·닫기·폐기, 로그아웃을 마친다. 화면 사이는 머리의 메뉴 링크로 옮긴다(주소를 직접 여는 것은 처음 한 번뿐). 320px에서는 좌우로 넘치는 질병 표 칸까지 Tab으로 가서 화살표로 끝까지 넘긴다. 키보드 함정은 없었다. WebKit은 Safari처럼 Tab이 링크를 건너뛰므로 Option+Tab을 썼다.
 - **확인:** 좌우로 넘쳐 스크롤하는 문진표 표는 그때만 탭 순서에 들고 이름이 있다(`web/src/questionnaire/QuestionnaireForm.layout.test.tsx`, axe `scrollable-region-focusable`).
-- **사람 확인 필요:** 실제 Safari(전체 키보드 접근 설정 켬·끔). Keycloak 가입 화면과 계정 콘솔(OTP 설정)을 키보드만으로. 채팅 기록 칸을 화살표로 읽어 올라가기.
+- **사람 확인 필요:** 실제 Firefox에서 문진표를 열어 보기(문진을 시작해 몇 문항 답하고 문진표를 본다. Playwright의 Firefox가 axe 아래에서 죽는 화면이다). 실제 Safari(전체 키보드 접근 설정 켬·끔). Keycloak 가입 화면과 계정 콘솔(OTP 설정)을 키보드만으로. 채팅 기록 칸을 화살표로 읽어 올라가기.
 
 ## 2. 포커스 순서와 표시 (2.4.3, 2.4.7, 2.4.11)
 
