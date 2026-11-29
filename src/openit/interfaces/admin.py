@@ -22,7 +22,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.clock import SystemClock
 from openit.adapters.db.migrate import upgrade_to_head
@@ -147,24 +147,30 @@ def _identity_provider(settings: KeycloakSettings) -> KeycloakIdentityProvider:
 
 
 async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
-    engine = create_async_engine(settings.database_url)
     idp = _identity_provider(settings)
+    engine: AsyncEngine | None = None
     try:
+        engine = create_async_engine(settings.database_url)
         service = ApiKeyService(sql_uow_factory(engine), idp, SystemClock())
-        result = await service.revoke_all(PatientId(args.owner))
+        try:
+            result = await service.revoke_all(PatientId(args.owner))
+        except Exception as error:  # a database outage must not look like "no keys"
+            print(f"key revocation failed: {type(error).__name__}", file=sys.stderr)
+            return EXIT_IDENTITY
         for client_id in result.client_ids:
             print(f"revoked {client_id}")
         if result.failed:
             print(f"identity server failed; {result.remaining} key(s) remain", file=sys.stderr)
             return EXIT_IDENTITY
         if not result.client_ids:
-            print("no API keys for this owner", file=sys.stderr)
+            print(f"no API keys for owner ID {args.owner}", file=sys.stderr)
             return EXIT_NOT_FOUND
         print(f"revoked {len(result.client_ids)} key(s)")
         return EXIT_OK
     finally:
         await idp.close()
-        await engine.dispose()
+        if engine is not None:
+            await engine.dispose()
 
 
 async def _run(args: argparse.Namespace, settings: DatabaseSettings) -> int:
@@ -185,6 +191,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             and (args.id is None) == (args.session is None)
         ):
             parser.error("delete takes either an ID or --session, not both or neither")
+        if args.group == "keys":
+            args.owner = args.owner.strip()
+            if not args.owner:
+                parser.error("--owner must not be empty")
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else EXIT_USAGE
     try:

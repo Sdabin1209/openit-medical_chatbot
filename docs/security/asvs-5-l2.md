@@ -544,6 +544,7 @@ password grant(`directAccessGrantsEnabled`)는 realm 파일의 어느 client에�
 | `/healthz`, `/readyz` | 누구나. `/readyz`는 7단계에서 밖에서 막는다 | 상태만 |
 | 승인·회수·잠금 해제·임시 비밀번호 | 관리자(Keycloak 관리 화면). 결과는 보지 못하고 대리 로그인이 없다 | 계정만 |
 | 모델 오류 기록 조회·삭제 | 운영자(`openit-admin`, 서버 접근) | 전체 |
+| 한 환자의 API 키 모두 폐기(`openit-admin keys revoke`, Q86) | 운영자(서버 접근) | 한 환자 |
 
 칸 단위 규칙(쓰기는 요청 모델의 칸, 읽기는 응답 모델의 칸뿐이다):
 - 쓰기: 턴의 `utterance`, API 키의 `label`. 문진 상태, 소유자, 저장 값은 환자가 직접 쓰지 못한다.
