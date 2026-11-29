@@ -115,7 +115,8 @@ class ApiKeyService:
 
     async def cleanup(self) -> int:
         """Remove rows whose owner is gone and key clients that have no row. Returns how
-        many items were removed; an item the provider fails on is skipped.
+        many items were removed. A failed owner check keeps every row; a failed delete
+        skips that item.
 
         A deleted key cannot be brought back, so nothing happens unless the provider
         first gives its client list: an admin API that answers 404 to everything would
@@ -136,23 +137,31 @@ class ApiKeyService:
 
     async def _remove_ownerless_rows(self) -> int:
         """Delete the rows, and their clients, whose owner the provider no longer has.
-        When that is every one of several rows, none goes: all patients being deleted at
-        once is less likely than the provider answering wrongly."""
+
+        No row goes when any owner cannot be checked, since a provider that fails for
+        one may answer wrongly for others, nor when every one of several owners is
+        missing: all patients being deleted at once is less likely than that
+        (ruling R20)."""
         async with self._uow_factory() as uow:
             rows = await uow.api_keys.all()
-        ownerless: builtins.list[StoredApiKey] = []
-        for row in rows:
-            try:
-                if await self._idp.user_status(row.owner_sub) is None:
-                    ownerless.append(row)
-            except IdentityProviderError as error:
-                _log.warning("api key cleanup skipped a row: %s", type(error).__name__)
-        if len(rows) > 1 and len(ownerless) == len(rows):
+        owners = dict.fromkeys(row.owner_sub for row in rows)
+        missing: set[str] = set()
+        try:
+            for owner in owners:
+                if await self._idp.user_status(owner) is None:
+                    missing.add(owner)
+        except IdentityProviderError:
+            _log.warning(
+                "api key cleanup kept every row", extra={"error_kind": "cleanup:idp_unavailable"}
+            )
+            return 0
+        if len(owners) > 1 and len(missing) == len(owners):
             _log.warning(
                 "api key cleanup kept every row",
                 extra={"error_kind": "cleanup:all_owners_missing"},
             )
             return 0
+        ownerless = [row for row in rows if row.owner_sub in missing]
         removed = 0
         for row in ownerless:
             try:
