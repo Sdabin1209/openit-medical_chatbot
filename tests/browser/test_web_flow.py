@@ -226,6 +226,10 @@ class Watch:
         if wider > 0:
             self.found.append(f"{name}: the page is {wider} px wider than the window")
         if page.url.startswith(self.base_url):
+            # Each app screen names the tab after itself (WCAG 2.4.2).
+            title = await page.title()
+            if not title.endswith(" - 문진"):
+                self.found.append(f"{name}: the title {title!r} does not name the screen")
             # The app's screens keep nothing in the browser that a script can read: no
             # storage, no database, and the session cookie is HttpOnly (ASVS 14.3.3, 10.1.1).
             kept = await page.evaluate(

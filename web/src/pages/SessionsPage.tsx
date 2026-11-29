@@ -5,6 +5,7 @@ import type { SessionSummary } from "../api/types";
 import { useSession } from "../auth";
 import { NewSessionButton } from "../chat/NewSessionButton";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { PageTitle } from "../PageTitle";
 import { STATUS_TEXT } from "../sessionStatus";
 import { kst } from "../time";
 import "./pages.css";
@@ -60,6 +61,7 @@ export function SessionsPage() {
 
   return (
     <>
+      <PageTitle name="문진 목록" />
       <h1 ref={heading} tabIndex={-1}>
         문진 목록
       </h1>

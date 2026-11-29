@@ -4,6 +4,7 @@ import { ChatPanel } from "../chat/ChatPanel";
 import { FormPanel } from "../chat/FormPanel";
 import { SessionTabs } from "../chat/SessionTabs";
 import { useConversation } from "../chat/useConversation";
+import { PageTitle } from "../PageTitle";
 import { useMediaQuery } from "../useMediaQuery";
 
 /** From this width the conversation and the form stand side by side (Q88); chat.css agrees. */
@@ -21,10 +22,19 @@ function Session({ sessionId }: { sessionId: string }) {
   const talk = useConversation(sessionId, csrf);
   const wide = useMediaQuery(SIDE_BY_SIDE);
 
-  if (talk.phase === "loading") return <p role="status">불러오는 중입니다.</p>;
+  const title = <PageTitle name="문진 대화" />;
+  if (talk.phase === "loading") {
+    return (
+      <>
+        {title}
+        <p role="status">불러오는 중입니다.</p>
+      </>
+    );
+  }
   if (talk.phase === "failed") {
     return (
       <>
+        {title}
         <p role="alert">문진을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>
         <Link to="/">문진 목록으로</Link>
       </>
@@ -34,6 +44,7 @@ function Session({ sessionId }: { sessionId: string }) {
   const form = (visible: boolean) => <FormPanel talk={talk} visible={visible} />;
   return (
     <div className="session">
+      {title}
       <h1 className="visually-hidden">문진</h1>
       {wide ? (
         <div className="session-columns">

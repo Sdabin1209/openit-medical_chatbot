@@ -16,6 +16,7 @@
 | axe `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` (앱 화면) | 위반 0. Firefox는 아래 제한 |
 | 창보다 넓은 페이지(가로 스크롤) | 없음 |
 | CSP가 거절한 것 | 없음 |
+| 화면마다 제목(`<title>`, 2.4.2)이 그 화면을 가리킴(앱 화면) | `화면 이름 - 문진` |
 | 브라우저 저장소(local, session, IndexedDB), 스크립트가 읽는 쿠키(앱 화면) | 비어 있음 |
 
 **Firefox의 제한:** Playwright의 Firefox는 문진 화면에서 axe 전체 규칙을 돌리면 자주 죽는다(segfault, libxul의 같은 명령). 같은 이용을 axe 없이 하면 죽지 않았다. 그래서 Firefox는 첫 대화 전의 화면(로그인, Keycloak 로그인·가입, 승인 대기, 빈 목록)에서만 전체 규칙을 돌리고, 그 뒤 화면은 대비(`color-contrast`)만 본다. 나머지 규칙은 Chromium과 WebKit이 모든 화면에서 본다.
@@ -64,6 +65,7 @@
 
 ## 7. 그 밖
 
+- **확인:** 화면마다 탭 제목이 다르다(2.4.2, `web/src/titles.test.tsx`). 앱 화면의 제목이 `index.html`의 `문진`에 머물면 브라우저 시험이 실패한다.
 - **확인:** 글자 대비(1.4.3)는 axe가 세 브라우저의 모든 화면에서 본다. 문서 언어는 `ko`다(앱과 Keycloak 화면).
 - **확인:** 한글 조합 중의 Enter는 보내지 않는다(`web/src/chat/Composer.test.tsx::test_composing_enter_does_not_send`). 흉내 낸 사건이다.
 - **사람 확인 필요:** 실제 한글 입력기(Safari, Android 키보드)의 Enter. 테두리·표시의 비글자 대비(1.4.11). 선택(☑)과 바뀐 칸 표시가 색 없이도 구별되는지. Windows 고대비 모드.

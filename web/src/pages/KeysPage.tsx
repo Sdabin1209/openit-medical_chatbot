@@ -4,6 +4,7 @@ import { ApiProblem, api } from "../api/client";
 import type { ApiKeyView, IssuedKey } from "../api/types";
 import { useSession } from "../auth";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { PageTitle } from "../PageTitle";
 import { kst } from "../time";
 import "./pages.css";
 
@@ -144,6 +145,7 @@ export function KeysPage() {
 
   return (
     <>
+      <PageTitle name="API 키" />
       <h1>API 키</h1>
       <p>
         비밀번호를 바꿔도 만들어 둔 키는 그대로 남습니다. 키가 새어 나갔다면 아래에서 폐기하세요.

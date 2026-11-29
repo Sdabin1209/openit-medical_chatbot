@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
 import type { QuestionnairePage } from "../api/types";
+import { PageTitle } from "../PageTitle";
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
 import { STATUS_TEXT } from "../sessionStatus";
 
@@ -24,10 +25,19 @@ export function FormPage() {
     };
   }, [sessionId]);
 
-  if (state.kind === "loading") return <p role="status">불러오는 중입니다.</p>;
+  const title = <PageTitle name="문진표" />;
+  if (state.kind === "loading") {
+    return (
+      <>
+        {title}
+        <p role="status">불러오는 중입니다.</p>
+      </>
+    );
+  }
   if (state.kind === "failed") {
     return (
       <>
+        {title}
         <p role="alert">문진표를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>
         <Link to="/">문진 목록으로</Link>
       </>
@@ -35,6 +45,7 @@ export function FormPage() {
   }
   return (
     <>
+      {title}
       <h1>문진표</h1>
       <p>
         상태: <strong>{STATUS_TEXT[state.page.status]}</strong>

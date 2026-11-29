@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { endLogin } from "../logout";
 import { replaceLocation } from "../navigate";
+import { PageTitle } from "../PageTitle";
 
 interface Props {
   /** The token of the login to end, or null when it could not be read. */
@@ -27,6 +28,7 @@ export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
 
   return (
     <main className="page page--narrow">
+      <PageTitle name="로그아웃을 확인하지 못함" />
       <h1>로그아웃을 확인하지 못했습니다</h1>
       <p role="alert">
         화면의 내용은 지웠습니다. 다만 서버에서 로그아웃되었는지 확인하지 못했습니다.{" "}
