@@ -3,6 +3,11 @@
 # Everything publishes on the loopback only, so the server's public address leads
 # nowhere; the real vLLM images stay, and the two model servers are reachable from the
 # host for the real-model test (OPENIT_VLLM_A_URL, OPENIT_VLLM_B_URL).
+#
+# Docker publishes no port for a container whose networks are all `internal: true`, and
+# the model servers are on `internal` only. `model-test` is a second network, not
+# internal, that exists only so the host-side real-model test can reach them; the servers
+# stay offline (HF_HUB_OFFLINE=1), and `internal` is kept so the app reaches them by name.
 
 services:
   proxy:
@@ -13,6 +18,11 @@ services:
   vllm-a:
     ports:
       - "127.0.0.1:8001:8000"
+    networks: [internal, model-test]
   vllm-b:
     ports:
       - "127.0.0.1:8002:8000"
+    networks: [internal, model-test]
+
+networks:
+  model-test:

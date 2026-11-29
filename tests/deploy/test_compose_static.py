@@ -19,6 +19,7 @@ from tests.deploy.compose_support import (
     ENV_EXAMPLE,
     REQUIRED,
     ROOT,
+    TEST_OVERRIDE,
     bundle,
     clean_environment,
 )
@@ -101,13 +102,13 @@ def _require_compose_cli() -> None:
         pytest.skip(f"the docker compose plugin is not available: {probe.stderr.strip()}")
 
 
-def _gpu_model(tmp_path: Path) -> dict[str, Any]:
-    """compose.yaml with the GPU override, as the operator on the GPU server runs it."""
+def _merged(tmp_path: Path, override: Path) -> dict[str, Any]:
+    """compose.yaml with `override` over it, rendered by `docker compose config`."""
     _require_compose_cli()
     install = bundle(tmp_path)
     command = ["docker", "compose", "--project-name", install.project]
     command += ["--env-file", str(install.env_file)]
-    for file in (COMPOSE_FILE, GPU_OVERRIDE):
+    for file in (COMPOSE_FILE, override):
         command += ["--file", str(file)]
     result = subprocess.run(
         [*command, "config", "--format", "json"],
@@ -120,6 +121,11 @@ def _gpu_model(tmp_path: Path) -> dict[str, Any]:
     assert result.returncode == 0, result.stderr
     model: dict[str, Any] = json.loads(result.stdout)
     return model
+
+
+def _gpu_model(tmp_path: Path) -> dict[str, Any]:
+    """compose.yaml with the GPU override, as the operator on the GPU server runs it."""
+    return _merged(tmp_path, GPU_OVERRIDE)
 
 
 def test_the_gpu_override_publishes_on_the_loopback_only(tmp_path: Path) -> None:
@@ -148,3 +154,17 @@ def test_the_gpu_override_keeps_the_real_model_servers(tmp_path: Path) -> None:
 
     for name in ("vllm-a", "vllm-b"):
         assert services[name]["image"] == real[1]
+
+
+@pytest.mark.parametrize("override", [GPU_OVERRIDE, TEST_OVERRIDE], ids=["gpu", "fake-models"])
+def test_every_service_that_publishes_is_on_a_network_that_is_not_internal(
+    tmp_path: Path, override: Path
+) -> None:
+    """Docker publishes nothing for a container whose networks are all `internal: true`."""
+    model = _merged(tmp_path, override)
+    internal = {name for name, net in model.get("networks", {}).items() if net.get("internal")}
+
+    for name, service in model["services"].items():
+        if service.get("ports"):
+            attached = set(service.get("networks", {}))
+            assert attached - internal, f"{name} publishes ports but only has internal networks"
