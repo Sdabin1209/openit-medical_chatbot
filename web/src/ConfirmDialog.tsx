@@ -26,11 +26,15 @@ export function ConfirmDialog({ title, confirmLabel, busy, onConfirm, onCancel, 
     cancel.current = onCancel;
   });
 
-  // A modal makes the page behind it inert, the expiry warning's button too: the question gives way
-  // to it, unless work it started is still running.
+  // A modal makes the page behind it inert, the expiry warning's button too: a question that was open
+  // when that warning appeared gives way to it, unless work it started is still running. One asked
+  // afterwards stays (the patient chose it), and the final warning has no button to reach.
+  const extendable = warning === "extendable";
+  const wasExtendable = useRef(extendable);
   useEffect(() => {
-    if (warning && !busy) cancel.current();
-  }, [warning, busy]);
+    if (extendable && !wasExtendable.current && !busy) cancel.current();
+    wasExtendable.current = extendable;
+  }, [extendable, busy]);
 
   useEffect(() => {
     const element = dialog.current;

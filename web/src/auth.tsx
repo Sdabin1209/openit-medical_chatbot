@@ -192,7 +192,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return (
         <LogoutContext.Provider value={leave}>
           <SessionContext.Provider value={state.session}>
-            <SessionWarningContext.Provider value={warning !== null}>
+            <SessionWarningContext.Provider value={warning === null ? "none" : warning.final ? "final" : "extendable"}>
               {warning !== null && <SessionWarning warning={warning} login={state.session.csrf} onReplaced={() => refused("replaced")} />}
               {children}
             </SessionWarningContext.Provider>
