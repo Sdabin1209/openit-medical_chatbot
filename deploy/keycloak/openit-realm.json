@@ -24,7 +24,7 @@
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 43200,
   "accessTokenLifespan": 300,
-  "revokeRefreshToken": false,
+  "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "eventsEnabled": true,
   "adminEventsEnabled": true,
@@ -1092,6 +1092,12 @@
       "roles": [
         "offline_access"
       ]
+    },
+    {
+      "client": "openit-web",
+      "roles": [
+        "patient"
+      ]
     }
   ],
   "clientScopeMappings": {
@@ -1364,7 +1370,9 @@
         "post.logout.redirect.uris": "+",
         "pkce.code.challenge.method": "S256"
       },
-      "authenticationFlowBindingOverrides": {},
+      "authenticationFlowBindingOverrides": {
+        "browser": "ce6d1962-bec3-49d3-9cd8-366c14eda0f0"
+      },
       "fullScopeAllowed": true,
       "nodeReRegistrationTimeout": 0,
       "protocolMappers": [
@@ -1422,6 +1430,7 @@
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
+      "fullScopeAllowed": false,
       "defaultClientScopes": [
         "basic",
         "roles",
@@ -1474,6 +1483,20 @@
     },
     {
       "alias": "openit browser: is not admin",
+      "config": {
+        "condUserRole": "realm-management.manage-users",
+        "negate": "true"
+      }
+    },
+    {
+      "alias": "openit admin console: is admin",
+      "config": {
+        "condUserRole": "realm-management.manage-users",
+        "negate": "false"
+      }
+    },
+    {
+      "alias": "openit admin console: is not admin",
       "config": {
         "condUserRole": "realm-management.manage-users",
         "negate": "true"
@@ -1586,6 +1609,92 @@
           "priority": 10,
           "userSetupAllowed": false,
           "authenticatorConfig": "openit browser: is not admin"
+        },
+        {
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "id": "ce6d1962-bec3-49d3-9cd8-366c14eda0f0",
+      "alias": "openit admin console",
+      "description": "The admin console's own login: no cookie step, so an SSO session is not reused (Q87).",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "openit admin console admin OTP",
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "openit admin console optional OTP",
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "openit admin console admin OTP",
+      "description": "Admins (role manage-users): OTP always; set it up first if missing (Q83).",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorConfig": "openit admin console: is admin"
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "openit admin console optional OTP",
+      "description": "Everyone else: OTP only if they set it up (Q16).",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorConfig": "openit admin console: is not admin"
         },
         {
           "authenticator": "conditional-user-configured",

@@ -338,6 +338,26 @@ async def test_refresh_and_end_session(
 
 @integration
 @pytest.mark.asyncio
+async def test_end_session_with_a_spent_refresh_token_ends_it(
+    keycloak: KeycloakRealm, provider: KeycloakIdentityProvider
+) -> None:
+    """Refresh tokens rotate, and a logout does not take the session's refresh lock, so
+    it may send the token a refresh has just spent. The login still ends."""
+    username = _name("spent")
+    keycloak.make_user(username, PASSWORD, roles=(PATIENT_ROLE,))
+    body = _web_login(keycloak, username, PASSWORD)
+    refreshed = await provider.refresh(body["refresh_token"])
+    assert refreshed is not None
+    assert refreshed.refresh_token != body["refresh_token"]
+
+    await provider.end_session(body["refresh_token"])
+
+    assert (await provider.introspect(refreshed.access_token)).active is False
+    assert await provider.refresh(refreshed.refresh_token) is None
+
+
+@integration
+@pytest.mark.asyncio
 async def test_ping_answers_true(provider: KeycloakIdentityProvider) -> None:
     assert await provider.ping() is True
 

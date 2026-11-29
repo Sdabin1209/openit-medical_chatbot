@@ -31,6 +31,30 @@ def test_fake_identity_is_an_identity_provider() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fake_identity_rotates_refresh_tokens() -> None:
+    idp = _idp()
+    idp.add_user("alice", roles=(PATIENT,))
+    first = idp.login("alice")
+    second = await idp.refresh(first.refresh_token)
+    assert second is not None
+    assert second.refresh_token != first.refresh_token
+    # The earlier access token lives on until it expires.
+    assert (await idp.introspect(first.access_token)).active
+
+    # A spent token is refused and ends the session.
+    assert await idp.refresh(first.refresh_token) is None
+    assert not (await idp.introspect(second.access_token)).active
+    assert await idp.refresh(second.refresh_token) is None
+
+    # Logout takes a spent token too.
+    third = idp.login("alice")
+    fourth = await idp.refresh(third.refresh_token)
+    assert fourth is not None
+    await idp.end_session(third.refresh_token)
+    assert not (await idp.introspect(fourth.access_token)).active
+
+
+@pytest.mark.asyncio
 async def test_fake_identity_revocation_and_disable() -> None:
     idp = _idp()
     idp.add_user("alice", roles=(PATIENT,))

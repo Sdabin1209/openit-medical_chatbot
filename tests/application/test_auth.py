@@ -2,6 +2,7 @@
 §15.18; ADR 0005): API-key bearer tokens through the key's owner, web sessions through
 their own tokens. Session IDs reach the store only as their SHA-256."""
 
+import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -55,12 +56,20 @@ class ScriptedIdp(FakeIdentityProvider):
         # same refresh token first and stores the result through this callback, and
         # rotation then refuses the token for this one.
         self.lose_refresh_race: Callable[[Tokens], Awaitable[None]] | None = None
+        self.refresh_calls = 0
+        # A refresh of this token waits until the event is set.
+        self.held: dict[str, asyncio.Event] = {}
 
     async def introspect(self, token: str) -> Introspection:
         introspection = await super().introspect(token)
         return introspection.model_copy(update={"sub": None}) if self.drop_sub else introspection
 
     async def refresh(self, refresh_token: str) -> Tokens | None:
+        self.refresh_calls += 1
+        # As over a network, other requests run while this one waits for the answer.
+        await asyncio.sleep(0.01)
+        if refresh_token in self.held:
+            await self.held[refresh_token].wait()
         if self.lose_refresh_race is not None:
             store, self.lose_refresh_race = self.lose_refresh_race, None
             winner = await super().refresh(refresh_token)
@@ -447,6 +456,7 @@ async def test_session_with_mismatched_sub_is_rejected() -> None:
 
 
 async def test_concurrent_refresh_rotation_does_not_log_out() -> None:
+    """The fallback for a refresh made outside the session's lock."""
     setup = Setup()
     session = await setup.login()
     signed_in = setup.clock.now()
@@ -478,3 +488,115 @@ async def test_end_session_deletes_row_on_unexpected_error() -> None:
     with pytest.raises(RuntimeError, match="unexpected"):
         await setup.service.end_session(session.session_id)
     assert await setup.stored(session.session_id) is None
+
+
+async def test_concurrent_requests_on_an_expired_session_refresh_once() -> None:
+    """Refresh tokens rotate (ASVS 10.4.5): a second use of one would end the login."""
+    setup = Setup()
+    session = await setup.login()
+    setup.clock.advance(timedelta(minutes=6))
+
+    identities = await asyncio.gather(
+        *(setup.service.authenticate_session(session.session_id) for _ in range(3))
+    )
+
+    assert [identity.patient for identity in identities] == [PatientId(ALICE)] * 3
+    assert setup.idp.refresh_calls == 1
+    # The login lives on: the rotated token refreshes the next time.
+    setup.clock.advance(timedelta(minutes=6))
+    await setup.service.authenticate_session(session.session_id)
+    assert setup.idp.refresh_calls == 2
+    assert setup.service._refresh_locks == {}
+
+
+async def test_a_refused_refresh_is_not_tried_again_by_the_waiting_requests() -> None:
+    setup = Setup()
+    session = await setup.login()
+    stored = await setup.stored(session.session_id)
+    assert stored is not None
+    await setup.idp.end_session(stored.tokens.refresh_token)
+    setup.clock.advance(timedelta(minutes=6))
+
+    results = await asyncio.gather(
+        *(setup.service.authenticate_session(session.session_id) for _ in range(3)),
+        return_exceptions=True,
+    )
+
+    assert all(isinstance(result, NotAuthenticated) for result in results), results
+    assert setup.idp.refresh_calls == 1
+    assert await setup.stored(session.session_id) is None
+    assert setup.service._refresh_locks == {}
+
+
+async def test_requests_waiting_on_a_failed_refresh_fail_with_it() -> None:
+    """One unanswered refresh, not one per waiting request: the timeouts would add up, and
+    a token the provider had already rotated would be spent again."""
+    setup = Setup()
+    session = await setup.login()
+    setup.clock.advance(timedelta(minutes=6))
+    setup.idp.unreachable = True
+
+    results = await asyncio.gather(
+        *(setup.service.authenticate_session(session.session_id) for _ in range(3)),
+        return_exceptions=True,
+    )
+
+    assert all(isinstance(result, IdentityUnavailable) for result in results), results
+    assert all(
+        isinstance(result.__cause__, IdentityProviderError)
+        for result in results
+        if isinstance(result, IdentityUnavailable)
+    )
+    assert setup.idp.refresh_calls == 1
+    assert await setup.stored(session.session_id) is not None
+    assert setup.service._refresh_locks == {}
+
+    # The next request, after the burst, tries again.
+    setup.idp.unreachable = False
+    assert (await setup.service.authenticate_session(session.session_id)).patient == ALICE
+    assert setup.idp.refresh_calls == 2
+
+
+async def test_refreshing_one_session_does_not_hold_up_another() -> None:
+    setup = Setup()
+    slow, quick = await setup.login(), await setup.login()
+    stored = await setup.stored(slow.session_id)
+    assert stored is not None
+    release = asyncio.Event()
+    setup.idp.held[stored.tokens.refresh_token] = release
+    setup.clock.advance(timedelta(minutes=6))
+
+    waiting = asyncio.create_task(setup.service.authenticate_session(slow.session_id))
+    async with asyncio.timeout(2):
+        assert (await setup.service.authenticate_session(quick.session_id)).patient == ALICE
+    assert not waiting.done()
+    release.set()
+    assert (await waiting).patient == ALICE
+    assert setup.service._refresh_locks == {}
+
+
+async def test_the_refresh_lock_goes_when_a_refresh_fails_or_is_cancelled() -> None:
+    setup = Setup()
+    session = await setup.login()
+    stored = await setup.stored(session.session_id)
+    assert stored is not None
+    setup.clock.advance(timedelta(minutes=6))
+
+    setup.idp.unreachable = True
+    with pytest.raises(IdentityUnavailable):
+        await setup.service.authenticate_session(session.session_id)
+    assert setup.service._refresh_locks == {}
+    setup.idp.unreachable = False
+
+    # One request refreshes, another waits for it and is cancelled while waiting.
+    release = asyncio.Event()
+    setup.idp.held[stored.tokens.refresh_token] = release
+    first = asyncio.create_task(setup.service.authenticate_session(session.session_id))
+    second = asyncio.create_task(setup.service.authenticate_session(session.session_id))
+    await asyncio.sleep(0.05)
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    release.set()
+    assert (await first).patient == ALICE
+    assert setup.service._refresh_locks == {}

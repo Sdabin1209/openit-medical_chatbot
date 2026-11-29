@@ -19,6 +19,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 from uuid import UUID, uuid4
@@ -311,8 +312,8 @@ async def test_login_with_prompt_taken_out_is_refused(
                 _enter_password, keycloak, pages, start.headers["location"], username
             )
             assert (await owner.get(callback)).status_code == 303
-            # Past the 30 s the app allows between Keycloak's clock and its own.
-            await asyncio.sleep(32)
+            # Past the 5 s the app allows between Keycloak's clock and its own.
+            await asyncio.sleep(7)
 
             start = await intruder.get("/auth/login")
             asked = urlsplit(start.headers["location"])
@@ -330,6 +331,40 @@ async def test_login_with_prompt_taken_out_is_refused(
         assert refused.status_code == 400, refused.text
         assert SESSION_COOKIE not in intruder.cookies
         assert '"error_kind": "auth:callback:StaleAuthentication"' in capsys.readouterr().err
+
+
+async def test_concurrent_requests_on_an_expired_session_both_succeed(
+    postgres_url: str, keycloak: KeycloakRealm
+) -> None:
+    """The realm rotates refresh tokens (ASVS 10.4.5), so the app must use each once:
+    a second use would revoke the login (`application/auth.py`)."""
+    async with _service(postgres_url, keycloak) as service, service.client() as browser:
+        username, _ = service.user(approved=True)
+        await _log_in(service, browser, username)
+        id_hash = hashlib.sha256(browser.cookies[SESSION_COOKIE].encode()).hexdigest()
+
+        async def expire() -> str:
+            """Mark the stored access token expired; the refresh token in the row."""
+            now = datetime.now(UTC)
+            async with service.database() as uow:
+                stored = await uow.web_sessions.get(id_hash)
+                assert stored is not None
+                tokens = stored.tokens.model_copy(
+                    update={"access_expires_at": now - timedelta(seconds=1)}
+                )
+                await uow.web_sessions.update_tokens(id_hash, tokens, now)
+                await uow.commit()
+            return tokens.refresh_token
+
+        used = [await expire()]
+        both = await asyncio.gather(
+            browser.get("/account/session"), browser.get("/account/session")
+        )
+        assert [r.status_code for r in both] == [200, 200], [r.text for r in both]
+        # The login lives on: the rotated token refreshes the next time.
+        used.append(await expire())
+        assert used[1] != used[0]
+        assert (await browser.get("/account/session")).status_code == 200
 
 
 async def test_signup_from_the_login_page_logs_in(

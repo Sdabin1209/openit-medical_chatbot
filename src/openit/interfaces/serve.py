@@ -28,7 +28,7 @@ def main(argv: Sequence[str] | None = None) -> int | None:
     # log_config=None keeps uvicorn from installing its plain-text handlers, so its own
     # lines go through the JSON handler; the access log carries client addresses and
     # paths, which the logs must not hold (design §15.16).
-    # Behind Caddy, the client address the rate limits key on comes from its forwarded
+    # Behind the proxy (nginx), the client address the rate limits key on comes from its forwarded
     # headers, which are believed only from `forwarded_allow_ips` (phase 5 design §15.3).
     uvicorn.run(
         APP_FACTORY,

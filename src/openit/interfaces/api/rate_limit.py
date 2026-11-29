@@ -81,8 +81,8 @@ class RateLimits:
 
 
 def client_address(request: Request) -> str:
-    """The key of the limits by address: the peer's address, which behind Caddy uvicorn's
-    proxy headers give as the real client's.
+    """The key of the limits by address: the peer's address, which behind the reverse proxy
+    uvicorn's proxy headers give as the real client's.
 
     An IPv6 address counts as its /64 (ruling R15): one subscriber holds the whole /64,
     so a key per address would neither limit them nor stay small."""

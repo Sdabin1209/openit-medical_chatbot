@@ -7,16 +7,22 @@
   checks its idle and maximum age, refreshes an expired access token, and introspects
   it: introspection gives the roles now, so a revoked role blocks at once. Only a
   request that passes counts as activity for the idle limit.
+- Refresh tokens rotate (ASVS 10.4.5), and using a spent one ends the login. So one
+  session refreshes once at a time, under a lock in this process: there is one app
+  process (ADR 0004). When a refresh gets no usable answer, the requests that waited
+  for it fail with it instead of each asking again.
 
 Nothing is cached, and an unreachable identity provider fails closed. Each step opens
 its own short unit of work, so no transaction stays open across a provider call.
 """
 
+import asyncio
 import hashlib
 import hmac
 import secrets
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from pydantic import BaseModel, ConfigDict
@@ -45,6 +51,16 @@ class NewSession(_Frozen):
 
     session_id: str
     csrf_token: str
+
+
+@dataclass
+class _RefreshLock:
+    """One session's refresh lock, how many requests hold or await it, and the failed
+    refresh they share. All of it goes when the last of them leaves."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    users: int = 0
+    failure: IdentityProviderError | None = None
 
 
 def _id_hash(session_id: str) -> str:
@@ -76,6 +92,8 @@ class AuthService:
         self._patient_role = patient_role
         self._idle = idle
         self._max_age = max_age
+        # By session ID hash; an entry lives only while some request needs it.
+        self._refresh_locks: dict[str, _RefreshLock] = {}
 
     async def authenticate_bearer(self, token: str) -> PatientId:
         """The owner of the API key the token belongs to (design §6.1, §15.10)."""
@@ -109,7 +127,7 @@ class AuthService:
             raise NotAuthenticated("session_expired")
         tokens = session.tokens
         if tokens.access_expires_at <= now:
-            tokens = await self._refreshed(id_hash, session)
+            tokens = await self._refreshed(id_hash)
         with _reaching_idp():
             introspection = await self._idp.introspect(tokens.access_token)
         # A subject other than the one that logged in, or none, is not this session.
@@ -190,23 +208,54 @@ class AuthService:
             await uow.commit()
         return purged
 
-    async def _refreshed(self, id_hash: str, session: StoredWebSession) -> Tokens:
+    async def _refreshed(self, id_hash: str) -> Tokens:
         """New tokens for a session whose access token has expired. A refresh is not
         activity, so `last_seen_at` stays; only an approved request touches it."""
-        used = session.tokens.refresh_token
-        with _reaching_idp():
-            refreshed = await self._idp.refresh(used)
-        if refreshed is None:
-            current = await self._load(id_hash)
-            if current is not None and current.tokens.refresh_token != used:
-                # Another request refreshed first and, with rotation, used up the token.
-                return current.tokens
-            await self._delete(id_hash)
-            raise NotAuthenticated("inactive")
-        async with self._uow_factory() as uow:
-            await uow.web_sessions.update_tokens(id_hash, refreshed, session.last_seen_at)
-            await uow.commit()
-        return refreshed
+        async with self._refresh_turn(id_hash) as turn:
+            if turn.failure is not None:
+                # Asking again would add up the timeouts, and might spend a second time
+                # a token that the provider rotated before its answer was lost.
+                raise IdentityUnavailable() from turn.failure
+            # Read again: a request that held the lock before may have refreshed the
+            # session, or ended it.
+            session = await self._load(id_hash)
+            if session is None:
+                raise NotAuthenticated("unknown_session")
+            if session.tokens.access_expires_at > self._clock.now():
+                return session.tokens
+            used = session.tokens.refresh_token
+            with _reaching_idp():
+                try:
+                    refreshed = await self._idp.refresh(used)
+                except IdentityProviderError as error:
+                    turn.failure = error
+                    raise
+            if refreshed is None:
+                current = await self._load(id_hash)
+                if current is not None and current.tokens.refresh_token != used:
+                    # The row was refreshed from outside the lock; use what it holds.
+                    return current.tokens
+                await self._delete(id_hash)
+                raise NotAuthenticated("inactive")
+            async with self._uow_factory() as uow:
+                await uow.web_sessions.update_tokens(id_hash, refreshed, session.last_seen_at)
+                await uow.commit()
+            return refreshed
+
+    @asynccontextmanager
+    async def _refresh_turn(self, id_hash: str) -> AsyncIterator[_RefreshLock]:
+        """Hold the session's refresh lock."""
+        entry = self._refresh_locks.get(id_hash)
+        if entry is None:
+            entry = self._refresh_locks[id_hash] = _RefreshLock()
+        entry.users += 1
+        try:
+            async with entry.lock:
+                yield entry
+        finally:
+            entry.users -= 1
+            if entry.users == 0:
+                del self._refresh_locks[id_hash]
 
     async def _load(self, id_hash: str) -> StoredWebSession | None:
         async with self._uow_factory() as uow:

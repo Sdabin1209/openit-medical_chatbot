@@ -21,9 +21,12 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 6" 
 ## Pages and navigation (phase 5 final review)
 
 - **The approval-pending and revoked page.** Decide what it shows (the 403 is JSON today) and how it logs out (`GET /auth/session` above gives the token).
+- **OTP removal guidance** (ASVS item 3, Q87). Keycloak's screen for removing OTP offers no "log out other sessions", and the user accepted that with guidance. Wherever the app points to the account console or explains OTP, tell the patient "기기 목록에서 로그아웃하세요" (sign out other devices from the device list) after removing OTP. The words are screen text, kept out of Python sources like other phrases.
 - **Link to the Keycloak account console** (`https://auth.<domain>/realms/openit/account`). It is where a patient turns OTP on (Q16) and changes the password; nothing in the app points there.
 - **`/`** is where a login lands without `next`, and it is a 404 today.
 - **Shared PC.** With a live SSO session, the `prompt=login` page asks for the current user's password only. The next person must use "restart login", so make logout prominent.
+
+- **Web routes use the one `services.auth`.** Refresh tokens rotate (Q87), and a second use of one ends the login. The per-session refresh lock lives in that `AuthService` instance; never build a second one or call the provider's `refresh` elsewhere.
 
 ## Streaming (phase 4 review)
 
@@ -55,11 +58,11 @@ Turn each into 충족 or 예외 there.
 
 ## Done in phase 5 that the screens build on
 
-- `/auth/login` sends `prompt=login`, and the callback refuses an ID token whose `auth_time` is from before the login started, less 30 s (7.6.2; `auth:callback:StaleAuthentication`): Keycloak asks for the password every time, also with a live SSO session. Redirecting to it on a 401 therefore shows a password form; do not call it silently or in the background.
+- `/auth/login` sends `prompt=login`, and the callback refuses an ID token whose `auth_time` is from before the login started, less 5 s (7.6.2, Q87; `auth:callback:StaleAuthentication`): Keycloak asks for the password every time, also with a live SSO session. Redirecting to it on a 401 therefore shows a password form; do not call it silently or in the background.
 - Refused requests log `refused:not_found`, `refused:invalid_input` or `refused:key_limit` from the handlers in `interfaces/api/problems.py`. A web route that renders its own error page must keep that line.
 
 ## API key screen
 
-- **Keys survive a password reset or change, and revocation or disabling only pauses them** (ADR 0010, residual risk 4, ruling R27; the user's decision is pending). The screen is how a patient sees and revokes keys, so show the list plainly, with label and date.
+- **Keys survive a password reset or change, and revocation or disabling only pauses them** (ADR 0010, residual risk 4, ruling R27; the user kept it that way and added the operator command, Q86). The screen is how a patient sees and revokes keys, so show the list plainly, with label and date.
 - The secret is in the issue response only. Label: 1 to 64 characters, no control characters. The sixth key is 409.
 - Users get a token from Keycloak's token endpoint by client credentials and call `/api/v1` with it. The user-facing document for this is phase 7's.

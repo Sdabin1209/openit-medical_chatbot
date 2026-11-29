@@ -399,7 +399,8 @@ async def test_id_token_nonce_and_iss_checked(
     "age",
     [
         pytest.param(3600, id="an hour old"),
-        pytest.param(40, id="just past the clock skew"),
+        pytest.param(20, id="within the 30 s once allowed"),
+        pytest.param(6, id="just past the clock skew"),
         pytest.param(None, id="missing"),
     ],
 )
@@ -422,7 +423,8 @@ async def test_authentication_from_before_the_login_is_refused(
     assert started == []
 
 
-@pytest.mark.parametrize("age", [0, 20])
+# 3, not 5: `auth_time` is a whole second and the login starts a little after this one.
+@pytest.mark.parametrize("age", [0, 3])
 async def test_authentication_within_the_clock_skew_logs_in(login: Login, age: int) -> None:
     login.oidc.claim_overrides = {"auth_time": int(time.time()) - age}
     async with login.browser() as browser:
