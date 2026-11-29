@@ -81,7 +81,7 @@ async def test_default_patient_dependency_is_401_problem() -> None:
     assert response.headers["content-type"] == "application/problem+json"
     assert response.headers["WWW-Authenticate"] == "Bearer"
     body = response.json()
-    assert body["type"] == "about:blank"
+    assert body["type"] == "/problems/not-authenticated"
     assert body["status"] == 401
 
 
@@ -154,18 +154,20 @@ async def test_lifespan_sets_services_when_not_given() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("error", "status"),
+    ("error", "status", "type_uri"),
     [
-        (SessionNotFound(), 404),
-        (SessionBusy(), 409),
-        (SessionNotActive(), 409),
-        (InvalidUtterance("empty"), 422),
-        (NoActiveQuestionnaire(), 503),
-        (QuestionnaireVersionConflict("u", "1"), 500),
-        (RuntimeError("internal secret"), 500),
+        (SessionNotFound(), 404, "/problems/session-not-found"),
+        (SessionBusy(), 409, "/problems/session-busy"),
+        (SessionNotActive(), 409, "/problems/session-not-active"),
+        (InvalidUtterance("empty"), 422, "/problems/invalid-utterance"),
+        (NoActiveQuestionnaire(), 503, "/problems/no-questionnaire"),
+        (QuestionnaireVersionConflict("u", "1"), 500, "about:blank"),
+        (RuntimeError("internal secret"), 500, "about:blank"),
     ],
 )
-async def test_application_errors_map_to_problems(error: Exception, status: int) -> None:
+async def test_application_errors_map_to_problems(
+    error: Exception, status: int, type_uri: str
+) -> None:
     app = create_api(_services())
 
     @app.get("/boom")
@@ -177,7 +179,7 @@ async def test_application_errors_map_to_problems(error: Exception, status: int)
     assert response.status_code == status
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
-    assert body["type"] == "about:blank"
+    assert body["type"] == type_uri
     assert body["status"] == status
     assert body["title"]
     assert body["detail"]
@@ -215,3 +217,90 @@ async def test_method_not_allowed_is_problem_json() -> None:
     assert response.status_code == 405
     assert response.headers["content-type"] == "application/problem+json"
     assert "GET" in response.headers["Allow"]
+
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
+
+@pytest.mark.asyncio
+async def test_security_headers_on_success_and_500() -> None:
+    app = create_api(_services(), expose_api_docs=True)
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("x")
+
+    async for client in _client(app):
+        ok = await client.get("/healthz")
+        missing = await client.get("/nowhere")
+        failed = await client.get("/boom")
+        docs = await client.get("/docs")
+
+    for response in (ok, missing, failed):
+        assert response.headers["Content-Security-Policy"] == CSP
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert failed.status_code == 500
+    # The docs page loads its script from a CDN, so no policy; the other two stay.
+    assert docs.status_code == 200
+    assert "Content-Security-Policy" not in docs.headers
+    assert docs.headers["X-Content-Type-Options"] == "nosniff"
+    assert docs.headers["Referrer-Policy"] == "no-referrer"
+
+
+@pytest.mark.asyncio
+async def test_problem_types() -> None:
+    from fastapi import Request
+    from pydantic import BaseModel
+
+    from openit.application.errors import (
+        ApiKeyLimitReached,
+        ApiKeyNotFound,
+        CsrfMismatch,
+        IdentityUnavailable,
+        NotApproved,
+        NotAuthenticated,
+        RateLimited,
+        ReauthenticationRequired,
+    )
+
+    class Body(BaseModel):
+        n: int
+
+    raised: dict[str, Exception] = {
+        "not-authenticated": NotAuthenticated("inactive"),
+        "not-approved": NotApproved(),
+        "csrf": CsrfMismatch(),
+        "reauthentication-required": ReauthenticationRequired(),
+        "session-not-found": SessionNotFound(),
+        "session-busy": SessionBusy(),
+        "session-not-active": SessionNotActive(),
+        "invalid-utterance": InvalidUtterance("x"),
+        "api-key-limit": ApiKeyLimitReached(),
+        "api-key-not-found": ApiKeyNotFound(),
+        "rate-limited": RateLimited(3),
+        "identity-unavailable": IdentityUnavailable(),
+        "no-questionnaire": NoActiveQuestionnaire(),
+    }
+    app = create_api(_services())
+
+    @app.get("/raise/{kind}")
+    async def raise_it(kind: str, request: Request) -> None:
+        raise raised[kind]
+
+    @app.post("/invalid")
+    async def invalid(body: Body) -> None:
+        return None
+
+    async for client in _client(app):
+        for kind in raised:
+            response = await client.get(f"/raise/{kind}")
+            assert response.json()["type"] == f"/problems/{kind}", kind
+        validation = await client.post("/invalid", json={})
+        assert validation.json()["type"] == "/problems/invalid-request"
+        other = await client.get("/nowhere")
+        assert other.json()["type"] == "about:blank"

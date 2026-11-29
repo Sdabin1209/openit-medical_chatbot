@@ -2,7 +2,7 @@
 ruling R14). Web sessions only, CSRF on every change, JSON bodies only."""
 
 import dataclasses
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -60,7 +60,7 @@ async def test_account_session_returns_csrf(api: ApiSetup) -> None:
         unapproved = await client.get("/account/session", headers=_cookie(pending))
 
     assert mine.status_code == 200
-    assert mine.json() == {"csrf_token": session.csrf_token}
+    assert mine.json() == {"csrf_token": session.csrf_token, "account_console_url": None}
     assert mine.headers["cache-control"] == "no-store"
     assert anonymous.status_code == 401
     assert unapproved.status_code == 403
@@ -255,3 +255,32 @@ async def test_api_key_issue_limited_per_patient(api: ApiSetup) -> None:
     assert theirs.status_code == 201
     # Equal creation times: the order between the two is not told.
     assert sorted(key["label"] for key in listed.json()) == ["k0", "k1"]
+
+
+async def test_issue_needs_a_recent_login(api: ApiSetup) -> None:
+    session = await _session(api)
+    headers = _headers(session)
+    async with client_for(api.authenticating_app()) as client:
+        api.setup.clock.current += timedelta(minutes=9)
+        recent = await client.post(KEYS, json={"label": "a"}, headers=headers)
+        # A token refresh in between is no new login.
+        api.setup.clock.current += timedelta(minutes=2)
+        refreshed = await client.get("/account/session", headers=headers)
+        old = await client.post(KEYS, json={"label": "b"}, headers=headers)
+        listed = await client.get(KEYS, headers=headers)
+
+    assert recent.status_code == 201
+    assert refreshed.status_code == 200
+    assert old.status_code == 403
+    assert old.json()["type"] == "/problems/reauthentication-required"
+    assert [key["label"] for key in listed.json()] == ["a"]
+
+
+async def test_account_session_gives_the_console_url(api: ApiSetup) -> None:
+    session = await _session(api)
+    url = "https://auth.example.test/realms/openit/account"
+    app = create_api(api.services(), account_console_url=url)
+    async with client_for(app) as client:
+        response = await client.get("/account/session", headers=_cookie(session))
+
+    assert response.json() == {"csrf_token": session.csrf_token, "account_console_url": url}

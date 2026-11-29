@@ -1,11 +1,12 @@
 """RFC 9457 problem details. The UI is Korean only, so titles and details are Korean."""
 
 import logging
+from typing import Final
 
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from openit.application.errors import (
@@ -19,6 +20,7 @@ from openit.application.errors import (
     NotAuthenticated,
     QuestionnaireVersionConflict,
     RateLimited,
+    ReauthenticationRequired,
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
@@ -30,9 +32,15 @@ log = structlog.get_logger("openit.api")
 _log = logging.getLogger(__name__)
 
 
-def problem(status: int, title: str, detail: str) -> JSONResponse:
+LOGIN_ERROR_PATH: Final = "/login-error"
+_PROBLEM_TYPE_PREFIX: Final = "/problems/"
+
+
+def problem(status: int, title: str, detail: str, kind: str = "about:blank") -> JSONResponse:
+    """`kind` is a short name the screen can branch on; it becomes the type `/problems/<kind>`."""
+    type_uri = kind if kind == "about:blank" else f"{_PROBLEM_TYPE_PREFIX}{kind}"
     return JSONResponse(
-        content={"type": "about:blank", "title": title, "status": status, "detail": detail},
+        content={"type": type_uri, "title": title, "status": status, "detail": detail},
         status_code=status,
         media_type="application/problem+json",
     )
@@ -53,7 +61,7 @@ def _refused(kind: str) -> None:
 async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, NotAuthenticated)
     _auth_failure(exc.reason)
-    response = problem(401, "로그인이 필요함", "로그인이 필요합니다.")
+    response = problem(401, "로그인이 필요함", "로그인이 필요합니다.", "not-authenticated")
     response.headers["WWW-Authenticate"] = "Bearer"
     # Only the cookie that came with a web request and failed goes. An API 401, or one
     # without the cookie, touches none: a cross-site link must not log anyone out (R13).
@@ -65,36 +73,52 @@ async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
 async def _not_approved(_request: Request, _exc: Exception) -> JSONResponse:
     # Pending approval and revoked look the same: the account's state is not told.
     _auth_failure("not_approved")
-    return problem(403, "승인되지 않음", "이 기능을 쓸 권한이 없습니다.")
+    return problem(403, "승인되지 않음", "이 기능을 쓸 권한이 없습니다.", "not-approved")
 
 
 async def _csrf_mismatch(_request: Request, _exc: Exception) -> JSONResponse:
     _auth_failure("csrf")
     return problem(
-        403, "승인되지 않음", "요청을 확인할 수 없습니다. 화면을 새로 고친 뒤 다시 시도하세요."
+        403,
+        "승인되지 않음",
+        "요청을 확인할 수 없습니다. 화면을 새로 고친 뒤 다시 시도하세요.",
+        "csrf",
     )
 
 
-async def _login_failed(_request: Request, exc: Exception) -> JSONResponse:
+async def _login_failed(_request: Request, exc: Exception) -> RedirectResponse:
     # Nothing of the callback's parameters is repeated, here or in the log. The class
     # of the failure behind it tells a wrong secret from an unreachable Keycloak; its
-    # message is never logged (ruling R18).
+    # message is never logged (ruling R18). The browser lands on the page that says so.
     cause = exc.__cause__
     _auth_failure("callback" if cause is None else f"callback:{type(cause).__name__}")
-    return problem(400, "로그인 실패", "로그인을 완료하지 못했습니다. 다시 로그인하세요.")
+    return RedirectResponse(LOGIN_ERROR_PATH, status_code=303)
+
+
+async def _reauthentication_required(_request: Request, _exc: Exception) -> JSONResponse:
+    _auth_failure("reauthentication")
+    return problem(
+        403,
+        "다시 로그인 필요",
+        "이 작업은 최근에 로그인한 경우에만 할 수 있습니다. 다시 로그인하세요.",
+        "reauthentication-required",
+    )
 
 
 async def _identity_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
     _auth_failure("idp_unavailable")
     return problem(
-        503, "인증 서버 응답 없음", "인증 서버가 응답하지 않습니다. 잠시 후 다시 시도하세요."
+        503,
+        "인증 서버 응답 없음",
+        "인증 서버가 응답하지 않습니다. 잠시 후 다시 시도하세요.",
+        "identity-unavailable",
     )
 
 
 async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RateLimited)
     _auth_failure("rate_limited")
-    response = problem(429, "요청이 너무 많음", "잠시 후 다시 시도하세요.")
+    response = problem(429, "요청이 너무 많음", "잠시 후 다시 시도하세요.", "rate-limited")
     response.headers["Retry-After"] = str(exc.retry_after)
     return response
 
@@ -102,43 +126,53 @@ async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
 async def _key_limit(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("key_limit")
     return problem(
-        409, "API 키 한도 초과", "API 키를 더 만들 수 없습니다. 쓰지 않는 키를 지우세요."
+        409,
+        "API 키 한도 초과",
+        "API 키를 더 만들 수 없습니다. 쓰지 않는 키를 지우세요.",
+        "api-key-limit",
     )
 
 
 async def _key_not_found(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("not_found")
-    return problem(404, "API 키를 찾을 수 없음", "해당 API 키를 찾을 수 없습니다.")
+    return problem(
+        404, "API 키를 찾을 수 없음", "해당 API 키를 찾을 수 없습니다.", "api-key-not-found"
+    )
 
 
 async def _not_found(_request: Request, _exc: Exception) -> JSONResponse:
     # Another patient's questionnaire and a missing one look the same, here as well.
     _refused("not_found")
-    return problem(404, "문진을 찾을 수 없음", "해당 문진을 찾을 수 없습니다.")
+    return problem(404, "문진을 찾을 수 없음", "해당 문진을 찾을 수 없습니다.", "session-not-found")
 
 
 async def _busy(_request: Request, _exc: Exception) -> JSONResponse:
     return problem(
-        409, "처리 중", "이 문진의 이전 응답을 처리하는 중입니다. 잠시 후 다시 시도하세요."
+        409,
+        "처리 중",
+        "이 문진의 이전 응답을 처리하는 중입니다. 잠시 후 다시 시도하세요.",
+        "session-busy",
     )
 
 
 async def _not_active(_request: Request, _exc: Exception) -> JSONResponse:
-    return problem(409, "종료된 문진", "이미 종료된 문진입니다.")
+    return problem(409, "종료된 문진", "이미 종료된 문진입니다.", "session-not-active")
 
 
 async def _invalid_utterance(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("invalid_input")
-    return problem(422, "보낼 수 없는 말", "입력한 내용을 처리할 수 없습니다.")
+    return problem(422, "보낼 수 없는 말", "입력한 내용을 처리할 수 없습니다.", "invalid-utterance")
 
 
 async def _validation(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("invalid_input")
-    return problem(422, "잘못된 요청", "요청 형식이 올바르지 않습니다.")
+    return problem(422, "잘못된 요청", "요청 형식이 올바르지 않습니다.", "invalid-request")
 
 
 async def _no_questionnaire(_request: Request, _exc: Exception) -> JSONResponse:
-    return problem(503, "문진표 준비 안 됨", "사용할 수 있는 문진표가 아직 없습니다.")
+    return problem(
+        503, "문진표 준비 안 됨", "사용할 수 있는 문진표가 아직 없습니다.", "no-questionnaire"
+    )
 
 
 async def _version_conflict(_request: Request, _exc: Exception) -> JSONResponse:
@@ -171,6 +205,7 @@ def register_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(CsrfMismatch, _csrf_mismatch)
     app.add_exception_handler(IdentityUnavailable, _identity_unavailable)
     app.add_exception_handler(RateLimited, _rate_limited)
+    app.add_exception_handler(ReauthenticationRequired, _reauthentication_required)
     app.add_exception_handler(LoginCallbackFailed, _login_failed)
     app.add_exception_handler(ApiKeyLimitReached, _key_limit)
     app.add_exception_handler(ApiKeyNotFound, _key_not_found)

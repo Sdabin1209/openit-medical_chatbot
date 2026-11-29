@@ -53,6 +53,8 @@ class AppSettings(KeycloakSettings):
     session_idle_minutes: int = 30
     session_max_hours: int = 12
     expose_api_docs: bool = False
+    # An API key is issued only in a web session that logged in this recently (ASVS 7.5.1).
+    api_key_issue_max_session_minutes: int = 10
     forwarded_allow_ips: str = "127.0.0.1"
     # Must be the role in openit-web's `scopeMappings` (realm file), the only one a web
     # token can carry: another value refuses every web session.

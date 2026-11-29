@@ -523,3 +523,9 @@ async def test_daily_maintenance_runs_every_job_though_one_fails(
     lines = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
     failures = {(line["level"], line.get("error_kind")) for line in lines}
     assert failures == {("warning", "internal:RuntimeError")}
+
+
+def test_app_knows_the_account_console_url() -> None:
+    app = create_app(offline_settings())
+
+    assert app.state.account_console_url == f"{UNREACHED_IDP.rstrip('/')}/realms/openit/account"

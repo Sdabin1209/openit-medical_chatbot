@@ -8,7 +8,7 @@ failure is a problem detail with one log line that names its kind and nothing el
 import asyncio
 import dataclasses
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
@@ -433,7 +433,11 @@ async def test_readyz_keycloak_check_that_hangs_counts_as_down(
 
 async def test_web_identity_dependency_can_be_replaced(api: ApiSetup) -> None:
     async def fixed() -> WebIdentity:
-        return WebIdentity(patient=PatientId("p9"), csrf_token="c")
+        return WebIdentity(
+            patient=PatientId("p9"),
+            csrf_token="c",
+            authenticated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
 
     app = _with_probes(create_api(api.services(), web_identity_dependency=fixed))
     async with client_for(app) as client:

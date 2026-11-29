@@ -8,7 +8,7 @@ session is authenticated (ruling R14).
 
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, Path, Response
+from fastapi import APIRouter, Depends, Path, Request, Response
 from pydantic import BaseModel, StringConstraints
 
 from openit.application.api_keys import LABEL_MAX_LENGTH, ApiKeyView, IssuedKey
@@ -38,14 +38,25 @@ class NewApiKey(BaseModel):
     ]
 
 
+class AccountSessionInfo(SessionInfo):
+    """The CSRF token, and where the patient manages the login account (OTP, password)."""
+
+    account_console_url: str | None
+
+
 @router.get("/session")
-async def get_session(identity: Identity) -> SessionInfo:
-    return SessionInfo(csrf_token=identity.csrf_token)
+async def get_session(identity: Identity, request: Request) -> AccountSessionInfo:
+    return AccountSessionInfo(
+        csrf_token=identity.csrf_token,
+        account_console_url=getattr(request.app.state, "account_console_url", None),
+    )
 
 
 @router.post("/api-keys", status_code=201)
 async def issue_api_key(body: NewApiKey, identity: Identity, services: ServicesDep) -> IssuedKey:
     """The only answer that holds the key's secret."""
+    # Before the limit, so a refusal for an old login counts for nothing.
+    services.auth.require_recent_login(identity, services.api_key_issue_max_session)
     services.rate_limits.check("api_key_issue", identity.patient)
     return await services.api_keys.issue(identity.patient, body.label)
 

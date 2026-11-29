@@ -91,3 +91,10 @@ class ApiKeyNotFound(Exception):
 
     def __init__(self) -> None:
         super().__init__("the API key does not exist")
+
+
+class ReauthenticationRequired(Exception):
+    """The web session's login is older than the action allows; log in again."""
+
+    def __init__(self) -> None:
+        super().__init__("a recent login is required")

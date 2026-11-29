@@ -63,9 +63,11 @@ class ApiSetup:
 
         return create_api(self.services(interpreter, counselor), patient_dependency=patient)
 
-    def authenticating_app(self) -> FastAPI:
+    def authenticating_app(
+        self, interpreter: Interpreter | None = None, counselor: Counselor | None = None
+    ) -> FastAPI:
         """The API with its real credential checks against the fake identity provider."""
-        return create_api(self.services())
+        return create_api(self.services(interpreter, counselor))
 
 
 @pytest_asyncio.fixture

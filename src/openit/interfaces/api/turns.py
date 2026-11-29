@@ -12,7 +12,7 @@ still closes the stream.
 """
 
 import contextlib
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -22,29 +22,11 @@ from pydantic import BaseModel
 
 from openit.application.events import Done, Failed, Token, TurnEvent, Waiting
 from openit.domain.types import PatientId
-from openit.interfaces.api.auth import api_patient
 from openit.interfaces.api.services import ServicesDep
-
-router = APIRouter(prefix="/api/v1/sessions")
 
 
 class TurnRequest(BaseModel):
     utterance: str | None = None
-
-
-async def turn_events(
-    session_id: UUID,
-    body: TurnRequest,
-    patient: Annotated[PatientId, Depends(api_patient)],
-    services: ServicesDep,
-) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
-    """Begin the turn (its errors become problems), then hold its stream for the request.
-
-    The rate limit comes first: a refused turn must not take the session's lease."""
-    services.rate_limits.check("turn", patient)
-    ticket = await services.turns.begin(patient, session_id, body.utterance)
-    async with contextlib.aclosing(services.turns.stream(ticket)) as events:
-        yield events
 
 
 def _sse(event: TurnEvent) -> ServerSentEvent:
@@ -68,11 +50,31 @@ def _sse(event: TurnEvent) -> ServerSentEvent:
             )
 
 
-@router.post("/{session_id}/turns", response_class=EventSourceResponse)
-async def post_turn(
-    events: Annotated[AsyncGenerator[TurnEvent, None], Depends(turn_events)],
-) -> AsyncIterator[ServerSentEvent]:
-    # Closing the route closes the stream too, without waiting for the request's end.
-    async with contextlib.aclosing(events):
-        async for event in events:
-            yield _sse(event)
+def turn_router(prefix: str, patient_dependency: Callable[..., Awaitable[PatientId]]) -> APIRouter:
+    """The turn route under `prefix`, for the credential `patient_dependency` checks."""
+    router = APIRouter(prefix=prefix)
+
+    async def turn_events(
+        session_id: UUID,
+        body: TurnRequest,
+        patient: Annotated[PatientId, Depends(patient_dependency)],
+        services: ServicesDep,
+    ) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
+        """Begin the turn (its errors become problems), then hold its stream for the request.
+
+        The rate limit comes first: a refused turn must not take the session's lease."""
+        services.rate_limits.check("turn", patient)
+        ticket = await services.turns.begin(patient, session_id, body.utterance)
+        async with contextlib.aclosing(services.turns.stream(ticket)) as events:
+            yield events
+
+    @router.post("/{session_id}/turns", response_class=EventSourceResponse)
+    async def post_turn(
+        events: Annotated[AsyncGenerator[TurnEvent, None], Depends(turn_events)],
+    ) -> AsyncIterator[ServerSentEvent]:
+        # Closing the route closes the stream too, without waiting for the request's end.
+        async with contextlib.aclosing(events):
+            async for event in events:
+                yield _sse(event)
+
+    return router

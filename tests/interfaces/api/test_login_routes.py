@@ -127,11 +127,9 @@ def _with_query(url: str, **changes: str) -> str:
 
 def _is_callback_problem(response: httpx.Response) -> bool:
     return (
-        response.status_code == 400
-        and response.headers["content-type"] == "application/problem+json"
-        and response.json()["title"] == "로그인 실패"
+        response.status_code == 303
+        and response.headers["location"] == "/login-error"
         and _set_cookie(response, SESSION_COOKIE) is None
-        and "location" not in response.headers
     )
 
 
@@ -236,7 +234,10 @@ async def test_login_callback_sets_session_cookie_and_redirects(login: Login) ->
     # The token call carried the PKCE verifier; it reached the internal address.
     assert login.oidc.token_requests[0]["code_verifier"]
     assert account.status_code == 200
-    assert account.json() == {"csrf_token": stored.csrf_token}
+    assert account.json() == {
+        "csrf_token": stored.csrf_token,
+        "account_console_url": None,
+    }
 
 
 async def test_login_without_next_redirects_to_the_root(login: Login) -> None:
@@ -754,3 +755,28 @@ async def test_session_token_is_not_limited_per_address(api: ApiSetup) -> None:
         answers = [await client.get("/auth/session", headers=_cookie(session)) for _ in range(3)]
 
     assert [response.status_code for response in answers] == [200] * 3
+
+
+async def test_failed_callback_goes_to_login_error(login: Login) -> None:
+    async with login.browser() as browser:
+        response = await browser.get("/auth/callback", params={"code": MARKER})
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login-error"
+    assert MARKER not in response.text + response.headers["location"]
+
+
+async def test_logout_clears_site_data_only_with_the_cookie(api: ApiSetup) -> None:
+    session = await _session(api)
+    headers = {**_cookie(session), CSRF_HEADER: session.csrf_token}
+    stale = {"Cookie": f"{SESSION_COOKIE}=no-such-session"}
+    async with client_for(api.authenticating_app()) as client:
+        without = await client.post("/auth/logout")
+        refused = await client.post("/auth/logout", headers=_cookie(session))
+        unknown = await client.post("/auth/logout", headers=stale)
+        done = await client.post("/auth/logout", headers=headers)
+
+    assert "clear-site-data" not in without.headers
+    assert "clear-site-data" not in refused.headers
+    assert unknown.headers["clear-site-data"] == '"cache", "storage"'
+    assert done.headers["clear-site-data"] == '"cache", "storage"'

@@ -58,6 +58,7 @@ _NEXT_MAX_LENGTH: Final = 2048
 # How far the identity provider's clock may run behind ours: `auth_time` is a whole
 # second, plus a little drift (Q87). Moving Keycloak to another host needs NTP on both.
 _CLOCK_SKEW_SECONDS: Final = 5
+_CLEAR_SITE_DATA: Final = '"cache", "storage"'
 
 
 @dataclass(frozen=True)
@@ -300,4 +301,7 @@ async def logout(
                 extra={"error_kind": "auth:idp_unavailable"},
             )
     delete_session_cookie(response)
+    # The browser drops what it kept of this site's pages (ASVS 14.3.1). Only with the
+    # cookie, so a cross-site POST cannot empty the patient's caches (ruling R13).
+    response.headers["Clear-Site-Data"] = _CLEAR_SITE_DATA
     return response

@@ -23,7 +23,7 @@ import secrets
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,6 +32,7 @@ from openit.application.errors import (
     IdentityUnavailable,
     NotApproved,
     NotAuthenticated,
+    ReauthenticationRequired,
 )
 from openit.domain.ports import Clock, IdentityProvider, IdentityProviderError, UnitOfWorkFactory
 from openit.domain.types import PatientId, StoredWebSession, Tokens
@@ -44,6 +45,9 @@ class _Frozen(BaseModel):
 class WebIdentity(_Frozen):
     patient: PatientId
     csrf_token: str
+    # When the patient logged in: the web session's `created_at`, which a token refresh
+    # keeps.
+    authenticated_at: datetime
 
 
 class NewSession(_Frozen):
@@ -140,7 +144,11 @@ class AuthService:
         async with self._uow_factory() as uow:
             await uow.web_sessions.touch(id_hash, now)
             await uow.commit()
-        return WebIdentity(patient=PatientId(session.sub), csrf_token=session.csrf_token)
+        return WebIdentity(
+            patient=PatientId(session.sub),
+            csrf_token=session.csrf_token,
+            authenticated_at=session.created_at,
+        )
 
     async def session_for_logout(self, session_id: str) -> StoredWebSession | None:
         """The stored session, without any approval or expiry check (design §15.1)."""
@@ -186,6 +194,11 @@ class AuthService:
         finally:
             await self._delete(id_hash)
         return True
+
+    def require_recent_login(self, identity: WebIdentity, max_age: timedelta) -> None:
+        """Raise ReauthenticationRequired when the login is older than `max_age` (ASVS 7.5.1)."""
+        if self._clock.now() - identity.authenticated_at > max_age:
+            raise ReauthenticationRequired()
 
     @staticmethod
     def verify_csrf(expected: str, given: str | None) -> None:
