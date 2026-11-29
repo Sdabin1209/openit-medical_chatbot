@@ -16,6 +16,16 @@ Fixed first, from the final re-review of phase 6 (done in part 1 of phase 7, 202
 - ~~`web/src/pages/ReplacedPage.tsx` passes the current path to `location.replace` without the internal-path check: use `/` when it starts with `//`.~~ DONE.
 - ~~Smaller: the warning is inert while a confirm `<dialog>` is open.~~ DONE (the dialog closes when the warning shows; browser-tested).
 
+## From the phase 7 part 1 re-review
+
+Small behaviour changes, each needs its own test:
+
+- `keys sweep --delete`'s 10 s settle is not a guarantee: an issue slower than that loses its client. Re-check the row right before each delete, or word the docstring and ADR 0010 accordingly.
+- `keys sweep` reads rows before listing clients, so a key issued in between looks row-less in the list; list the clients first.
+- `keys sweep --delete` should print the "database knows X of Y" line and each deleted ID as it deletes.
+- A wrong `OPENIT_VLLM_API_KEY` looks healthy (`/health` is unguarded): readiness or a smoke turn must use `/v1`.
+- Put the setting bounds (idle >= 6, stale lock above both turn budgets) in the settings sample and the upgrade notes.
+
 ## Rate limits at the proxy (ruling R22, ASVS item 18, Q87; ASVS 2.4.1, 6.1.1, 6.3.1)
 
 - Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
