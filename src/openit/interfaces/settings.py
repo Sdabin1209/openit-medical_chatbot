@@ -54,6 +54,8 @@ class AppSettings(KeycloakSettings):
     session_max_hours: int = 12
     expose_api_docs: bool = False
     forwarded_allow_ips: str = "127.0.0.1"
+    # Must be the role in openit-web's `scopeMappings` (realm file), the only one a web
+    # token can carry: another value refuses every web session.
     patient_role: str = "patient"
 
 

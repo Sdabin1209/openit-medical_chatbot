@@ -366,5 +366,5 @@
    - **16:** `security-admin-console`은 쿠키 단계가 없는 전용 흐름 `openit admin console`에 고정 id로 묶는다. OTP 규칙은 `openit browser`와 같다. 환자의 흐름은 그대로다. 관리자는 새 전용 계정으로 만든다(7단계 운영 절차).
    - **6:** `revokeRefreshToken` 참, 재사용 0(R5를 뒤집음). 앱은 세션 ID 해시마다 잠금을 걸어 한 번만 갱신한다(ADR 0011).
    - **20:** 로그인 `auth_time`의 시계 오차는 5초다.
-   - **18:** 7단계의 프록시는 Caddy 대신 nginx의 `limit_req`를 쓴다. Traefik 등이 필요한 기능을 모두 하면서 결합성이 더 좋으면 그것을 쓴다(`docs/research/reverse-proxy-choice.md`).
+   - **18:** 7단계의 프록시는 Caddy 대신 nginx의 `limit_req`를 쓴다. Traefik 등이 필요한 기능을 모두 하면서 결합성이 더 좋으면 그것을 쓴다(`docs/research/reverse-proxy-choice.md`). 비교 결과 nginx로 정했다(ADR 0012).
    - **그 밖:** 1~5, 7~13, 17, 19는 받아들였고, 따라오는 일(설치 문서, 안내 문구, vLLM `--api-key`, 로그 설정 자리, 비밀값 관리, 사고 대응)은 6·7단계의 carryover에 있다. 15는 Q86이다.

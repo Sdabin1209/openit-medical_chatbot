@@ -238,7 +238,7 @@ interfaces (web, api)  ──▶  application  ──▶  domain
 │   │   └── db/migrations/        Alembic(패키지와 함께 설치, 4단계 설계 15.10)
 │   └── interfaces/               web(templates, static), api, ops
 ├── tools/                        학습 데이터에서 topic·label 첫 값만 채우는 도구(문진표는 공식 양식에서 온다, Q81)
-├── deploy/                       compose.yaml, Caddyfile, keycloak realm, 설정 견본
+├── deploy/                       compose.yaml, nginx 설정, keycloak realm, 설정 견본
 └── tests/                        unit, integration, e2e
 ```
 
