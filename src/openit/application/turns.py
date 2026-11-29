@@ -28,6 +28,7 @@ from openit.application.errors import (
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
+    TurnOutOfDate,
 )
 from openit.application.events import Done, Failed, Token, TurnErrorKind, TurnEvent, Waiting
 from openit.domain.ports import (
@@ -117,13 +118,23 @@ class TurnService:
         self._final_writes: set[asyncio.Task[bool]] = set()
 
     async def begin(
-        self, patient: PatientId, session_id: UUID, utterance: str | None
+        self,
+        patient: PatientId,
+        session_id: UUID,
+        utterance: str | None,
+        *,
+        after_seq: int | None = None,
     ) -> TurnTicket:
         """Check the utterance and take the session's lease, committed.
 
+        `after_seq`, when given, is the seq of the last message the sender has seen (0:
+        none). Saved turns are numbered 1, 2, ... and `turn_count` is the last one's
+        seq, so any other number means the words answer a question that is no longer
+        the latest: a turn was saved after the sender last read (optimistic concurrency).
+
         Raises SessionNotFound (missing or another patient's), SessionNotActive,
-        SessionBusy (another turn holds a lease that is not stale) or InvalidUtterance;
-        on any of them nothing is committed.
+        SessionBusy (another turn holds a lease that is not stale), TurnOutOfDate or
+        InvalidUtterance; on any of them nothing is committed.
         """
         now = self._clock.now()
         token = uuid4()
@@ -140,6 +151,9 @@ class TurnService:
             locked = await uow.sessions.get(session_id)
             if locked is None:
                 raise SessionNotFound
+            # Under the lease, so no turn can be saved between this check and ours.
+            if after_seq is not None and after_seq != locked.turn_count:
+                raise TurnOutOfDate
             _check_utterance(locked.state, utterance)
             await uow.commit()
         return TurnTicket(

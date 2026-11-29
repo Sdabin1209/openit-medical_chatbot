@@ -410,3 +410,87 @@ def test_body_and_yaml_problems_reported_together() -> None:
     files_with_problems = {problem.file for problem in caught.value.problems}
     assert files_with_problems == {"questionnaire.json", "phrases.yaml", "phrase-tables.yaml"}
     assert "surprise" in str(caught.value)
+
+
+# --- the page section --------------------------------------------------------------
+
+NATIONAL = Path(__file__).resolve().parents[3] / "questionnaires" / "national-health-screening"
+
+
+def national() -> QuestionnaireFiles:
+    return read_questionnaire_dir(NATIONAL)
+
+
+def national_with(old: str, new: str) -> QuestionnaireFiles:
+    files = national()
+    assert files.phrases_yaml.count(old) == 1, old
+    return QuestionnaireFiles(
+        files.questionnaire_json, files.phrases_yaml.replace(old, new), files.phrase_tables_yaml
+    )
+
+
+def test_page_section_loads() -> None:
+    page = load_questionnaire(national()).page
+
+    assert page is not None
+    assert (page.boolean_true, page.boolean_false) == ("예", "아니요")
+    assert page.blank_reasons == {
+        "UNCERTAIN": "모름",
+        "REFUSED": "거절",
+        "REQUEST_SKIP": "나중에",
+        "REASK_LIMIT": "되묻기 한도",
+    }
+    assert page.not_applicable == "해당 없음"
+    assert page.parent_unanswered == "앞 문항 답 없음"
+    assert page.split == {"Q8_2.duration_minutes": (60, 1), "Q9_2.duration_minutes": (60, 1)}
+    assert page.hidden_when_empty == frozenset(
+        {"Q7_1.amount", "Q7_1.unit", "Q7_2.amount", "Q7_2.unit"}
+    )
+
+
+def test_content_without_page_loads_with_page_none() -> None:
+    assert load_questionnaire(mini()).page is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("REASK_LIMIT: 되묻기 한도", "OTHER: 되묻기 한도", "REASK_LIMIT"),
+        (
+            '"Q8_2.duration_minutes": {split: [60, 1]}',
+            '"Q8_2.duration_minutes": {split: [60, 1]}\n    "Q4.answer": {split: [60, 1]}',
+            "integer나 decimal",
+        ),
+        (
+            '"Q8_2.duration_minutes": {split: [60, 1]}',
+            '"Q8_2.duration_minutes": {split: [60, 1]}\n    "Q8_1.days": {split: [60, 1]}',
+            "( ) 수",
+        ),
+        (
+            '"Q8_2.duration_minutes": {split: [60, 1]}',
+            '"Q8_2.duration_minutes": {split: [1, 60]}',
+            "내림차순",
+        ),
+        (
+            '"Q8_2.duration_minutes": {split: [60, 1]}',
+            '"Q8_2.duration_minutes": {split: [60, 2]}',
+            "1로 끝",
+        ),
+        (
+            '"Q8_2.duration_minutes": {split: [60, 1]}',
+            '"Q8_2.duration_minutes": {}',
+            "split이 있어야",
+        ),
+        (
+            '"Q7_1.unit": {hidden_when_empty: true}',
+            '"Q7_1.nope": {hidden_when_empty: true}',
+            "칸 키가 아니다",
+        ),
+        ("not_applicable: 해당 없음", 'not_applicable: ""', "비어 있다"),
+    ],
+)
+def test_page_problems(old: str, new: str, expected: str) -> None:
+    message = reject(national_with(old, new))
+
+    assert expected in message
+    assert "phrases.yaml: page" in message

@@ -24,6 +24,7 @@ from openit.application.errors import (
     SessionBusy,
     SessionNotActive,
     SessionNotFound,
+    TurnOutOfDate,
 )
 from openit.application.events import Done, Failed, Token, TurnErrorKind, TurnEvent, Waiting
 from openit.application.questionnaires import QuestionnaireService
@@ -437,6 +438,54 @@ async def test_utterance_length_counts_characters() -> None:
 
     assert ticket.utterance == "가" * 1000
     assert (await s.stored(rejected.id)).processing_token is None
+
+
+@pytest.mark.parametrize("after_seq", [None, 3], ids=["not-told", "up-to-date"])
+async def test_begin_takes_a_turn_that_is_up_to_date(after_seq: int | None) -> None:
+    s = await Setup().open()
+    session = await s.put(s.later_state(), turn_count=3)
+
+    ticket = await s.service().begin(PATIENT, session.id, UTTERANCE, after_seq=after_seq)
+
+    assert ticket.turn_count == 3
+
+
+@pytest.mark.parametrize(
+    ("turn_count", "after_seq", "utterance"),
+    [
+        (3, 2, UTTERANCE),
+        (3, 4, UTTERANCE),
+        # The greeting is already there: out of date, not a first turn's wrong words.
+        (1, 0, None),
+    ],
+    ids=["behind", "ahead", "greeted-elsewhere"],
+)
+async def test_begin_refuses_an_out_of_date_turn_and_commits_nothing(
+    turn_count: int, after_seq: int, utterance: str | None
+) -> None:
+    s = await Setup().open()
+    session = await s.put(s.later_state(), turn_count=turn_count)
+
+    with pytest.raises(TurnOutOfDate):
+        await s.service().begin(PATIENT, session.id, utterance, after_seq=after_seq)
+
+    stored = await s.stored(session.id)
+    assert (stored.processing_token, stored.processing_since) == (None, None)
+    assert stored.turn_count == turn_count
+
+
+async def test_after_seq_is_the_seq_of_the_last_saved_turn() -> None:
+    s = await Setup().open()
+    session = await s.put()
+    service = s.service(counselor=greeting_counselor())
+    await collect(service.stream(await service.begin(PATIENT, session.id, None, after_seq=0)))
+    last = (await s.turns(session.id))[-1].seq
+
+    with pytest.raises(TurnOutOfDate):
+        await service.begin(PATIENT, session.id, UTTERANCE, after_seq=last - 1)
+    ticket = await service.begin(PATIENT, session.id, UTTERANCE, after_seq=last)
+
+    assert ticket.turn_count == last == 1
 
 
 async def test_stale_lock_is_taken_over() -> None:

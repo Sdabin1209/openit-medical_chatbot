@@ -8,7 +8,13 @@ from dataclasses import dataclass
 
 from openit.application.errors import NoActiveQuestionnaire, QuestionnaireVersionConflict
 from openit.domain.migration import migrate_state
-from openit.domain.ports import Clock, QuestionnaireReader, ReadQuestionnaire, UnitOfWorkFactory
+from openit.domain.ports import (
+    Clock,
+    QuestionnaireReader,
+    QuestionnaireUnreadable,
+    ReadQuestionnaire,
+    UnitOfWorkFactory,
+)
 from openit.domain.types import QuestionnaireContent, QuestionnaireVersion, SessionStatus
 
 
@@ -36,6 +42,10 @@ class QuestionnaireService:
 
     async def activate(self, content: QuestionnaireContent) -> ActiveQuestionnaire:
         read = self._reader.read(content)
+        if read.page is None:
+            raise QuestionnaireUnreadable(
+                "the page section is required to activate a questionnaire"
+            )
         url = read.questionnaire.url
         version = read.questionnaire.version
         now = self._clock.now()

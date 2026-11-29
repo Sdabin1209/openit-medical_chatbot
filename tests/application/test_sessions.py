@@ -1,7 +1,10 @@
 """SessionService starts, lists, summarises, draws and deletes sessions."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -20,6 +23,7 @@ from openit.domain.types import (
     SessionStatus,
     StoredSession,
     StoredTurn,
+    ValueKind,
 )
 from tests.support.memory_uow import memory_uow_factory
 
@@ -69,6 +73,8 @@ class Setup:
         blank_reasons: dict[str, str] | None = None,
         updated_at: datetime = NOW,
         processing_since: datetime | None = None,
+        status: SessionStatus = SessionStatus.ACTIVE,
+        current_item: str | None = None,
     ) -> StoredSession:
         q = self.read.questionnaire
         session = StoredSession(
@@ -81,6 +87,8 @@ class Setup:
                 saved=saved or {},
                 blank_reasons=blank_reasons or {},
                 last_reply="reply",
+                status=status,
+                current_item=current_item,
             ),
             turn_count=0,
             processing_token=uuid4() if processing_since else None,
@@ -266,3 +274,166 @@ async def test_delete_removes_session() -> None:
     async with s.factory() as uow:
         assert await uow.sessions.get(stored.id) is None
         assert await uow.turns.list_for(stored.id) == []
+
+
+async def _fields(s: Setup, **put: Any) -> dict[str, Any]:
+    stored = await s.put(**put)
+    page = await s.service.page(PATIENT, stored.id)
+    return {f.key: f for item in page.items for f in item.fields}
+
+
+async def test_page_view_has_sections_prefixes_and_options() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q4.answer": True, "Q4_1.status": "current"})
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    q = s.read.questionnaire
+    assert page.title == q.title
+    assert page.current_item is None
+    assert [section.id for section in page.sections] == [section.id for section in q.sections]
+    first = page.sections[0]
+    assert first.entries[0].type == "note"
+    assert first.entries[1].type == "item"
+    assert first.entries[1].item_id == q.sections[0].entries[1].item_id
+    by_id = {item.id: item for item in page.items}
+    assert by_id["Q4_1"].prefix == q.item("Q4_1").prefix
+    assert by_id["Q4_1"].applicability_text is None
+    fields = {f.key: f for item in page.items for f in item.fields}
+    status = fields["Q4_1.status"]
+    assert status.label == q.field("Q4_1.status").text
+    assert status.kind is ValueKind.CHOICE
+    assert [(o.code, o.display) for o in status.options] == [
+        (c.code, c.display) for c in q.field("Q4_1.status").choices
+    ]
+    assert [o.code for o in status.options if o.selected] == ["current"]
+    answer = fields["Q4.answer"]
+    assert [(o.code, o.display, o.selected) for o in answer.options] == [
+        ("true", "예", True),
+        ("false", "아니요", False),
+    ]
+    assert fields["Q4_1.total_years"].blanks == [""]
+    grouped = fields["Q7_1[soju].amount"]
+    assert grouped.group is not None
+    assert (grouped.group.id, grouped.group.label) == ("Q7_1[soju]", "소주")
+    assert fields["Q4.answer"].group is None
+
+
+async def test_not_applicable_items_send_no_values() -> None:
+    s = await Setup().open()
+    fields = await _fields(
+        s,
+        saved={"Q4.answer": False, "Q4_1.status": "current", "Q4_1.total_years": 3},
+        blank_reasons={"Q4_1.daily_count": "UNCERTAIN"},
+    )
+
+    for key in ("Q4_1.status", "Q4_1.total_years", "Q4_1.daily_count"):
+        field = fields[key]
+        assert (field.value, field.display, field.blank_reason, field.blank_reason_text) == (
+            None,
+            None,
+            None,
+            None,
+        )
+        assert not any(o.selected for o in field.options)
+        assert field.blanks == []
+    stored_page = await _item_texts(s)
+    assert stored_page["Q6_1"] == "해당 없음"
+    assert stored_page["Q5_1"] == "앞 문항 답 없음"
+
+
+async def _item_texts(s: Setup) -> dict[str, str | None]:
+    stored = await s.put(saved={"Q6.answer": False})
+    page = await s.service.page(PATIENT, stored.id)
+    return {item.id: item.applicability_text for item in page.items}
+
+
+@pytest.mark.parametrize(
+    ("value", "blanks"),
+    [
+        (90, ["1", "30"]),
+        (45, ["0", "45"]),
+        (120, ["2", "0"]),
+        (90.3, ["1", "30.3"]),
+        (None, ["", ""]),
+    ],
+)
+async def test_split_blanks(value: SavedValue | None, blanks: list[str]) -> None:
+    s = await Setup().open()
+    saved: dict[str, SavedValue] = {"Q8_1.days": 3}
+    if value is not None:
+        saved["Q8_2.duration_minutes"] = value
+
+    fields = await _fields(s, saved=saved)
+
+    assert fields["Q8_2.duration_minutes"].blanks == blanks
+
+
+async def test_hidden_field_appears_only_with_value_or_reason() -> None:
+    s = await Setup().open()
+    assert "Q7_1.amount" not in await _fields(s)
+    drinks: dict[str, SavedValue] = {"Q7.frequency": 3, "Q7.does_not_drink": False}
+    assert "Q7_1.amount" in await _fields(s, saved={**drinks, "Q7_1.amount": 2})
+    assert "Q7_1.unit" in await _fields(s, saved=drinks, blank_reasons={"Q7_1.unit": "UNCERTAIN"})
+    assert "Q7_1.unit" not in await _fields(s, saved=drinks)
+
+
+async def test_blank_reason_text() -> None:
+    s = await Setup().open()
+    fields = await _fields(
+        s,
+        saved={"Q4.answer": True},
+        blank_reasons={"Q4_1.total_years": "REQUEST_SKIP", "Q4_1.daily_count": "WHAT"},
+    )
+
+    assert fields["Q4_1.total_years"].blank_reason_text == "나중에"
+    assert fields["Q4_1.daily_count"].blank_reason == "WHAT"
+    assert fields["Q4_1.daily_count"].blank_reason_text is None
+
+
+async def test_list_and_page_work_for_a_version_without_page() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q4.answer": True}, blank_reasons={"Q4_1.total_years": "UNCERTAIN"})
+    read = await s.questionnaires.version(s.version_id)
+    bare = replace(read, page=None)
+    s.questionnaires.version = AsyncMock(return_value=bare)  # type: ignore[method-assign]
+
+    listed = await s.service.list(PATIENT)
+    page = await s.service.page(PATIENT, stored.id)
+
+    assert [x.id for x in listed] == [stored.id]
+    fields = {f.key: f for item in page.items for f in item.fields}
+    assert fields["Q4.answer"].options == []
+    assert fields["Q4_1.total_years"].blank_reason_text is None
+    assert {item.applicability_text for item in page.items} == {None}
+
+
+async def test_current_item_only_while_active() -> None:
+    s = await Setup().open()
+    stored = await s.put(current_item="Q3")
+    ended = await s.put(status=SessionStatus.ENDED, current_item="Q3")
+
+    assert (await s.service.page(PATIENT, ended.id)).current_item is None
+    assert (await s.service.page(PATIENT, stored.id)).current_item == "Q3"
+
+
+async def test_two_blanks_without_split_send_no_blanks() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q8_1.days": 3, "Q8_2.duration_minutes": 90})
+    read = await s.questionnaires.version(s.version_id)
+    s.questionnaires.version = AsyncMock(return_value=replace(read, page=None))  # type: ignore[method-assign]
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    field = {f.key: f for item in page.items for f in item.fields}["Q8_2.duration_minutes"]
+    assert field.value == 90
+    assert field.blanks == []
+
+
+@pytest.mark.parametrize("value", [10**30, 1e30])
+async def test_huge_split_value_sends_no_blanks(value: SavedValue) -> None:
+    s = await Setup().open()
+
+    fields = await _fields(s, saved={"Q8_1.days": 3, "Q8_2.duration_minutes": value})
+
+    assert fields["Q8_2.duration_minutes"].blanks == []

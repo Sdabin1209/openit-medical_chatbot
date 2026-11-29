@@ -23,7 +23,7 @@ import secrets
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,6 +32,7 @@ from openit.application.errors import (
     IdentityUnavailable,
     NotApproved,
     NotAuthenticated,
+    ReauthenticationRequired,
 )
 from openit.domain.ports import Clock, IdentityProvider, IdentityProviderError, UnitOfWorkFactory
 from openit.domain.types import PatientId, StoredWebSession, Tokens
@@ -44,6 +45,18 @@ class _Frozen(BaseModel):
 class WebIdentity(_Frozen):
     patient: PatientId
     csrf_token: str
+    # When the patient logged in: the web session's `created_at`, which a token refresh
+    # keeps.
+    authenticated_at: datetime
+
+
+class SessionLimits(_Frozen):
+    """How long a web session still has, so that its page can clear itself in time."""
+
+    # Seconds without a request that counts as activity.
+    idle_seconds: int
+    # Seconds left of the session's maximum age.
+    remaining_seconds: int
 
 
 class NewSession(_Frozen):
@@ -140,7 +153,11 @@ class AuthService:
         async with self._uow_factory() as uow:
             await uow.web_sessions.touch(id_hash, now)
             await uow.commit()
-        return WebIdentity(patient=PatientId(session.sub), csrf_token=session.csrf_token)
+        return WebIdentity(
+            patient=PatientId(session.sub),
+            csrf_token=session.csrf_token,
+            authenticated_at=session.created_at,
+        )
 
     async def session_for_logout(self, session_id: str) -> StoredWebSession | None:
         """The stored session, without any approval or expiry check (design §15.1)."""
@@ -186,6 +203,19 @@ class AuthService:
         finally:
             await self._delete(id_hash)
         return True
+
+    def session_limits(self, identity: WebIdentity) -> SessionLimits:
+        """The idle limit, and what is left of the identity's maximum age."""
+        left = identity.authenticated_at + self._max_age - self._clock.now()
+        return SessionLimits(
+            idle_seconds=int(self._idle.total_seconds()),
+            remaining_seconds=max(0, int(left.total_seconds())),
+        )
+
+    def require_recent_login(self, identity: WebIdentity, max_age: timedelta) -> None:
+        """Raise ReauthenticationRequired when the login is older than `max_age` (ASVS 7.5.1)."""
+        if self._clock.now() - identity.authenticated_at > max_age:
+            raise ReauthenticationRequired()
 
     @staticmethod
     def verify_csrf(expected: str, given: str | None) -> None:

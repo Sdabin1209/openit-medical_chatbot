@@ -328,7 +328,8 @@ async def test_login_with_prompt_taken_out_is_refused(
 
             refused = await intruder.get(silent.headers["location"])
 
-        assert refused.status_code == 400, refused.text
+        assert refused.status_code == 303, refused.text
+        assert refused.headers["location"] == "/login-error"
         assert SESSION_COOKIE not in intruder.cookies
         assert '"error_kind": "auth:callback:StaleAuthentication"' in capsys.readouterr().err
 

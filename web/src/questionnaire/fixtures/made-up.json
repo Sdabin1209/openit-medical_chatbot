@@ -1,0 +1,792 @@
+{
+  "session_id": "11111111-1111-4111-8111-111111111111",
+  "status": "active",
+  "title": "Made-up form",
+  "current_item": "b1",
+  "items": [
+    {
+      "id": "a1",
+      "text": "Apple",
+      "prefix": "1",
+      "fields": [
+        {
+          "key": "a1.seen",
+          "label": "Seen",
+          "kind": "boolean",
+          "value": true,
+          "display": "yes",
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": true
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "a1.taken",
+          "label": "Taken",
+          "kind": "boolean",
+          "value": false,
+          "display": "no",
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": true
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "a2",
+      "text": "Banana",
+      "prefix": "1",
+      "fields": [
+        {
+          "key": "a2.seen",
+          "label": "Seen",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "a2.taken",
+          "label": "Taken",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "a3",
+      "text": "Cherry",
+      "prefix": "1",
+      "fields": [
+        {
+          "key": "a3.seen",
+          "label": "Seen",
+          "kind": "boolean",
+          "value": true,
+          "display": "yes",
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": true
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "a3.taken",
+          "label": "Taken",
+          "kind": "boolean",
+          "value": true,
+          "display": "yes",
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": true
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "b1",
+      "text": "Pick one",
+      "prefix": "2",
+      "fields": [
+        {
+          "key": "b1.answer",
+          "label": "Answer",
+          "kind": "choice",
+          "value": "x",
+          "display": "<b>x</b>",
+          "options": [
+            {
+              "code": "x",
+              "display": "<b>x</b>",
+              "selected": true
+            },
+            {
+              "code": "y",
+              "display": "Other",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "c1",
+      "text": "Length",
+      "prefix": "3",
+      "fields": [
+        {
+          "key": "c1.minutes",
+          "label": "( )\uc2dc\uac04 ( )\ubd84",
+          "kind": "integer",
+          "value": 90,
+          "display": "90",
+          "options": [],
+          "blanks": [
+            "1",
+            "30"
+          ],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "c2",
+      "text": "Spell",
+      "prefix": "3",
+      "fields": [
+        {
+          "key": "c2.days",
+          "label": "Days of spell",
+          "kind": "integer",
+          "value": 4,
+          "display": "4",
+          "options": [],
+          "blanks": [
+            "4"
+          ],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "d1",
+      "text": "Skipped row",
+      "prefix": "4",
+      "fields": [
+        {
+          "key": "d1.answer",
+          "label": "Answer",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "not_applicable",
+      "applicability_text": "Not for you"
+    },
+    {
+      "id": "e1",
+      "text": "Unsure row",
+      "prefix": "5",
+      "fields": [
+        {
+          "key": "e1.answer",
+          "label": "Answer",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": null,
+          "blank_reason": "UNCERTAIN",
+          "blank_reason_text": "Unsure noted"
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "f1",
+      "text": "Old data",
+      "prefix": "6",
+      "fields": [
+        {
+          "key": "f1.amount",
+          "label": "Amount",
+          "kind": "integer",
+          "value": 12,
+          "display": "12 units",
+          "options": [],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "f1.flag",
+          "label": "Flag",
+          "kind": "boolean",
+          "value": true,
+          "display": "flag set",
+          "options": [],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "g1",
+      "text": "Mixed rows",
+      "prefix": "7",
+      "fields": [
+        {
+          "key": "g1.seen",
+          "label": "Seen",
+          "kind": "boolean",
+          "value": true,
+          "display": "yes",
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": true
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "g1.one",
+            "label": "First"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "g1.taken",
+          "label": "Taken",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "g1.one",
+            "label": "First"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "g1.seen2",
+          "label": "Seen",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "g1.two",
+            "label": "Second"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "g1.taken2",
+          "label": "Taken",
+          "kind": "boolean",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "true",
+              "display": "Yes",
+              "selected": false
+            },
+            {
+              "code": "false",
+              "display": "No",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "g1.two",
+            "label": "Second"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "g1.extra",
+          "label": "Extra",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "p",
+              "display": "Pee",
+              "selected": false
+            },
+            {
+              "code": "q",
+              "display": "Cue",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "g1.three",
+            "label": "Third"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "h1",
+      "text": "Count it",
+      "prefix": "8",
+      "fields": [
+        {
+          "key": "h1.count",
+          "label": "( )times",
+          "kind": "integer",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "i1",
+      "text": "Count again",
+      "prefix": "9",
+      "fields": [
+        {
+          "key": "i1.count",
+          "label": "( )times",
+          "kind": "integer",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": null,
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "not_applicable",
+      "applicability_text": "Not for you either"
+    },
+    {
+      "id": "j1",
+      "text": "Which drinks",
+      "prefix": "10",
+      "fields": [
+        {
+          "key": "j1.tea.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": {
+            "id": "j1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.tea.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "j1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.milk.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [
+            ""
+          ],
+          "group": {
+            "id": "j1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "j1.milk.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "j1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "enabled",
+      "applicability_text": null
+    },
+    {
+      "id": "k1",
+      "text": "Most in a day",
+      "prefix": "10",
+      "fields": [
+        {
+          "key": "k1.tea.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": {
+            "id": "k1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.tea.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "k1.tea",
+            "label": "Tea"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.milk.amount",
+          "label": "Amount",
+          "kind": "decimal",
+          "value": null,
+          "display": null,
+          "options": [],
+          "blanks": [],
+          "group": {
+            "id": "k1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        },
+        {
+          "key": "k1.milk.unit",
+          "label": "Unit",
+          "kind": "choice",
+          "value": null,
+          "display": null,
+          "options": [
+            {
+              "code": "cup",
+              "display": "Cup",
+              "selected": false
+            },
+            {
+              "code": "jug",
+              "display": "Jug",
+              "selected": false
+            }
+          ],
+          "blanks": [],
+          "group": {
+            "id": "k1.milk",
+            "label": "Milk"
+          },
+          "blank_reason": null,
+          "blank_reason_text": null
+        }
+      ],
+      "applicability": "not_applicable",
+      "applicability_text": "Skipped as a whole"
+    }
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "title": "Sample part",
+      "entries": [
+        {
+          "type": "note",
+          "text": "Mark each row."
+        },
+        {
+          "type": "item",
+          "item_id": "a1"
+        },
+        {
+          "type": "item",
+          "item_id": "a2"
+        },
+        {
+          "type": "item",
+          "item_id": "a3"
+        },
+        {
+          "type": "item",
+          "item_id": "b1"
+        },
+        {
+          "type": "item",
+          "item_id": "c1"
+        },
+        {
+          "type": "item",
+          "item_id": "c2"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "Other part",
+      "entries": [
+        {
+          "type": "item",
+          "item_id": "d1"
+        },
+        {
+          "type": "item",
+          "item_id": "e1"
+        },
+        {
+          "type": "item",
+          "item_id": "f1"
+        },
+        {
+          "type": "item",
+          "item_id": "g1"
+        },
+        {
+          "type": "item",
+          "item_id": "h1"
+        },
+        {
+          "type": "item",
+          "item_id": "i1"
+        },
+        {
+          "type": "item",
+          "item_id": "j1"
+        },
+        {
+          "type": "item",
+          "item_id": "k1"
+        }
+      ]
+    }
+  ]
+}

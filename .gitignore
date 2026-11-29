@@ -7,3 +7,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .superpowers/
+
+web/node_modules/
+web/dist/

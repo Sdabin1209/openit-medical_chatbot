@@ -18,9 +18,9 @@ The session cookie is set and deleted only here, so its attributes are in one pl
 The errors the application raises become problem details in `problems.py`.
 """
 
-from typing import Final
+from typing import Annotated, Final
 
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
 from fastapi.security.utils import get_authorization_scheme_param
 from pydantic import BaseModel
 
@@ -85,6 +85,11 @@ async def web_patient(request: Request, services: ServicesDep) -> WebIdentity:
         return await services.auth.authenticate_session(session_id)
     except NotAuthenticated as error:
         raise WebNotAuthenticated(error.reason) from error
+
+
+async def web_patient_id(identity: Annotated[WebIdentity, Depends(web_patient)]) -> PatientId:
+    """The patient of the web session, for the routes that need nothing else of it."""
+    return identity.patient
 
 
 async def web_session_optional(request: Request, services: ServicesDep) -> StoredWebSession | None:

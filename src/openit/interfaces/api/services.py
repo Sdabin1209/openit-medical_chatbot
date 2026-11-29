@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
@@ -21,6 +22,8 @@ class Services:
     api_keys: ApiKeyService
     readiness: Callable[[], Awaitable[dict[str, bool]]]
     rate_limits: RateLimits
+    # How recent the web login must be to issue an API key (ASVS 7.5.1).
+    api_key_issue_max_session: timedelta
 
 
 def get_services(request: Request) -> Services:

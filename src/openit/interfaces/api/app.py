@@ -8,6 +8,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontext
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI
@@ -40,7 +41,7 @@ from openit.application.turns import TurnService
 from openit.domain.ports import Ports
 from openit.domain.types import PatientId, QuestionnaireContent
 from openit.interfaces.api.account import router as account_router
-from openit.interfaces.api.auth import api_patient, web_patient
+from openit.interfaces.api.auth import api_patient, web_patient, web_patient_id
 from openit.interfaces.api.cache_control import NoStoreMiddleware
 from openit.interfaces.api.health import READINESS_TIMEOUT_SECONDS
 from openit.interfaces.api.health import router as health_router
@@ -55,9 +56,11 @@ from openit.interfaces.api.login import (
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.request_id import RequestIdMiddleware
+from openit.interfaces.api.security_headers import SecurityHeadersMiddleware
 from openit.interfaces.api.services import Services
-from openit.interfaces.api.sessions import router as sessions_router
-from openit.interfaces.api.turns import router as turns_router
+from openit.interfaces.api.sessions import session_router
+from openit.interfaces.api.turns import turn_router
+from openit.interfaces.api.web import INDEX_FILE, mount_web
 from openit.interfaces.logging import configure_logging
 from openit.interfaces.settings import AppSettings
 
@@ -84,6 +87,7 @@ _VERSION_CONFLICT: Final = (
     "the configured questionnaire's url and version are registered with different content;"
     " to change the content, raise the version in all three questionnaire files"
 )
+_NO_WEB_INDEX: Final = "OPENIT_WEB_DIR is set but has no index.html; build the web app first"
 
 
 class StartupRefused(RuntimeError):
@@ -114,7 +118,9 @@ class _ApiApp(FastAPI):
     exception gets neither header and its log line no request ID."""
 
     def build_middleware_stack(self) -> ASGIApp:
-        return RequestIdMiddleware(NoStoreMiddleware(super().build_middleware_stack()))
+        docs = frozenset(path for path in (self.docs_url, self.redoc_url) if path is not None)
+        secured = SecurityHeadersMiddleware(super().build_middleware_stack(), without_policy=docs)
+        return RequestIdMiddleware(NoStoreMiddleware(secured))
 
 
 def create_api(
@@ -125,18 +131,22 @@ def create_api(
     oidc: OidcSettings | None = None,
     lifespan: Lifespan | None = None,
     expose_api_docs: bool = False,
+    account_console_url: str | None = None,
+    web_dir: Path | None = None,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`.
 
     The two dependency arguments replace the credential checks, for tests only. Without
     `oidc`, `/auth/login` and `/auth/callback` are not mounted. The API docs are served
-    only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
+    only when `expose_api_docs` is set (design §8, ASVS 13.4.5). The web build in `web_dir`
+    is served when given."""
     app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
         docs_url="/docs" if expose_api_docs else None,
         redoc_url="/redoc" if expose_api_docs else None,
         openapi_url="/openapi.json" if expose_api_docs else None,
     )
+    app.state.account_console_url = account_console_url
     if services is not None:
         app.state.services = services
     if patient_dependency is not None:
@@ -145,8 +155,13 @@ def create_api(
         app.dependency_overrides[web_patient] = web_identity_dependency
     register_problem_handlers(app)
     app.include_router(health_router)
-    app.include_router(sessions_router)
-    app.include_router(turns_router)
+    # The same routes twice: bearer for API keys, cookie and CSRF for the browser.
+    for prefix, patient in (
+        ("/api/v1/sessions", api_patient),
+        ("/account/sessions", web_patient_id),
+    ):
+        app.include_router(session_router(prefix, patient))
+        app.include_router(turn_router(prefix, patient))
     app.include_router(logout_router)
     app.include_router(account_router)
     if oidc is not None:
@@ -161,6 +176,8 @@ def create_api(
             same_site="lax",
         )
         app.include_router(login_router)
+    if web_dir is not None:
+        mount_web(app, web_dir)
     return app
 
 
@@ -324,6 +341,7 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         api_keys=api_keys,
         readiness=_readiness(engine, http, settings.vllm_a_url, settings.vllm_b_url),
         rate_limits=rate_limits,
+        api_key_issue_max_session=timedelta(minutes=settings.api_key_issue_max_session_minutes),
     )
 
     model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)
@@ -340,6 +358,11 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
     stack.push_async_callback(_stop, asyncio.create_task(_maintain_daily(jobs)))
 
 
+def _account_console_url(settings: AppSettings) -> str:
+    realm = quote(settings.keycloak_realm, safe="")
+    return f"{settings.keycloak_public_url.rstrip('/')}/realms/{realm}/account"
+
+
 def create_app(
     settings: AppSettings,
     *,
@@ -348,6 +371,8 @@ def create_app(
     """The service app. Its lifespan opens the database, registers the configured
     questionnaire, builds the model adapters and the services, and closes them all
     again; a failed startup closes whatever it had opened before it re-raises."""
+    if settings.web_dir is not None and not (settings.web_dir / INDEX_FILE).is_file():
+        raise StartupRefused(_NO_WEB_INDEX)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -381,6 +406,8 @@ def create_app(
         ),
         lifespan=lifespan,
         expose_api_docs=settings.expose_api_docs,
+        account_console_url=_account_console_url(settings),
+        web_dir=settings.web_dir,
     )
 
 

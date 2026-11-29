@@ -9,6 +9,13 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Proxy" below).
 - The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
 
+Fix first, from the final re-review of phase 6 (parked there; nothing is deployed before phase 7):
+
+- **An old tab is not cleared when someone else logs in on the same browser** (shared PC). It keeps the previous patient's data, and its reads use the new cookie. Fix: a `{type: "login", login}` message in `web/src/sessionChannel.ts` (and `read()`), sent when the session loads; a tab holding another login moves to the replaced screen. Do not reuse `seen`. Update the ASVS 14.3.1 wording.
+- **The time-limit warning can cover the tab row on narrow screens** (WCAG 2.4.11, AA). `.session-warning` and `.tab-list` both stick at `top: 0`. For example `body:has(.session-warning) .tab-list { position: static; }`, and check focus under the banner.
+- `web/src/pages/ReplacedPage.tsx` passes the current path to `location.replace` without the internal-path check: use `/` when it starts with `//`.
+- Smaller: the warning is inert while a confirm `<dialog>` is open.
+
 ## Rate limits at the proxy (ruling R22, ASVS item 18, Q87; ASVS 2.4.1, 6.1.1, 6.3.1)
 
 - Nothing limits credential stuffing (one try on each of many accounts) or automated signup today. Keycloak's lockout is per account, and the app's `auth` limit covers only the app's `/auth/login` and `/auth/callback`; passwords and OTPs go straight to Keycloak's forms on `auth.<domain>`. 25 of 25 registrations from one address were accepted in 1.4 s.
@@ -25,9 +32,26 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
 - No response buffering for `text/event-stream`, and forward client disconnects to the app.
 - A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
-- HSTS (one year, subdomains) and the security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy`, CSP `frame-ancestors 'none'`, and `sandbox` or a `Sec-Fetch-*` rule for API responses (3.2.1, 3.4.x).
+- **Which layer sends which security header** (phase 6):
+  - The app sends `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response of its own (`interfaces/api/security_headers.py`). nginx adds none of the three on the app host: a second CSP applies beside the first and drifts from it.
+  - nginx sends HSTS (one year, subdomains) on both hosts. Keycloak already sends one; check that a response carries it once.
+  - CSP `sandbox` for API responses (3.2.1) is not there yet. If phase 7 uses it, add the directive to the **app's** policy for the JSON and SSE routes, not in nginx. A `Sec-Fetch-*` rule instead would be a request check and may live in nginx.
+  - Keycloak's host: Keycloak sends its own headers, from the realm's `browserSecurityHeaders`. nginx adds no CSP there either (see "Keycloak" below, 3.4.3).
+- **Keep the app's caching:** `/assets/*` (content-hashed names) answers `public, max-age=31536000, immutable`; everything else `no-store`. The proxy passes both through, overrides neither, and keeps no response cache of its own.
 - Port 80 redirects user pages only; `/api` is refused, not redirected (4.1.2). Overwrite `X-Forwarded-*` (4.1.3). Block TRACE, no directory listing, no response cache.
 - TLS 1.2 and 1.3 with the operator's publicly trusted certificate (12.x). nginx: name `ssl_protocols` and `ssl_ciphers`.
+
+## Web screens (phase 6)
+
+- **Open a questionnaire in a real Firefox** before release (start one, answer a few items, look at the form). Playwright's Firefox segfaults under axe on that screen; it never did without axe, but no real Firefox release has been tried.
+- **Session limits reach the page:** `/account/session` gives the idle limit and the time left from `OPENIT_SESSION_IDLE_MINUTES` and `OPENIT_SESSION_MAX_HOURS`, and the page clears itself by them (ASVS 14.3.1). Changing them needs no web change. The page warns five minutes before either end (WCAG 2.2.1), so an idle limit of five minutes or less would show the warning all the time.
+- **`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.
+- **Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.
+- **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1).
+- **`OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`** (`api_key_issue_max_session_minutes`, default 10): how recent a web login must be to issue an API key (ASVS 7.5.1). Put it in the settings sample and the install document; bound it to a positive number.
+- **Korean screens stop at the `openit` realm** (Q39). The `master` realm and its admin console stay English: the realm file does not configure them. Say so in the install document, or turn internationalization on for `master` at install. The account console of `openit` is Korean except these strings of Keycloak 26.8.2 (checked 2026-11-29): the page title "Account Management", the client name "Account Console" (device activity and applications pages; a realm setting could rename the client), and the accessible names "navigation", "Global", "credential list", "device-sessions-content" and "Details". The realm's `displayName` "openit" heads the login pages.
+- **Keycloak accessibility findings** (axe, 26.8.2, not fixed by us): the account console's language picker (`label-content-name-mismatch`) and its row menu button on a phone (`button-name`). `tests/browser/test_web_flow.py` lists them as known; recheck on a Keycloak upgrade.
+- **Browser tests** need `web/node_modules` (they build `web/dist`) and the Playwright image; the server inside it downloads `playwright` with `npx` at each session, so they need network.
 
 ## The model servers (ASVS item 12, Q87)
 
@@ -60,6 +84,7 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - **Two distinct Keycloak URLs (design §15.5).** Every test so far gives the same address as public and internal (two addresses only against the fake). A compose test must check the login and the introspection with `keycloak_public_url` and `keycloak_internal_url` different.
 - **Realm updates** go through `keycloak-config-cli` as a one-shot compose service, re-applying the same JSON (design §15.13). The import runs only at the first start.
 - **Realm changes still to make** (keep `tests/deploy/test_keycloak_realm.py` passing):
+  - **A stricter CSP on Keycloak's screens (3.4.3, moved from phase 6).** Measured 2026-11-29 on 26.8.2 with the realm file: the login, registration, wrong-password, account console and error pages all send `Content-Security-Policy: frame-src 'self'; frame-ancestors 'self'; object-src 'none';` (with `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS one year with subdomains). There is no `base-uri`, `default-src` or `script-src`, and the pages carry 3 to 7 inline scripts, an import map among them; none has a `<base>` element. Set `browserSecurityHeaders.contentSecurityPolicy` in the realm file: at least `base-uri 'none'` and `object-src 'none'`, and a script restriction if the 26.8.2 themes work under one. Inline scripts rule out a bare `script-src 'self'`; find out whether Keycloak can send nonces or whether hashes hold, and if neither works, ask the user about an exception. Check every screen in a browser (login, registration, OTP setup, account console) for CSP refusals, and test the headers.
   - An event retention (`eventsExpiration`); events, with usernames and IP addresses, grow without limit today.
   - Consider `sslRequired: all` behind the proxy.
   - Phase 5 already set `max_auth_age=0`, turned recovery codes and the `account` client's flow off, made the RSA keys 3072 and narrowed `openit-web`. The file now names `requiredActions` and the key providers, and naming any replaces all of Keycloak's defaults: after a Keycloak upgrade, add new default required actions to the file.
@@ -119,6 +144,6 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 
 ## ASVS rows owned by phase 7
 
-2.4.1, 3.2.1, 3.4.1, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
+2.4.1, 3.2.1, 3.4.1, 3.4.3, 3.4.4, 3.4.5, 3.4.6, 3.5.4, 4.1.2, 4.1.3, 4.2.1, 6.1.1, 6.2.4, 6.2.11, 6.2.12, 6.3.1, 6.3.2, 6.3.4, 6.4.4, 7.4.2, 7.5.1, 11.1.1, 12.1.1, 12.1.2, 12.2.1, 12.2.2, 13.2.2, 13.2.3, 13.2.4, 13.2.5, 13.3.2, 13.4.1, 13.4.2, 13.4.3, 13.4.4, 13.4.5, 14.2.2, 14.2.4, 15.1.1, 15.1.2, 15.2.1, 15.2.2, 15.2.3, 15.3.4, 16.1.1, 16.2.2, 16.2.3, 16.2.4, 16.4.2.
 
 Exceptions with a deployment part: 12.3.1 (TLS for the weights download), 12.3.3, 13.3.1.

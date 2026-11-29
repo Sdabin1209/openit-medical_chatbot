@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import yaml
 from fastapi import Header
 from limits import RateLimitItemPerMinute
 from limits.storage import MemoryStorage
@@ -198,6 +199,15 @@ async def _done(client: httpx.AsyncClient, session_id: UUID, utterance: str | No
     return str(final.data["status"])
 
 
+def _hidden_without_save(saves: dict[str, Any]) -> set[str]:
+    words = yaml.safe_load((NATIONAL_DIR / "phrases.yaml").read_text(encoding="utf-8"))["page"]
+    return {
+        key
+        for key, layout in words["fields"].items()
+        if layout.get("hidden_when_empty") and key not in saves
+    }
+
+
 def _page_fields(page: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
     return {
         field["key"]: (field["value"], field["blank_reason"])
@@ -242,8 +252,13 @@ async def test_full_questionnaire_to_end(postgres_url: str) -> None:
     assert page["status"] == "ended"
     assert {item["applicability"] for item in page["items"]} == {"enabled"}
     saves = scripted_saves(script)
+    # A field the page shows only with content stays out of it when nothing was saved.
+    hidden = _hidden_without_save(saves)
     assert _page_fields(page) == {
-        field.key: (saves.get(field.key), None) for item in NATIONAL.items for field in item.fields
+        field.key: (saves.get(field.key), None)
+        for item in NATIONAL.items
+        for field in item.fields
+        if field.key not in hidden
     }
     for item in page["items"]:
         # Every item got an answer, and every saved value has its display text.
@@ -291,7 +306,7 @@ async def test_restart_mid_turn_resumes_from_saved_state(postgres_url: str) -> N
 
 async def test_new_version_continues_session(postgres_url: str, tmp_path: Path) -> None:
     await upgrade_to_head(postgres_url)
-    new_version = "1.3.0"
+    new_version = "1.4.0"
     assert NATIONAL.version != new_version
     async with _models() as models:
         async with _running(_settings(postgres_url, models, NATIONAL_DIR)) as client:

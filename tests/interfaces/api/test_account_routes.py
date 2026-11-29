@@ -2,7 +2,8 @@
 ruling R14). Web sessions only, CSRF on every change, JSON bodies only."""
 
 import dataclasses
-from datetime import datetime
+import json
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -11,10 +12,11 @@ from limits import RateLimitItemPerHour
 from limits.storage import MemoryStorage
 
 from openit.application.auth import NewSession
-from openit.domain.types import PatientId
+from openit.domain.types import PatientId, Tokens
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.auth import CSRF_HEADER, SESSION_COOKIE
 from openit.interfaces.api.rate_limit import RateLimits
+from openit.interfaces.logging import configure_logging
 from tests.interfaces.api.conftest import ROLE, ApiSetup, client_for
 
 pytestmark = pytest.mark.asyncio
@@ -60,7 +62,13 @@ async def test_account_session_returns_csrf(api: ApiSetup) -> None:
         unapproved = await client.get("/account/session", headers=_cookie(pending))
 
     assert mine.status_code == 200
-    assert mine.json() == {"csrf_token": session.csrf_token}
+    assert mine.json() == {
+        "csrf_token": session.csrf_token,
+        "account_console_url": None,
+        # The server's own limits (30 minutes idle, 12 hours at most), for the page's timer.
+        "idle_timeout_seconds": 30 * 60,
+        "expires_in_seconds": 12 * 60 * 60,
+    }
     assert mine.headers["cache-control"] == "no-store"
     assert anonymous.status_code == 401
     assert unapproved.status_code == 403
@@ -255,3 +263,50 @@ async def test_api_key_issue_limited_per_patient(api: ApiSetup) -> None:
     assert theirs.status_code == 201
     # Equal creation times: the order between the two is not told.
     assert sorted(key["label"] for key in listed.json()) == ["k0", "k1"]
+
+
+async def test_issue_needs_a_recent_login(
+    api: ApiSetup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging()
+    session = await _session(api)
+    headers = _headers(session)
+    refreshes: list[str] = []
+    real_refresh = api.idp.refresh
+
+    async def spy(refresh_token: str) -> Tokens | None:
+        refreshes.append("refreshed")
+        return await real_refresh(refresh_token)
+
+    monkeypatch.setattr(api.idp, "refresh", spy)
+    async with client_for(api.authenticating_app()) as client:
+        # Past the access token's life, so this request refreshes the tokens.
+        api.setup.clock.current += timedelta(minutes=9)
+        recent = await client.post(KEYS, json={"label": "a"}, headers=headers)
+        refreshed_before_old = list(refreshes)
+        capsys.readouterr()
+        api.setup.clock.current += timedelta(minutes=2)
+        old = await client.post(KEYS, json={"label": "b"}, headers=headers)
+        listed = await client.get(KEYS, headers=headers)
+
+    assert recent.status_code == 201
+    # A token refresh happened since the login, and it did not renew the login.
+    assert refreshed_before_old == ["refreshed"]
+    assert old.status_code == 403
+    assert old.json()["type"] == "/problems/reauthentication-required"
+    assert "auth:reauthentication" in [
+        json.loads(line)["error_kind"]
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("{") and "error_kind" in line
+    ]
+    assert [key["label"] for key in listed.json()] == ["a"]
+
+
+async def test_account_session_gives_the_console_url(api: ApiSetup) -> None:
+    session = await _session(api)
+    url = "https://auth.example.test/realms/openit/account"
+    app = create_api(api.services(), account_console_url=url)
+    async with client_for(app) as client:
+        response = await client.get("/account/session", headers=_cookie(session))
+
+    assert response.json()["account_console_url"] == url

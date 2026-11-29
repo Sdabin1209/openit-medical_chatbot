@@ -1,5 +1,7 @@
 """`Cache-Control: no-store` on every response but the health probes (phase 5 design §8,
-§15.18; ASVS 14.3.2). Pure ASGI middleware, so streaming responses pass through untouched."""
+§15.18; ASVS 14.3.2). The one exception is a successful asset of the web build: its file
+names carry a content hash, so it is cached for good (phase 6 design §4). Pure ASGI
+middleware, so streaming responses pass through untouched."""
 
 from typing import Final
 
@@ -7,6 +9,8 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _UNMARKED_PATHS: Final = frozenset({"/healthz", "/readyz"})
+ASSETS_PREFIX: Final = "/assets/"
+_IMMUTABLE: Final = "public, max-age=31536000, immutable"
 
 
 class NoStoreMiddleware:
@@ -20,7 +24,10 @@ class NoStoreMiddleware:
 
         async def send_no_store(message: Message) -> None:
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                is_asset = scope["path"].startswith(ASSETS_PREFIX) and message["status"] == 200
+                MutableHeaders(scope=message)["Cache-Control"] = (
+                    _IMMUTABLE if is_asset else "no-store"
+                )
             await send(message)
 
         await self.app(scope, receive, send_no_store)

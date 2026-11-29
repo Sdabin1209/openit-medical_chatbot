@@ -1,6 +1,9 @@
 {
   "realm": "openit",
   "enabled": true,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["ko"],
+  "defaultLocale": "ko",
   "displayName": "openit",
   "sslRequired": "external",
   "registrationAllowed": true,

@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -51,6 +52,7 @@ class ApiSetup:
             api_keys=self.api_keys,
             readiness=ready,
             rate_limits=RateLimits(MemoryStorage()),
+            api_key_issue_max_session=timedelta(minutes=10),
         )
 
     def app(
@@ -63,9 +65,11 @@ class ApiSetup:
 
         return create_api(self.services(interpreter, counselor), patient_dependency=patient)
 
-    def authenticating_app(self) -> FastAPI:
+    def authenticating_app(
+        self, interpreter: Interpreter | None = None, counselor: Counselor | None = None
+    ) -> FastAPI:
         """The API with its real credential checks against the fake identity provider."""
-        return create_api(self.services())
+        return create_api(self.services(interpreter, counselor))
 
 
 @pytest_asyncio.fixture

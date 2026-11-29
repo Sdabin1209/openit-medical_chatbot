@@ -600,3 +600,18 @@ async def test_the_refresh_lock_goes_when_a_refresh_fails_or_is_cancelled() -> N
     release.set()
     assert (await first).patient == ALICE
     assert setup.service._refresh_locks == {}
+
+
+async def test_session_limits_are_the_idle_limit_and_what_is_left_of_the_maximum_age() -> None:
+    setup = Setup()
+    session = await setup.login()
+    setup.clock.advance(timedelta(minutes=20))
+    identity = await setup.service.authenticate_session(session.session_id)
+
+    limits = setup.service.session_limits(identity)
+    setup.clock.advance(MAX_AGE)
+    spent = setup.service.session_limits(identity)
+
+    assert limits.idle_seconds == IDLE.total_seconds()
+    assert limits.remaining_seconds == (MAX_AGE - timedelta(minutes=20)).total_seconds()
+    assert spent.remaining_seconds == 0

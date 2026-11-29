@@ -43,7 +43,14 @@ async def test_questionnaire_page_has_items_and_no_reply(api: ApiSetup) -> None:
         response = await client.get(f"/api/v1/sessions/{session.id}/questionnaire")
     page = response.json()
     assert response.status_code == 200
-    assert set(page) == {"session_id", "status", "items"}
+    assert set(page) == {
+        "session_id",
+        "status",
+        "items",
+        "title",
+        "current_item",
+        "sections",
+    }
     assert [item["id"] for item in page["items"]] == [
         item.id for item in api.setup.read.questionnaire.items
     ]

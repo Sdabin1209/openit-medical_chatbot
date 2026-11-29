@@ -18,7 +18,8 @@ from openit.domain.types import Introspection, PatientId
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.rate_limit import LimitName, RateLimits, client_address
 from openit.interfaces.logging import configure_logging
-from tests.domain.turn.fakes import FakeCounselor
+from tests.application.test_turns import next_no
+from tests.domain.turn.fakes import FakeCounselor, FakeInterpreter
 from tests.interfaces.api.conftest import ROLE, ApiSetup, client_for
 
 pytestmark = pytest.mark.asyncio
@@ -244,3 +245,37 @@ async def test_one_ipv6_64_shares_a_limit(api: ApiSetup) -> None:
             statuses.append((await client.get("/api/v1/sessions", headers=bad)).status_code)
 
     assert statuses == [401, 429, 401]
+
+
+async def test_web_and_api_share_the_turn_limit(api: ApiSetup) -> None:
+    from limits import RateLimitItemPerMinute
+
+    from openit.interfaces.api.auth import CSRF_HEADER, SESSION_COOKIE
+
+    api.idp.add_user("p1", roles=(ROLE,))
+    web = await api.auth.start_session(api.idp.login("p1"), "p1", None)
+    key = await api.api_keys.issue(PatientId("p1"), "k")
+    headers = {"Cookie": f"{SESSION_COOKIE}={web.session_id}", CSRF_HEADER: web.csrf_token}
+    bearer = {"Authorization": f"Bearer {api.idp.key_token(key.client_id)}"}
+    session = await api.put()
+    services = dataclasses.replace(
+        api.services(FakeInterpreter(next_no()), FakeCounselor(["a"], ["b"])),
+        rate_limits=RateLimits(MemoryStorage(), {"turn": RateLimitItemPerMinute(2)}),
+    )
+    async with client_for(create_api(services)) as client:
+        via_api = await client.post(f"/api/v1/sessions/{session.id}/turns", json={}, headers=bearer)
+        via_web = await client.post(
+            f"/account/sessions/{session.id}/turns", json={"utterance": "아니요"}, headers=headers
+        )
+        refused_web = await client.post(
+            f"/account/sessions/{session.id}/turns", json={}, headers=headers
+        )
+        refused_api = await client.post(
+            f"/api/v1/sessions/{session.id}/turns", json={}, headers=bearer
+        )
+
+    assert via_api.status_code == 200
+    assert via_web.status_code == 200
+    assert refused_web.status_code == refused_api.status_code == 429
+    assert refused_web.headers["retry-after"]
+    assert refused_web.json()["type"] == "/problems/rate-limited"

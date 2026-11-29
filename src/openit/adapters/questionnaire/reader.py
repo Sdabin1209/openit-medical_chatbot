@@ -22,4 +22,5 @@ class DataQuestionnaireReader:
             questionnaire=loaded.questionnaire,
             phrase_book=DataPhraseBook(loaded),
             content_hash=loaded.content_hash,
+            page=loaded.page,
         )
