@@ -56,6 +56,7 @@ from openit.interfaces.api.login import (
     login_router,
     logout_router,
 )
+from openit.interfaces.api.method_bound import BoundMethodMiddleware
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.request_id import RequestIdMiddleware
@@ -122,7 +123,8 @@ class _ApiApp(FastAPI):
 
     def build_middleware_stack(self) -> ASGIApp:
         docs = frozenset(path for path in (self.docs_url, self.redoc_url) if path is not None)
-        secured = SecurityHeadersMiddleware(super().build_middleware_stack(), without_policy=docs)
+        inner = BoundMethodMiddleware(super().build_middleware_stack())
+        secured = SecurityHeadersMiddleware(inner, without_policy=docs)
         return RequestIdMiddleware(NoStoreMiddleware(secured))
 
 
