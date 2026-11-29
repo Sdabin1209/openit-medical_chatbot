@@ -22,4 +22,4 @@ def test_the_export_carries_the_four_event_components_and_sorted_keys() -> None:
         schema["components"]["schemas"]
     )
     text = render()
-    assert text == json.dumps(json.loads(text), sort_keys=True, indent=2) + "\n"
+    assert text == json.dumps(json.loads(text), sort_keys=True, indent=2, ensure_ascii=False) + "\n"

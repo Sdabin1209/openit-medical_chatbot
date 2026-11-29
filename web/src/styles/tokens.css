@@ -16,6 +16,7 @@
   --space-5: 2.5rem;
 
   --font-body: system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-weight-strong: 700;
   --font-size-body: 1rem;
   --line-height-body: 1.6;
   --radius: 0.375rem;

@@ -96,10 +96,28 @@ describe("AuthGate", () => {
 
   it("shows a message on a 503", async () => {
     server({
-      "/account/session": { status: 503, problem: true, body: { type: "/problems/identity-provider-unavailable" } },
+      "/account/session": { status: 503, problem: true, body: { type: "/problems/identity-unavailable" } },
     });
     renderGate();
     expect(await screen.findByRole("alert")).toHaveTextContent("로그인 서비스에 연결할 수 없습니다");
+  });
+
+  it("does not blame the login service for other failures", async () => {
+    server({ "/account/session": { status: 500, problem: true, body: { type: "/problems/internal" } } });
+    renderGate();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("화면을 불러오지 못했습니다");
+    expect(alert).not.toHaveTextContent("로그인 서비스");
+  });
+
+  it("goes home when the stored login is gone while logging out of the not-approved page", async () => {
+    server({
+      "/account/session": { status: 403, problem: true, body: { type: "/problems/not-approved" } },
+      "/auth/session": { status: 401, problem: true, body: { type: "/problems/not-authenticated" } },
+    });
+    renderGate();
+    await userEvent.click(await screen.findByRole("button", { name: "로그아웃" }));
+    await waitFor(() => expect(replaceLocation).toHaveBeenCalledWith("/"));
   });
 
   it("test_expired_session_removes_screen_content", async () => {

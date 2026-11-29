@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProblem, setUnauthorizedHandler } from "./client";
 import { streamTurn } from "./turns";
+import type { DoneData, ErrorData, TokenData, WaitingData } from "./types";
 
 const encoder = new TextEncoder();
 
@@ -28,7 +29,10 @@ function stream(text: string, status = 200, headers: Record<string, string> = {}
   return fetchMock;
 }
 
-const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const frame = (
+  event: "waiting" | "token" | "done" | "error",
+  data: WaitingData | TokenData | DoneData | ErrorData,
+) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 function handlers() {
   return {
@@ -81,12 +85,27 @@ describe("streamTurn", () => {
   });
 
   it("reports an error event", async () => {
-    const data = { kind: "timeout", counted: true, retryable: true, failure_streak: 1, status: "active" };
+    const data: ErrorData = {
+      kind: "timeout_after_first_token",
+      counted: true,
+      retryable: true,
+      failure_streak: 1,
+      status: "active",
+    };
     stream(frame("token", { text: "가" }) + frame("error", data));
     const h = handlers();
     expect(await streamTurn("s", "x", "c", h)).toBe("error");
     expect(h.onError).toHaveBeenCalledWith(data);
     expect(h.onDone).not.toHaveBeenCalled();
+  });
+
+  it("lets a handler's own error through instead of calling the stream broken", async () => {
+    stream(frame("token", { text: "가" }));
+    const h = handlers();
+    h.onToken.mockImplementation(() => {
+      throw new Error("handler bug");
+    });
+    await expect(streamTurn("s", "x", "c", h)).rejects.toThrow("handler bug");
   });
 
   it("is broken when the body ends without done or error", async () => {
@@ -129,7 +148,7 @@ describe("streamTurn", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ type: "/problems/turn-in-progress" }), {
+        new Response(JSON.stringify({ type: "/problems/session-busy" }), {
           status: 409,
           headers: { "content-type": "application/problem+json" },
         }),

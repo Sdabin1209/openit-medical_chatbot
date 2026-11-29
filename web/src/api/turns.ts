@@ -1,7 +1,7 @@
 /** A turn: POST, then the answer streams as server-sent events (`waiting`, `token`, `done`, `error`). */
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { problemFrom } from "./client";
-import type { DoneData, ErrorData } from "./types";
+import type { DoneData, ErrorData, TokenData } from "./types";
 
 export interface TurnHandlers {
   onWaiting(): void;
@@ -12,7 +12,8 @@ export interface TurnHandlers {
 
 export type TurnOutcome = "done" | "error" | "broken";
 
-/** `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the server. */
+/** `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the
+ * server. An abort through `signal` also gives `broken`, so check `signal.aborted` before reloading. */
 export async function streamTurn(
   sessionId: string,
   utterance: string | null,
@@ -47,26 +48,54 @@ export async function streamTurn(
   const reader = events.getReader();
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return "broken";
-      switch (value.event) {
+      // Only reading and parsing may turn into "broken"; a handler's own bug must surface.
+      let event: TurnEvent | "end" | null;
+      try {
+        const next = await reader.read();
+        event = next.done ? "end" : parse(next.value);
+      } catch {
+        return "broken";
+      }
+      if (event === "end") return "broken";
+      if (event === null) continue;
+      switch (event.name) {
         case "waiting":
           handlers.onWaiting();
           break;
         case "token":
-          handlers.onToken((JSON.parse(value.data) as { text: string }).text);
+          handlers.onToken(event.data.text);
           break;
         case "done":
-          handlers.onDone(JSON.parse(value.data) as DoneData);
+          handlers.onDone(event.data);
           return "done";
         case "error":
-          handlers.onError(JSON.parse(value.data) as ErrorData);
+          handlers.onError(event.data);
           return "error";
       }
     }
-  } catch {
-    return "broken";
   } finally {
     await reader.cancel().catch(() => undefined);
+  }
+}
+
+type TurnEvent =
+  | { name: "waiting" }
+  | { name: "token"; data: TokenData }
+  | { name: "done"; data: DoneData }
+  | { name: "error"; data: ErrorData };
+
+/** The event of a frame, or null for a name this client does not know. Throws on bad JSON. */
+function parse(frame: { event?: string | undefined; data: string }): TurnEvent | null {
+  switch (frame.event) {
+    case "waiting":
+      return { name: "waiting" };
+    case "token":
+      return { name: "token", data: JSON.parse(frame.data) as TokenData };
+    case "done":
+      return { name: "done", data: JSON.parse(frame.data) as DoneData };
+    case "error":
+      return { name: "error", data: JSON.parse(frame.data) as ErrorData };
+    default:
+      return null;
   }
 }

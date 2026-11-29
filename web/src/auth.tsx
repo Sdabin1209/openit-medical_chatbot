@@ -24,10 +24,12 @@ type State =
   | { kind: "ready"; session: Session }
   | { kind: "login" }
   | { kind: "not-approved" }
-  | { kind: "unavailable" }
+  | { kind: "login-service-down" }
+  | { kind: "failed" }
   | { kind: "expired" };
 
 const NOT_APPROVED = "/problems/not-approved";
+const IDENTITY_UNAVAILABLE = "/problems/identity-unavailable";
 
 async function loadSession(): Promise<State> {
   try {
@@ -40,8 +42,9 @@ async function loadSession(): Promise<State> {
     if (error instanceof ApiProblem) {
       if (error.status === 401) return { kind: "login" };
       if (error.status === 403 && error.type === NOT_APPROVED) return { kind: "not-approved" };
+      if (error.type === IDENTITY_UNAVAILABLE) return { kind: "login-service-down" };
     }
-    return { kind: "unavailable" };
+    return { kind: "failed" };
   }
 }
 
@@ -75,8 +78,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return <LoginPage next={next} />;
     case "not-approved":
       return <NotApprovedPage />;
-    case "unavailable":
+    case "login-service-down":
       return <p role="alert">로그인 서비스에 연결할 수 없습니다. 잠시 뒤에 다시 시도해 주세요.</p>;
+    case "failed":
+      return <p role="alert">화면을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>;
     case "expired":
       return <ExpiredPage next={next} />;
     case "ready":

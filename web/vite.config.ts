@@ -6,6 +6,8 @@ const APP = "http://127.0.0.1:8000";
 
 export default defineConfig({
   plugins: [react()],
+  // A data: URI would break the CSP (img-src, font-src fall back to 'self').
+  build: { assetsInlineLimit: 0 },
   server: { proxy: { "/account": APP, "/auth": APP } },
   test: {
     environment: "jsdom",

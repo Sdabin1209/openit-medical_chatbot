@@ -50,7 +50,7 @@ a {
 }
 
 .shell-nav a[aria-current="page"] {
-  font-weight: 700;
+  font-weight: var(--font-weight-strong);
   text-decoration: none;
 }
 

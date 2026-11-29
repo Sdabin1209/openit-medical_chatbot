@@ -55,6 +55,22 @@ describe("Shell", () => {
     expect(fetchMock.mock.invocationCallOrder[0]!).toBeLessThan(replaceLocation.mock.invocationCallOrder[0]!);
   });
 
+  it("asks for a reload when the CSRF token is stale", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ type: "/problems/csrf" }), {
+          status: 403,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      ),
+    );
+    renderShell(null);
+    await userEvent.click(screen.getByRole("button", { name: "로그아웃" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("새로고침");
+    expect(replaceLocation).not.toHaveBeenCalled();
+  });
+
   it("stays and says so when the logout fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
     renderShell(null);
