@@ -16,7 +16,19 @@ class DatabaseSettings(BaseSettings):
     model_error_retention_days: int = 180
 
 
-class AppSettings(DatabaseSettings):
+class KeycloakSettings(DatabaseSettings):
+    """What `openit-admin keys` needs on top of the database: the server's own way into
+    Keycloak. Secrets are SecretStr, so a repr or a validation error never shows them."""
+
+    keycloak_internal_url: str
+    keycloak_realm: str = "openit"
+    web_client_id: str = "openit-web"
+    web_client_secret: SecretStr = Field(min_length=1)
+    backend_client_id: str = "openit-backend"
+    backend_client_secret: SecretStr = Field(min_length=1)
+
+
+class AppSettings(KeycloakSettings):
     """Everything the web service needs. Missing required values stop the start."""
 
     questionnaire_dir: Path
@@ -33,14 +45,8 @@ class AppSettings(DatabaseSettings):
     stale_lock_seconds: float = 300.0
     # Accounts and security (phase 5 design §15.5). Secrets are SecretStr, so a repr or a
     # validation error never shows them.
-    # The browser's Keycloak address, which `iss` is based on, and the one the server calls.
+    # The browser's Keycloak address, which `iss` is based on.
     keycloak_public_url: str
-    keycloak_internal_url: str
-    keycloak_realm: str = "openit"
-    web_client_id: str = "openit-web"
-    web_client_secret: SecretStr = Field(min_length=1)
-    backend_client_id: str = "openit-backend"
-    backend_client_secret: SecretStr = Field(min_length=1)
     # The app's own public address; the login redirect URI is this plus /auth/callback.
     public_base_url: str
     session_secret: SecretStr = Field(min_length=1)

@@ -9,10 +9,14 @@ from uuid import UUID
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from openit.adapters.clock import SystemClock
 from openit.adapters.db.migrate import is_at_head, upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
-from openit.domain.types import StoredModelError
+from openit.application.api_keys import ApiKeyService
+from openit.domain.ports import IdentityProviderError
+from openit.domain.types import PatientId, StoredModelError
 from openit.interfaces.admin import main
+from tests.support.fake_identity import FakeIdentityProvider
 from tests.support.uow_contract import _error, _one_session
 
 pytestmark = pytest.mark.integration
@@ -183,3 +187,176 @@ async def test_needs_only_database_url(
         monkeypatch.delenv(name, raising=False)
     await upgrade_to_head(postgres_url)
     assert await _run(["errors", "list"]) == 0
+
+
+# openit-admin keys revoke
+
+_KEYCLOAK_ENV = {
+    "OPENIT_KEYCLOAK_INTERNAL_URL": "http://keycloak.invalid",
+    "OPENIT_WEB_CLIENT_SECRET": "web-secret-value",
+    "OPENIT_BACKEND_CLIENT_SECRET": "backend-secret-value",
+}
+
+
+class _ClosableFake(FakeIdentityProvider):
+    closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def _seed_keys(url: str, idp: FakeIdentityProvider, owner: str, count: int) -> list[str]:
+    await upgrade_to_head(url)
+    engine = create_async_engine(url)
+    try:
+        service = ApiKeyService(sql_uow_factory(engine), idp, SystemClock(), limit=count)
+        return [(await service.issue(PatientId(owner), f"k{i}")).client_id for i in range(count)]
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def _keycloak_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in _KEYCLOAK_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, idp: FakeIdentityProvider) -> None:
+    monkeypatch.setattr("openit.interfaces.admin._identity_provider", lambda _settings: idp)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_prints_each_key_and_exits_0(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    ids = await _seed_keys(postgres_url, idp, "owner-1", 2)
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "revoke", "--owner", "owner-1"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:-1] == [f"revoked {client_id}" for client_id in ids]
+    assert out[-1] == "revoked 2 key(s)"
+    assert await idp.list_key_clients() == []
+    assert idp.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_without_keys_exits_1(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await upgrade_to_head(postgres_url)
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "revoke", "--owner", "nobody"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "no API keys for owner ID nobody" in captured.err
+    assert idp.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_identity_failure_exits_3(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await _seed_keys(postgres_url, idp, "owner-1", 2)
+    idp.unreachable = True
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "revoke", "--owner", "owner-1"]) == 3
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip() == "identity server failed; 2 key(s) remain"
+    assert "Traceback" not in captured.err
+    assert idp.closed
+
+
+@pytest.mark.asyncio
+async def test_keys_revoke_missing_settings_exit_2_names_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OPENIT_WEB_CLIENT_SECRET", "web-secret-value")
+    for name in ("OPENIT_KEYCLOAK_INTERNAL_URL", "OPENIT_BACKEND_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    assert await _run(["keys", "revoke", "--owner", "x"]) == 2
+    err = capsys.readouterr().err
+    assert "OPENIT_KEYCLOAK_INTERNAL_URL: missing" in err
+    assert "OPENIT_BACKEND_CLIENT_SECRET: missing" in err
+    assert "web-secret-value" not in err
+    assert "postgres" not in err
+
+
+@pytest.mark.asyncio
+async def test_errors_list_does_not_need_keycloak_settings(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in _KEYCLOAK_ENV:
+        monkeypatch.delenv(name, raising=False)
+    await upgrade_to_head(postgres_url)
+    assert await _run(["errors", "list"]) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+@pytest.mark.parametrize("owner", ["", "   "])
+async def test_keys_revoke_blank_owner_exits_2(owner: str) -> None:
+    assert await _run(["keys", "revoke", "--owner", owner]) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_strips_the_owner_and_names_it_when_none(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await upgrade_to_head(postgres_url)
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "revoke", "--owner", " nobody "]) == 1
+    assert capsys.readouterr().err.strip() == "no API keys for owner ID nobody"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_partial_failure_exits_3(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class SecondFails(_ClosableFake):
+        calls = 0
+
+        async def delete_client(self, client_uuid: str) -> None:
+            self.calls += 1
+            if self.calls == 2:
+                raise IdentityProviderError("down")
+            await super().delete_client(client_uuid)
+
+    idp = SecondFails()
+    ids = set(await _seed_keys(postgres_url, idp, "owner-1", 2))
+    idp.calls = 0
+    _use(monkeypatch, idp)
+    assert await _run(["keys", "revoke", "--owner", "owner-1"]) == 3
+    captured = capsys.readouterr()
+    (line,) = captured.out.splitlines()
+    assert line.removeprefix("revoked ") in ids
+    assert captured.err.strip() == "identity server failed; 1 key(s) remain"
+    assert idp.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_keycloak_env")
+async def test_keys_revoke_unexpected_error_exits_3_without_detail(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    idp = _ClosableFake()
+    await upgrade_to_head(postgres_url)
+    _use(monkeypatch, idp)
+
+    async def boom(self: ApiKeyService, owner: PatientId) -> None:
+        raise RuntimeError("secret-detail")
+
+    monkeypatch.setattr(ApiKeyService, "revoke_all", boom)
+    assert await _run(["keys", "revoke", "--owner", "x"]) == 3
+    err = capsys.readouterr().err
+    assert err.strip() == "key revocation failed: RuntimeError"
+    assert idp.closed

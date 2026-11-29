@@ -68,11 +68,11 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 
 - **After disabling an account, end its sessions** (Sessions, Logout all sessions). Disabling refuses it at once but keeps the SSO session, which works again if the account is enabled again (7.4.2).
 - **Before re-approving a compromised account, remove its API keys** (ruling R27, ADR 0010 risk 4). Removing the `patient` role or disabling the account only pauses them: the same secrets work again afterwards. Keycloak does not show whose a `key-<uuid>` client is.
-  - Find them in the app DB: `SELECT client_id, client_uuid, label, created_at FROM api_keys WHERE owner_sub = '<the user's ID in the admin console>';`.
-  - Delete each client in Keycloak. The `openit-admins` role cannot (no `manage-clients`), and the master bootstrap admin is deleted at install: use the Admin REST API with `openit-backend`'s client credentials, `DELETE /admin/realms/openit/clients/{client_uuid}`. The runbook must give the exact commands.
+  - Order (Q86): (1) remove the `patient` role, which blocks new key issue (the command is a separate process and does not share the app's lock); (2) `openit-admin keys revoke --owner <the user's ID on the user's page in the Keycloak admin console>`; (3) reset the password; (4) approve again. The order is in the runbook, not enforced by the command.
+  - Run it on the server inside the app image (ADR 0006); it needs `OPENIT_DATABASE_URL` and the Keycloak settings (`OPENIT_KEYCLOAK_INTERNAL_URL`, the two client secrets). Exit 0 revoked, 1 no keys for that owner, 2 bad settings, 3 identity server failed (the keys left are named by count; run it again).
   - Or the patient deletes them first. That works only while the patient is approved and enabled (`/account/api-keys` refuses otherwise), so before the role is removed.
   - A row left behind opens nothing; it stays in the patient's list and counts towards the five until the patient revokes it.
-  - **Pending the user:** revoke keys on password reset, or add an `openit-admin` command that lists and removes a patient's keys.
+  - Decided (Q86): the `keys revoke` command above. Keys are not revoked automatically on password reset.
 - **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
 - One realm must not serve two app databases: each would delete the other's `key-` clients.
 - **After granting admin, log that user out** (Sessions, Logout all sessions, or `POST /admin/realms/openit/users/{id}/logout`). Otherwise the SSO session opens the admin console without OTP (ADR 0010, residual risk 2).

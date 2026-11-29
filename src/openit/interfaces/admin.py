@@ -1,8 +1,15 @@
-"""`openit-admin`: the operator's command for model-error records and the database schema.
+"""`openit-admin`: the operator's command for model-error records, the database schema and
+patient API keys.
 
 Operators run it on the server, inside the app image (ADR 0006). Times are shown, and the
 `--since` date is read, in Korean time (requirements §7). Exit codes: 0 done, 1 no such
-record, 2 bad arguments or missing settings.
+record (or no keys for that owner), 2 bad arguments or missing settings, 3 the identity
+server failed.
+
+`keys revoke --owner <Keycloak user ID>` removes all of one patient's API keys. This is a
+separate process from the app, so it does not share the app's lock. In an account incident
+the order is: remove the `patient` role first (that blocks new keys), run `keys revoke`,
+reset the password, then approve the account again (ADR 0010).
 """
 
 import argparse
@@ -15,19 +22,22 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openit.adapters.clock import SystemClock
 from openit.adapters.db.migrate import upgrade_to_head
 from openit.adapters.db.unit_of_work import sql_uow_factory
+from openit.adapters.keycloak.provider import KeycloakIdentityProvider
+from openit.application.api_keys import ApiKeyService
 from openit.application.model_errors import ModelErrorService
-from openit.domain.types import StoredModelError
-from openit.interfaces.settings import DatabaseSettings, problem_lines
+from openit.domain.types import PatientId, StoredModelError
+from openit.interfaces.settings import DatabaseSettings, KeycloakSettings, problem_lines
 
 KST = ZoneInfo("Asia/Seoul")
 EXIT_OK = 0
 EXIT_NOT_FOUND = 1
 EXIT_USAGE = 2
+EXIT_IDENTITY = 3
 
 
 def _kst_since(text: str) -> datetime:
@@ -71,6 +81,12 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="action", required=True
     )
     db.add_parser("upgrade", help="migrate the database to the latest schema")
+
+    keys = groups.add_parser("keys", help="patient API keys").add_subparsers(
+        dest="action", required=True
+    )
+    revoke = keys.add_parser("revoke", help="remove all of one patient's API keys")
+    revoke.add_argument("--owner", required=True, help="the Keycloak user ID")
     return parser
 
 
@@ -119,6 +135,44 @@ async def _errors(args: argparse.Namespace, settings: DatabaseSettings) -> int:
         await engine.dispose()
 
 
+def _identity_provider(settings: KeycloakSettings) -> KeycloakIdentityProvider:
+    return KeycloakIdentityProvider(
+        settings.keycloak_internal_url,
+        settings.keycloak_realm,
+        settings.web_client_id,
+        settings.web_client_secret.get_secret_value(),
+        settings.backend_client_id,
+        settings.backend_client_secret.get_secret_value(),
+    )
+
+
+async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
+    idp = _identity_provider(settings)
+    engine: AsyncEngine | None = None
+    try:
+        engine = create_async_engine(settings.database_url)
+        service = ApiKeyService(sql_uow_factory(engine), idp, SystemClock())
+        try:
+            result = await service.revoke_all(PatientId(args.owner))
+        except Exception as error:  # a database outage must not look like "no keys"
+            print(f"key revocation failed: {type(error).__name__}", file=sys.stderr)
+            return EXIT_IDENTITY
+        for client_id in result.client_ids:
+            print(f"revoked {client_id}")
+        if result.failed:
+            print(f"identity server failed; {result.remaining} key(s) remain", file=sys.stderr)
+            return EXIT_IDENTITY
+        if not result.client_ids:
+            print(f"no API keys for owner ID {args.owner}", file=sys.stderr)
+            return EXIT_NOT_FOUND
+        print(f"revoked {len(result.client_ids)} key(s)")
+        return EXIT_OK
+    finally:
+        await idp.close()
+        if engine is not None:
+            await engine.dispose()
+
+
 async def _run(args: argparse.Namespace, settings: DatabaseSettings) -> int:
     if args.group == "db":
         await upgrade_to_head(settings.database_url)
@@ -137,13 +191,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             and (args.id is None) == (args.session is None)
         ):
             parser.error("delete takes either an ID or --session, not both or neither")
+        if args.group == "keys":
+            args.owner = args.owner.strip()
+            if not args.owner:
+                parser.error("--owner must not be empty")
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else EXIT_USAGE
     try:
-        settings = DatabaseSettings()  # type: ignore[call-arg]  # read from the environment
+        settings: DatabaseSettings = (
+            KeycloakSettings()  # type: ignore[call-arg]  # read from the environment
+            if args.group == "keys"
+            else DatabaseSettings()  # type: ignore[call-arg]
+        )
     except ValidationError as error:
         print("\n".join(problem_lines(error)), file=sys.stderr)
         return EXIT_USAGE
+    if isinstance(settings, KeycloakSettings):
+        return asyncio.run(_keys(args, settings))
     return asyncio.run(_run(args, settings))
 
 

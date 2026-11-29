@@ -40,6 +40,17 @@ class ApiKeyView(_Frozen):
     created_at: datetime
 
 
+class RevokedKeys(_Frozen):
+    """What `revoke_all` removed, and how many keys are left because the provider failed."""
+
+    client_ids: tuple[str, ...]
+    remaining: int = 0
+
+    @property
+    def failed(self) -> bool:
+        return self.remaining > 0
+
+
 class ApiKeyService:
     def __init__(
         self,
@@ -54,7 +65,7 @@ class ApiKeyService:
         self._clock = clock
         self._limit = limit
         # `issue` and `cleanup` never overlap: cleanup would delete the client of a key
-        # whose row is not yet committed. `revoke` does not take it.
+        # whose row is not yet committed. `revoke_all` takes it; `revoke` does not.
         self._lock = asyncio.Lock()
         self._compensations: set[asyncio.Task[None]] = set()
 
@@ -112,6 +123,26 @@ class ApiKeyService:
         async with self._uow_factory() as uow:
             await uow.api_keys.delete(client_id)
             await uow.commit()
+
+    async def revoke_all(self, owner: PatientId) -> RevokedKeys:
+        """Remove every key of one owner: the client first, then the row, each in its own
+        unit of work. A provider error stops the run and keeps the remaining rows; a row
+        whose client deletion failed is never deleted."""
+        async with self._lock:
+            async with self._uow_factory() as uow:
+                keys = await uow.api_keys.list_for(owner)
+            done: builtins.list[str] = []
+            for key in keys:
+                try:
+                    await self._idp.delete_client(key.client_uuid)
+                except IdentityProviderError as error:
+                    _log.warning("api key revoke_all stopped: %s", type(error).__name__)
+                    return RevokedKeys(client_ids=tuple(done), remaining=len(keys) - len(done))
+                async with self._uow_factory() as uow:
+                    await uow.api_keys.delete(key.client_id)
+                    await uow.commit()
+                done.append(key.client_id)
+        return RevokedKeys(client_ids=tuple(done))
 
     async def cleanup(self) -> int:
         """Remove rows whose owner is gone and key clients that have no row. Returns how

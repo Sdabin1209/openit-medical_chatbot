@@ -27,6 +27,7 @@ uv run lint-imports                             # layer dependency direction
 uv run openit-serve                             # run the app
 uv run openit-admin errors list                 # operator commands on the server
 uv run openit-admin db upgrade                  # apply migrations
+uv run openit-admin keys revoke --owner <id>    # delete all of one patient's API keys (Q86)
 uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
 ```
 

@@ -432,3 +432,48 @@ async def test_cleanup_keeps_an_ownerless_row_whose_client_is_not_listed() -> No
 
     assert [row.label for row in await setup.rows()] == ["unlisted"]
     assert idp.deleted == [rows["listed"].client_uuid]
+
+
+async def test_revoke_all_removes_only_that_owners_keys() -> None:
+    setup = Setup()
+    await setup.service.issue(ALICE, "one")
+    await setup.service.issue(ALICE, "two")
+    kept = await setup.service.issue(BOB, "bobs")
+    result = await setup.service.revoke_all(ALICE)
+    assert len(result.client_ids) == 2
+    assert not result.failed
+    assert [row.client_id for row in await setup.rows()] == [kept.client_id]
+    assert [client_id for client_id, _ in await setup.clients()] == [kept.client_id]
+
+
+async def test_revoke_all_stops_and_keeps_rows_on_a_provider_error() -> None:
+    setup = Setup()
+    for label in ("one", "two", "three"):
+        await setup.service.issue(ALICE, label)
+    before = {row.client_uuid: row.client_id for row in await setup.rows()}
+    deleted: list[str] = []
+    real_delete = setup.idp.delete_client
+
+    async def flaky(client_uuid: str) -> None:
+        if deleted:  # the second call fails
+            raise IdentityProviderError("down")
+        deleted.append(client_uuid)
+        await real_delete(client_uuid)
+
+    setup.idp.delete_client = flaky  # type: ignore[method-assign]
+    result = await setup.service.revoke_all(ALICE)
+    assert result.client_ids == (before[deleted[0]],)
+    assert result.failed
+    assert result.remaining == 2
+    assert {row.client_id for row in await setup.rows()} == set(before.values()) - set(
+        result.client_ids
+    )
+
+
+async def test_revoke_all_for_an_unknown_owner_returns_nothing() -> None:
+    setup = Setup()
+    await setup.service.issue(ALICE, "one")
+    result = await setup.service.revoke_all(CAROL)
+    assert result.client_ids == ()
+    assert not result.failed
+    assert len(await setup.rows()) == 1
