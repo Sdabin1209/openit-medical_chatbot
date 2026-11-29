@@ -13,7 +13,7 @@ Sources: phase 5 (accounts and security) rulings and reviews, and the "Phase 6" 
 - **Logout** is `POST /auth/logout` with CSRF, answers 204 and does not redirect. The screen moves the browser itself. It has no rate limit (R17).
 - **Login.** `/auth/login?next=<internal path>`. A failed callback is a 400 problem detail in JSON, also when Keycloak is unreachable; a page for it may be wanted. A second login tab drops the first one's state.
 - Import `Services` from `openit.interfaces.api.services`. Add new router modules to the import-linter contract "API routers do not import the app factory".
-- **Authorization matrix.** `tests/support/authorization_matrix.py` lists only routes under `/api/v1` and `/account`. Widen `protected_routes` for the web prefix, or a new unprotected page passes the suite.
+- **Authorization matrix.** `tests/support/authorization_matrix.py` lists only routes under `/api/v1` and `/account`, plus `/auth/session`. Widen `protected_routes` for the web prefix, or a new unprotected page passes the suite.
 - `NoStoreMiddleware` marks every response but `/healthz` and `/readyz`, static files included. Decide whether static assets get their own caching.
 - `jinja2` returns to the dependencies (ADR 0002) and joins both forbidden import-linter contracts in the same commit.
 - `__Host-` cookies are `Secure`. Browser tests need https, or a browser that treats `localhost` as secure.
