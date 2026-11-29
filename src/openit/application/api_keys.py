@@ -197,13 +197,14 @@ class ApiKeyService:
         """List the key clients that no row names, or with `delete` remove them.
 
         `IdentityProviderError` and database errors propagate: a failure is not "nothing
-        to do". The provider's clients are listed before the rows are read: a key being
-        issued in the app (client first, row after) either is not listed or already has
-        its row. Deleting is refused when the database knows none of the provider's key
-        clients. It then waits `settle_seconds`, and reads the rows again right before
-        each delete, so a client whose row arrives meanwhile is kept. `on_deleted` is
-        called with each client ID as soon as it is deleted. The command is a separate
-        process, so it does not hold the app's lock."""
+        to do". The provider's clients are listed before the rows are read, but a key being
+        issued in the app creates its client first and commits its row after: a client
+        created before the listing, whose row is not yet committed, is listed without a
+        row. That is why deleting settles and re-checks. Deleting is refused when the database
+        knows none of the provider's key clients. It then waits `settle_seconds`, and reads
+        the rows again right before each delete, so a client whose row arrives meanwhile is
+        kept. `on_deleted` is called with each client ID as soon as it is deleted. The
+        command is a separate process, so it does not hold the app's lock."""
         listed = await self._idp.list_key_clients()
         async with self._uow_factory() as uow:
             rows = await uow.api_keys.all()

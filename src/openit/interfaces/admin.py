@@ -16,9 +16,9 @@ log out all of the user's sessions, reset the password, then approve the account
 how many of its key clients the database knows. The app's daily cleanup never deletes them
 (it only warns, `cleanup:rowless_clients`). `keys sweep --delete` deletes them, but refuses
 (exit 4) when the database knows none of the provider's key clients, which is an empty,
-new or foreign database. It waits 10 seconds and reads the rows again first, and deletes
-only the clients still without a row. Compare the list with the Keycloak admin console
-before using `--delete` after a restore (user decision Q93).
+new or foreign database. It waits 10 seconds, then reads the rows again right before each
+delete, and deletes only the clients still without a row. Compare the list with the
+Keycloak admin console before using `--delete` after a restore (user decision Q93).
 """
 
 import argparse

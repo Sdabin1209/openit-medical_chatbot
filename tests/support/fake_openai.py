@@ -47,6 +47,9 @@ class FakeOpenAIServer:
     requests: list[dict[str, Any]] = field(default_factory=list)
     # The methods of the requests that reached `redirect_url`.
     redirected: list[str] = field(default_factory=list)
+    # When set, /v1/models answers 401 unless the request carries `Bearer <api_key>`,
+    # like vLLM started with --api-key.
+    api_key: str | None = None
     _replies: list[FakeReply] = field(default_factory=list)
     _server: uvicorn.Server | None = None
     _task: asyncio.Task[None] | None = None
@@ -68,7 +71,7 @@ class FakeOpenAIServer:
         app = Starlette(
             routes=[
                 Route("/health", self._health),
-                Route("/v1/models", self._health),
+                Route("/v1/models", self._models),
                 Route("/v1/chat/completions", self._completions, methods=["POST"]),
                 Route("/redirected", self._redirected, methods=["GET", "POST"]),
             ]
@@ -98,6 +101,14 @@ class FakeOpenAIServer:
         await self._task
 
     async def _health(self, request: Request) -> Response:
+        return Response("ok")
+
+    async def _models(self, request: Request) -> Response:
+        if (
+            self.api_key is not None
+            and request.headers.get("Authorization") != f"Bearer {self.api_key}"
+        ):
+            return _error(401, "invalid api key")
         return Response("ok")
 
     async def _redirected(self, request: Request) -> Response:

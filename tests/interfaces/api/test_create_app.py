@@ -670,3 +670,29 @@ async def test_vllm_clients_carry_the_model_key(
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         assert [client.api_key for client in clients] == [expected, expected]
+
+
+@pytest.mark.asyncio
+async def test_app_readiness_sends_the_model_key_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails if `create_app` builds readiness without `settings.vllm_api_key`: the model
+    servers answer 401 to a probe without the key, which would count them as down."""
+    _start_without_database(monkeypatch)
+    async with (
+        FakeOpenAIServer(api_key="model-key") as a,
+        FakeOpenAIServer(api_key="model-key") as b,
+    ):
+        settings = offline_settings().model_copy(
+            update={
+                "vllm_a_url": a.base_url,
+                "vllm_b_url": b.base_url,
+                "vllm_api_key": SecretStr("model-key"),
+            }
+        )
+        app = create_app(settings)
+        async with app.router.lifespan_context(app):
+            checks = await app.state.services.readiness()
+
+    assert checks["vllm_a"] is True
+    assert checks["vllm_b"] is True
