@@ -66,11 +66,24 @@
   border-radius: var(--radius);
 }
 
-.secret-value {
+.key-values dt {
+  font-weight: var(--font-weight-strong);
+}
+
+.key-values dd {
+  margin: 0 0 var(--space-3);
+}
+
+.key-value {
   display: block;
   margin: var(--space-2) 0;
   padding: var(--space-2);
   background: var(--color-surface);
+}
+
+/* An ID or a secret is one long word: it breaks anywhere and one click selects it whole. */
+.key-value,
+.key-id {
   overflow-wrap: anywhere;
   user-select: all;
 }

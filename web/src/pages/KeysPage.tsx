@@ -13,6 +13,14 @@ const MAX_LABEL = 64;
 
 type Load = { kind: "loading" } | { kind: "ready"; keys: ApiKeyView[] } | { kind: "failed" };
 
+/** The outcome of a copy, said beside the button that was pressed. */
+interface Copied {
+  from: "secret" | "list";
+  text: string;
+}
+
+const CLIENT_ID = "클라이언트 ID";
+
 /** What the patient was shown when a key was issued. It lives in this component's state only. */
 interface Secret {
   clientId: string;
@@ -29,7 +37,7 @@ export function KeysPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const [revokeProblem, setRevokeProblem] = useState<string | null>(null);
   const [secret, setSecret] = useState<Secret | null>(null);
-  const [copied, setCopied] = useState<"none" | "done" | "failed">("none");
+  const [copied, setCopied] = useState<Copied | null>(null);
   const [asking, setAsking] = useState<ApiKeyView | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [removed, setRemoved] = useState(0);
@@ -82,7 +90,7 @@ export function KeysPage() {
       });
       const { secret: value, ...view } = issued;
       setSecret({ clientId: view.client_id, label: view.label, secret: value });
-      setCopied("none");
+      setCopied(null);
       setLabel("");
       setLoad((was) => (was.kind === "ready" ? { kind: "ready", keys: [...was.keys, view] } : was));
     } catch (error) {
@@ -100,14 +108,16 @@ export function KeysPage() {
     }
   }
 
-  async function copy(value: string) {
+  async function copy(value: string, done: string, from: Copied["from"]) {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied("done");
+      setCopied({ from, text: done });
     } catch {
-      setCopied("failed");
+      setCopied({ from, text: "복사하지 못했습니다. 직접 선택해 복사해 주세요." });
     }
   }
+
+  const copyId = (id: string, from: Copied["from"]) => void copy(id, `${CLIENT_ID}를 복사했습니다.`, from);
 
   async function revoke(key: ApiKeyView) {
     setRevoking(true);
@@ -171,24 +181,41 @@ export function KeysPage() {
           <h2 id="secret-title" ref={secretHeading} tabIndex={-1}>
             새 키의 비밀값
           </h2>
-          <p>「{secret.label}」 키의 비밀값입니다. 지금 한 번만 보이니 안전한 곳에 복사해 두세요.</p>
-          <code className="secret-value">{secret.secret}</code>
+          <p>
+            「{secret.label}」 키입니다. 프로그램이 접속하려면 {CLIENT_ID}와 비밀값이 모두 필요합니다. 비밀값은 지금 한 번만
+            보이니 안전한 곳에 복사해 두세요. {CLIENT_ID}는 아래 목록에서 다시 볼 수 있습니다.
+          </p>
+          <dl className="key-values">
+            <dt>{CLIENT_ID}</dt>
+            <dd>
+              <code className="key-value key-id">{secret.clientId}</code>
+              <button type="button" className="button button--quiet" onClick={() => copyId(secret.clientId, "secret")}>
+                {CLIENT_ID} 복사
+              </button>
+            </dd>
+            <dt>비밀값</dt>
+            <dd>
+              <code className="key-value secret-value">{secret.secret}</code>
+              <button
+                type="button"
+                className="button"
+                onClick={() => void copy(secret.secret, "비밀값을 복사했습니다.", "secret")}
+              >
+                비밀값 복사
+              </button>
+            </dd>
+          </dl>
           <div className="row-actions">
-            <button type="button" className="button" onClick={() => void copy(secret.secret)}>
-              복사
-            </button>
             <button type="button" className="button button--quiet" onClick={() => {
                 setSecret(null);
+                setCopied(null);
                 labelBox.current?.focus();
               }}
             >
               닫기
             </button>
           </div>
-          <p role="status">
-            {copied === "done" && "복사했습니다."}
-            {copied === "failed" && "복사하지 못했습니다. 비밀값을 직접 선택해 복사해 주세요."}
-          </p>
+          <p role="status">{copied?.from === "secret" && copied.text}</p>
         </section>
       )}
 
@@ -196,6 +223,7 @@ export function KeysPage() {
         발급한 키
       </h2>
       {revokeProblem !== null && <p role="alert">{revokeProblem}</p>}
+      <p role="status">{copied?.from === "list" && copied.text}</p>
       {load.kind === "loading" && <p role="status">불러오는 중입니다.</p>}
       {load.kind === "failed" && <p role="alert">키 목록을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>}
       {load.kind === "ready" && load.keys.length === 0 && <p>발급한 키가 없습니다.</p>}
@@ -207,7 +235,13 @@ export function KeysPage() {
                 <strong>{key.label}</strong>
                 <time dateTime={key.created_at}>{kst(key.created_at)}</time>
               </p>
+              <p className="row-meta">
+                {CLIENT_ID} <code className="key-id">{key.client_id}</code>
+              </p>
               <div className="row-actions">
+                <button type="button" className="button button--quiet" onClick={() => copyId(key.client_id, "list")}>
+                  {CLIENT_ID} 복사<span className="visually-hidden"> ({key.label})</span>
+                </button>
                 <button type="button" className="button button--quiet" onClick={() => setAsking(key)}>
                   폐기<span className="visually-hidden"> ({key.label})</span>
                 </button>

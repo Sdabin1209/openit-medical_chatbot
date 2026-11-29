@@ -93,10 +93,47 @@ describe("KeysPage", () => {
     expect(sent.path).toBe("/account/api-keys");
     expect(sent.body).toEqual({ label: "내 키" });
     expect(sent.csrf).toBe("tok");
-    await userEvent.click(screen.getByRole("button", { name: /복사/ }));
+    await userEvent.click(screen.getByRole("button", { name: "비밀값 복사" }));
     expect(writeText).toHaveBeenCalledWith("SECRET-VALUE");
     expect(await screen.findByText(/복사했습니다/)).toBeVisible();
     expect(within(screen.getByRole("list")).getByText("내 키")).toBeVisible();
+  });
+
+  // Client credentials take both: without the client ID the secret cannot be used.
+  it("shows the client ID beside the new secret, with its own copy button", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    show([], issueOk);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await issue("내 키");
+    const shown = await screen.findByRole("region", { name: "새 키의 비밀값" });
+    expect(within(shown).getByText("k9")).toBeVisible();
+    expect(within(shown).getByText("클라이언트 ID")).toBeVisible();
+    await userEvent.click(within(shown).getByRole("button", { name: "클라이언트 ID 복사" }));
+    expect(writeText).toHaveBeenLastCalledWith("k9");
+    expect(await within(shown).findByText("클라이언트 ID를 복사했습니다.")).toBeVisible();
+    await userEvent.click(within(shown).getByRole("button", { name: "비밀값 복사" }));
+    expect(writeText).toHaveBeenLastCalledWith("SECRET-VALUE");
+    expect(await within(shown).findByText("비밀값을 복사했습니다.")).toBeVisible();
+  });
+
+  it("shows the client ID of every key in the list, with a copy button named after the key", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    show([key("key-aaa", "첫 키"), key("key-bbb", "둘째 키")]);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const rows = await screen.findAllByRole("listitem");
+    expect(within(rows[0]!).getByText("key-aaa")).toBeVisible();
+    expect(within(rows[1]!).getByText("key-bbb")).toBeVisible();
+    await userEvent.click(within(rows[1]!).getByRole("button", { name: /클라이언트 ID 복사\s*\(둘째 키\)/ }));
+    expect(writeText).toHaveBeenCalledWith("key-bbb");
+    expect(await screen.findByText("클라이언트 ID를 복사했습니다.")).toBeVisible();
+  });
+
+  it("says when the browser refuses to copy", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("refused"));
+    show([key("key-aaa", "첫 키")]);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await userEvent.click(await screen.findByRole("button", { name: /클라이언트 ID 복사\s*\(첫 키\)/ }));
+    expect(await screen.findByText("복사하지 못했습니다. 직접 선택해 복사해 주세요.")).toBeVisible();
   });
 
   it("drops the secret from the screen when the patient dismisses it, and when they leave", async () => {

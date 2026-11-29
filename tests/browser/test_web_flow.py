@@ -17,6 +17,7 @@ which the page's policy refuses, and that report could not be told from one of t
 own.
 """
 
+import asyncio
 import os
 import re
 import secrets
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import httpx
 import pytest
 from axe_playwright_python.async_playwright import Axe  # type: ignore[import-untyped]
 from playwright.async_api import (
@@ -428,30 +430,46 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await expect(page.get_by_text("문진을 불러오지 못했습니다.")).to_be_visible()
     await watch.screen("session-gone")
 
-    await _keys(watch, label=label)
+    await _keys(watch, site, label=label)
     await _expiry_and_logout(watch, username, password)
 
 
-async def _issue(page: Page, name: str) -> str:
-    """Issue a key and return the secret shown."""
+async def _issue(page: Page, name: str) -> tuple[str, str]:
+    """Issue a key and return the client ID and secret shown."""
     await page.get_by_role("textbox", name="키 이름").fill(name)
     await page.get_by_role("button", name="키 발급").click()
     await expect(_heading(page, "새 키의 비밀값")).to_be_visible()
-    secret = (await page.locator(".secret-value").inner_text()).strip()
+    shown = page.get_by_role("region", name="새 키의 비밀값")
+    client_id = (await shown.locator(".key-id").inner_text()).strip()
+    secret = (await shown.locator(".secret-value").inner_text()).strip()
+    assert client_id.startswith("key-")
     assert len(secret) >= 32
-    return secret
+    return client_id, secret
 
 
-async def _keys(watch: Watch, *, label: str) -> None:
+async def _use_key(site: Site, base_url: str, client_id: str, secret: str) -> None:
+    """What a program does with what the screen showed: a Keycloak token by client
+    credentials, then the API."""
+    token = await asyncio.to_thread(site.keycloak.client_token, client_id, secret)
+    bearer = {"Authorization": f"Bearer {token['access_token']}"}
+    # The app's certificate is the test's own.
+    async with httpx.AsyncClient(base_url=base_url, verify=False) as api:
+        response = await api.get("/api/v1/sessions", headers=bearer)
+    assert response.status_code == 200, response.text
+
+
+async def _keys(watch: Watch, site: Site, *, label: str) -> None:
     page = watch.page
     rows = page.locator(".rows > li")
     await page.get_by_role("link", name="API 키").click()
     await expect(page.get_by_text("발급한 키가 없습니다.")).to_be_visible()
     await watch.screen("keys-empty")
 
-    # The secret shows once.
-    secret = await _issue(page, "가정 혈압계")
+    # The secret shows once. With the client ID beside it, it works.
+    client_id, secret = await _issue(page, "가정 혈압계")
     await expect(rows.locator("time")).to_contain_text(KOREAN_HALF_DAY)
+    await expect(rows.locator(".key-id")).to_have_text(client_id)
+    await _use_key(site, watch.base_url, client_id, secret)
     await watch.screen("keys-secret")
     await watch.shot(f"keys-{label}")
     await page.get_by_role("link", name="문진 목록").click()
@@ -459,15 +477,17 @@ async def _keys(watch: Watch, *, label: str) -> None:
     await page.get_by_role("link", name="API 키").click()
     await expect(rows).to_have_count(1)
     await expect(page.get_by_text(secret)).to_have_count(0)
+    # The client ID stays to be read again.
+    await expect(rows.locator(".key-id")).to_have_text(client_id)
 
     # A browser may keep a left page whole for "back" (Playwright's engines never do), so the
     # built app has to drop the secret on `pagehide` itself.
-    second = await _issue(page, "두 번째 키")
+    _, second = await _issue(page, "두 번째 키")
     await page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}))")
     await expect(page.get_by_text(second)).to_have_count(0)
 
     # Off to the account console and back: the secret does not come back with the page.
-    third = await _issue(page, "세 번째 키")
+    _, third = await _issue(page, "세 번째 키")
     entries = await page.evaluate("history.length")
     await page.get_by_role("link", name="계정 설정", exact=True).click()
     await expect(page).to_have_url(re.compile("/realms/openit/account"))
