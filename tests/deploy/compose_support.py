@@ -3,7 +3,7 @@
 `bundle(directory)` writes a throwaway install into `directory` (a `.env` with random
 secrets, a self-signed certificate for the two test domains and a password list) under a
 project name of its own. `up()` starts it; leaving the `with` block (or `down()`) removes
-its containers, networks, volumes and app image.
+its containers, networks, volumes and app image. proxy_support.py reaches its proxy.
 
 The test override replaces the model servers with fake_vllm.py. Nothing the operator or
 the developer has set reaches compose: `OPENIT_*` and `COMPOSE_*` are taken out of the
@@ -32,8 +32,10 @@ COMPOSE_FILE = ROOT / "compose.yaml"
 TEST_OVERRIDE = ROOT / "tests" / "deploy" / "compose.test.yaml"
 ENV_EXAMPLE = ROOT / "deploy" / "openit.env.example"
 
-DOMAIN = "openit.localhost"
-AUTH_DOMAIN = "auth.openit.localhost"
+# `.test` names, not `.localhost`: a browser in a container takes their address from its
+# hosts file, where it would send any `.localhost` name to itself.
+DOMAIN = "openit.test"
+AUTH_DOMAIN = "auth.openit.test"
 
 # The install secrets: each one random, letters, digits, `-` and `_` only.
 SECRET_NAMES = (
@@ -53,6 +55,8 @@ REQUIRED = (
     *SECRET_NAMES,
     "OPENIT_PASSWORD_LIST",
     "OPENIT_ADDRESS_LIMITS",
+    "OPENIT_TLS_CERT_FILE",
+    "OPENIT_TLS_KEY_FILE",
 )
 
 _UP_TIMEOUT_S = 1200
@@ -115,6 +119,9 @@ def _default_values(directory: Path) -> dict[str, str]:
         # The proxy's certificate and key.
         "OPENIT_TLS_CERT_FILE": str(cert_file),
         "OPENIT_TLS_KEY_FILE": str(key_file),
+        # A network of this install's own: the proxy has a fixed address on `edge`, and
+        # Docker refuses a second network on the same subnet.
+        "OPENIT_EDGE_SUBNET_PREFIX": f"10.{64 + secrets.randbelow(64)}.{secrets.randbelow(256)}",
     }
 
 
@@ -200,6 +207,15 @@ class Bundle:
         )
         if result.returncode != 0:
             raise RuntimeError(f"up failed:\n{result.stderr[-4000:]}\n{self.logs()}")
+
+    def published(self, service: str, port: int) -> int:
+        """The loopback port the test override published the service's `port` on. It
+        changes when the container is made again."""
+        address = self.compose("port", service, str(port)).stdout.strip()
+        host, _, number = address.rpartition(":")
+        if host != "127.0.0.1":
+            raise RuntimeError(f"{service}:{port} is published on {address!r}")
+        return int(number)
 
     def exec(
         self, service: str, *command: str, check: bool = True

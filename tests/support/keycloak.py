@@ -91,6 +91,31 @@ _START_TIMEOUT_S = 180.0
 _APPLY_TIMEOUT_S = 300
 
 
+def user_credentials(password: str, otp_secret: str | None = None) -> list[dict[str, Any]]:
+    """The `credentials` of a new user's representation: the password and, with
+    `otp_secret` (base32), a TOTP credential as if the user had set one up."""
+    credentials: list[dict[str, Any]] = [
+        {"type": "password", "value": password, "temporary": False}
+    ]
+    if otp_secret is not None:
+        credentials.append(
+            {
+                "type": "otp",
+                "secretData": json.dumps({"value": otp_secret}),
+                "credentialData": json.dumps(
+                    {
+                        "subType": "totp",
+                        "digits": 6,
+                        "period": 30,
+                        "algorithm": "HmacSHA1",
+                        "secretEncoding": "BASE32",
+                    }
+                ),
+            }
+        )
+    return credentials
+
+
 @dataclass(frozen=True)
 class KeycloakRealm:
     """The running openit realm and the helpers tests use on it."""
@@ -135,25 +160,7 @@ class KeycloakRealm:
         `roles` are realm roles, `groups` group names. With `otp_secret` (base32) the
         user also has a TOTP credential, as if they had set one up.
         """
-        credentials: list[dict[str, Any]] = [
-            {"type": "password", "value": password, "temporary": False}
-        ]
-        if otp_secret is not None:
-            credentials.append(
-                {
-                    "type": "otp",
-                    "secretData": json.dumps({"value": otp_secret}),
-                    "credentialData": json.dumps(
-                        {
-                            "subType": "totp",
-                            "digits": 6,
-                            "period": 30,
-                            "algorithm": "HmacSHA1",
-                            "secretEncoding": "BASE32",
-                        }
-                    ),
-                }
-            )
+        credentials = user_credentials(password, otp_secret)
         sub = self.admin.create_user(
             {"username": username, "enabled": True, "credentials": credentials}
         )

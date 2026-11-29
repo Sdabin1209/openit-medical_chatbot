@@ -10,7 +10,7 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -56,6 +56,30 @@ def browser_server() -> Iterator[str]:
         # The wait runs inside start(); a timeout there must still stop the container.
         container.start()
         yield f"ws://{container.get_container_host_ip()}:{container.get_exposed_port(PORT)}/"
+    finally:
+        container.stop()
+
+
+@contextmanager
+def browser_server_on(network: str, hosts: Mapping[str, str]) -> Iterator[str]:
+    """A Playwright server inside an existing Docker network, resolving `hosts` (name to
+    address) from its hosts file; its websocket endpoint. Its browsers reach those names
+    on their real ports; connect without `expose_network`. Published on the loopback only.
+
+    The network must lead outside: the server downloads `playwright` with `npx`."""
+    container = (
+        DockerContainer(os.environ.get(IMAGE_ENV, DEFAULT_IMAGE))
+        .with_exposed_ports(PORT)
+        .with_kwargs(
+            user="pwuser", init=True, ipc_mode="host", network=network, extra_hosts=dict(hosts)
+        )
+        .with_command(f"npx -y playwright@{SERVER_VERSION} run-server --port {PORT} --host 0.0.0.0")
+    )
+    container.ports[PORT] = ("127.0.0.1", None)  # type: ignore[index,assignment]
+    container.waiting_for(LogMessageWaitStrategy("Listening on").with_startup_timeout(120))
+    try:
+        container.start()
+        yield f"ws://127.0.0.1:{container.get_exposed_port(PORT)}/"
     finally:
         container.stop()
 

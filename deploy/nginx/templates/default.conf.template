@@ -1,0 +1,205 @@
+# The bundle's proxy (nginx, ADR 0012; phase 7 part 2 design §6). The image renders this
+# file at every start, replacing the ${OPENIT_...} names only.
+#
+# Keep out of it what the advisories of the last year turn on: no HTTP/3, early data,
+# stream or mail, `alias`, `rewrite` with captures or regex `map`
+# (docs/research/reverse-proxy-choice.md §7.1).
+
+server_tokens off;
+# A redirect of nginx's own (a folder asked for without its slash) names no address.
+absolute_redirect off;
+# No access log: it would hold client addresses and the OIDC `code` and `state`
+# (requirements §9). Error lines still name the request, query string included.
+access_log off;
+error_log /var/log/nginx/error.log warn;
+
+# Docker's DNS, so a container made again at another address is followed.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+ssl_session_tickets off;
+ssl_certificate /etc/nginx/certs/tls.crt;
+ssl_certificate_key /etc/nginx/certs/tls.key;
+
+# Request bodies are bounded and held in memory, and responses never go to a temporary
+# file: no password, patient's words or answers on the proxy's disk.
+client_max_body_size 64k;
+client_body_buffer_size 64k;
+proxy_max_temp_file_size 0;
+
+# Limits by client address (Q92): `on` or `off` sets the key they count by, and any other
+# value names no file, so nginx does not start. An empty key is not counted.
+include /etc/nginx/openit/limits-${OPENIT_ADDRESS_LIMITS}.conf;
+limit_req_zone $openit_limit_key zone=openit_login:10m rate=${OPENIT_PROXY_LIMIT_PER_MINUTE}r/m;
+limit_req_zone $openit_limit_key zone=openit_token:10m rate=${OPENIT_PROXY_LIMIT_PER_MINUTE}r/m;
+limit_req_status 429;
+# The default level would log each refusal with the address and the query string.
+limit_req_log_level info;
+
+# Set for a method the server does not pass on. nginx refuses TRACE by itself.
+map $request_method $openit_app_refuses {
+    GET "";
+    HEAD "";
+    POST "";
+    DELETE "";
+    default 1;
+}
+map $request_method $openit_http_refuses {
+    GET "";
+    HEAD "";
+    default 1;
+}
+
+upstream openit_app {
+    zone openit_app 64k;
+    server app:8000 resolve;
+}
+upstream openit_keycloak {
+    zone openit_keycloak 64k;
+    server keycloak:8080 resolve;
+}
+
+# For the container's healthcheck only.
+server {
+    listen 127.0.0.1:8081;
+    location / { return 200; }
+}
+
+# Names of no server: nothing is answered.
+server {
+    listen 80 default_server;
+    return 444;
+}
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 444;
+}
+server {
+    listen 8443 ssl default_server;
+    ssl_reject_handshake on;
+    return 444;
+}
+
+# --- Plain HTTP: a screen is sent to https, everything else is refused (ASVS 4.1.2) -----
+
+server {
+    listen 80;
+    server_name ${OPENIT_DOMAIN};
+    if ($openit_http_refuses) { return 403; }
+
+    location / { return 403; }
+    location = / { return 308 https://${OPENIT_DOMAIN}$request_uri; }
+    location = /keys { return 308 https://${OPENIT_DOMAIN}$request_uri; }
+    location = /login-error { return 308 https://${OPENIT_DOMAIN}$request_uri; }
+    location /sessions/ { return 308 https://${OPENIT_DOMAIN}$request_uri; }
+}
+server {
+    listen 80;
+    server_name ${OPENIT_AUTH_DOMAIN};
+    if ($openit_http_refuses) { return 403; }
+
+    location / { return 403; }
+    location = /realms/openit/account { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }
+    location = /realms/openit/account/ { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }
+    location = /admin/openit/console { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }
+    location /admin/openit/console/ { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }
+}
+
+# --- The service: the app --------------------------------------------------------------
+
+# Every proxy_pass in this file has a path, so the service gets the path nginx matched
+# (decoded, "." and ".." resolved, slashes merged) and not another spelling of it.
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${OPENIT_DOMAIN};
+    include /etc/nginx/openit/forwarded.conf;
+
+    proxy_hide_header Strict-Transport-Security;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    # The app's CSP, nosniff, Referrer-Policy and Cache-Control pass as they are.
+
+    if ($openit_app_refuses) { return 405; }
+
+    # Metrics and readiness are for inside (ASVS 13.4.5).
+    location = /metrics { return 404; }
+    location /metrics/ { return 404; }
+    location = /readyz { return 404; }
+    location /readyz/ { return 404; }
+
+    location / {
+        # A turn's reply is sent as it comes (ADR 0008); a client that goes away is
+        # passed on to the app.
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_pass http://openit_app/;
+    }
+}
+
+# --- The login server: what a patient and an openit admin need (Q94) -------------------
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${OPENIT_AUTH_DOMAIN};
+    include /etc/nginx/openit/forwarded.conf;
+    include /etc/nginx/openit/auth.conf;
+
+    location / { return 404; }
+
+    # The realm's own address: nothing asks for it, and nginx would redirect it.
+    location = /realms/openit { return 404; }
+
+    # The realm: the login, registration and account screens and the OIDC endpoints.
+    location /realms/openit/ { proxy_pass http://openit_keycloak/realms/openit/; }
+    location /realms/openit/login-actions/ {
+        limit_req zone=openit_login burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/login-actions/;
+    }
+    location = /realms/openit/protocol/openid-connect/registrations {
+        limit_req zone=openit_login burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/registrations;
+    }
+    location = /realms/openit/protocol/openid-connect/token {
+        limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/token;
+    }
+    location /realms/openit/protocol/openid-connect/token/ {
+        limit_req zone=openit_token burst=${OPENIT_PROXY_LIMIT_BURST} nodelay;
+        proxy_pass http://openit_keycloak/realms/openit/protocol/openid-connect/token/;
+    }
+
+    # The screens' static files, and the discovery documents.
+    location /resources/ { proxy_pass http://openit_keycloak/resources/; }
+    location /.well-known/ {
+        if ($uri ~ "/realms/master(/|$)") { return 404; }
+        proxy_pass http://openit_keycloak/.well-known/;
+    }
+
+    # The openit admin console and the calls it makes (test_proxy.py drives it).
+    location /admin/openit/ { proxy_pass http://openit_keycloak/admin/openit/; }
+    location = /admin/realms/openit { proxy_pass http://openit_keycloak/admin/realms/openit; }
+    location /admin/realms/openit/ { proxy_pass http://openit_keycloak/admin/realms/openit/; }
+    location = /admin/serverinfo { proxy_pass http://openit_keycloak/admin/serverinfo; }
+}
+
+# --- The login server for the server itself: every path --------------------------------
+
+# Published on the host's 127.0.0.1:8443 only; the master realm's frontend URL names
+# this port (deploy/keycloak/set-master-url.sh).
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${OPENIT_AUTH_DOMAIN};
+    include /etc/nginx/openit/forwarded.conf;
+    include /etc/nginx/openit/auth.conf;
+
+    location / { proxy_pass http://openit_keycloak/; }
+    # Keycloak would send these to the public name on 443, where master is closed.
+    location = / { return 302 /admin/master/console/; }
+    location = /admin { return 302 /admin/master/console/; }
+    location = /admin/ { return 302 /admin/master/console/; }
+}

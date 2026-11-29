@@ -1,6 +1,7 @@
 # Over compose.yaml in the bundle tests (tests/deploy/compose_support.py): the model
 # servers are tests/deploy/fake_vllm.py, run in the app image, so no GPU and no weights
-# are needed. Paths are relative to the repository root, the first file's directory.
+# are needed; the proxy publishes on free loopback ports only. Paths are relative to the
+# repository root, the first file's directory.
 
 x-fake-vllm: &fake-vllm
   image: ${COMPOSE_PROJECT_NAME}-app
@@ -26,6 +27,13 @@ x-fake-vllm: &fake-vllm
   networks: [internal]
 
 services:
+  # Free ports on the loopback in place of 80, 443 and 8443.
+  proxy:
+    ports: !override
+      - "127.0.0.1::80"
+      - "127.0.0.1::443"
+      - "127.0.0.1::8443"
+
   vllm-a:
     <<: *fake-vllm
     command: ["python3", "/opt/openit-test/fake_vllm.py", "--served-model-name", "openit-a"]

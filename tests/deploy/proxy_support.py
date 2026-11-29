@@ -1,0 +1,260 @@
+"""Reaching the bundle's proxy from the test host, and its Keycloak through it.
+
+The test override publishes the proxy's ports 80, 443 and 8443 on free loopback ports.
+`Proxy` sends a request for the real names (`https://openit.test/...`) to them, with the
+name in the TLS handshake and the `Host` header, so cookies and redirects work as on the
+real ports. `Proxy.raw` sends a path exactly as written, which httpx would tidy.
+
+`Operator` is the Admin API through the second listener (8443), as the master realm's
+service account. The logins drive Keycloak's own forms.
+"""
+
+import http.client
+import socket
+import ssl
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import httpx
+
+from tests.deploy.compose_support import AUTH_DOMAIN, DOMAIN, Bundle
+from tests.support.keycloak import (
+    ADMIN_GROUP,
+    CONFIG_CLIENT_ID,
+    PATIENT_ROLE,
+    REALM,
+    callback_code,
+    page_forms,
+    pkce_pair,
+    totp,
+    user_credentials,
+)
+
+APP = f"https://{DOMAIN}"
+AUTH = f"https://{AUTH_DOMAIN}"
+MASTER = f"https://{AUTH_DOMAIN}:8443"
+REALM_URL = f"{AUTH}/realms/{REALM}"
+ACCOUNT_CONSOLE = f"{REALM_URL}/account/"
+PASSWORD: Final = "correct horse battery staple"
+# The body of every answer nginx makes itself (`server_tokens off`).
+NGINX_PAGE: Final = b"<center>nginx</center>"
+_TIMEOUT = 30.0
+
+
+@dataclass(frozen=True)
+class Answer:
+    """A response to `Proxy.raw`; `headers` keeps every header line."""
+
+    status: int
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+
+    def all(self, name: str) -> list[str]:
+        return [value for found, value in self.headers if found.lower() == name.lower()]
+
+    @property
+    def from_proxy(self) -> bool:
+        """nginx answered by itself; no service saw the request."""
+        return NGINX_PAGE in self.body
+
+
+class _ToLoopback(httpx.HTTPTransport):
+    """Send each request to the published loopback port of the port it names, keeping the
+    name for TLS and `Host`. The client still sees the request it made."""
+
+    def __init__(self, ports: Mapping[int, int], context: ssl.SSLContext) -> None:
+        super().__init__(verify=context, http2=False)
+        self._ports = ports
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        sent = httpx.Request(
+            request.method,
+            request.url.copy_with(host="127.0.0.1", port=self._ports[port]),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": request.url.host},
+        )
+        return super().handle_request(sent)
+
+
+class Proxy:
+    """The running proxy of one install. Make it again after the container is."""
+
+    def __init__(self, install: Bundle) -> None:
+        self.ports = {port: install.published("proxy", port) for port in (80, 443, 8443)}
+        self.certificate = install.directory / "tls.crt"
+
+    def context(self) -> ssl.SSLContext:
+        """Verifies the install's self-signed certificate."""
+        return ssl.create_default_context(cafile=str(self.certificate))
+
+    def client(self) -> httpx.Client:
+        """A user agent with its own cookies; redirects are not followed."""
+        return httpx.Client(
+            transport=_ToLoopback(self.ports, self.context()),
+            follow_redirects=False,
+            timeout=_TIMEOUT,
+        )
+
+    def raw(
+        self,
+        method: str,
+        host: str,
+        path: str,
+        *,
+        port: int = 443,
+        headers: Sequence[tuple[str, str]] = (),
+        body: bytes | None = None,
+    ) -> Answer:
+        """One request whose path goes out byte for byte; port 80 is plain HTTP."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.ports[port], timeout=_TIMEOUT)
+        plain = socket.create_connection(("127.0.0.1", self.ports[port]), timeout=_TIMEOUT)
+        connection.sock = (
+            plain if port == 80 else self.context().wrap_socket(plain, server_hostname=host)
+        )
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", host)
+            for name, value in headers:
+                connection.putheader(name, value)
+            if body is not None:
+                connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return Answer(response.status, tuple(response.getheaders()), response.read())
+        finally:
+            connection.close()
+
+
+@dataclass(frozen=True)
+class Operator:
+    """The openit realm's users through 8443, as the master realm's service account."""
+
+    client: httpx.Client
+    secret: str
+
+    def token(self) -> str:
+        response = self.client.post(
+            f"{MASTER}/realms/master/protocol/openid-connect/token",
+            data={"grant_type": "client_credentials"},
+            auth=(CONFIG_CLIENT_ID, self.secret),
+        )
+        response.raise_for_status()
+        token: str = response.json()["access_token"]
+        return token
+
+    def request(self, method: str, path: str, *, json: Any = None) -> httpx.Response:
+        """`path` under `/admin/realms/`; raises when Keycloak refuses."""
+        response = self.client.request(
+            method,
+            f"{MASTER}/admin/realms/{path}",
+            json=json,
+            headers={"Authorization": f"Bearer {self.token()}"},
+        )
+        response.raise_for_status()
+        return response
+
+    def get(self, path: str) -> Any:
+        return self.request("GET", path).json()
+
+    def make_user(
+        self,
+        username: str,
+        *,
+        realm: str = REALM,
+        roles: Sequence[str] = (),
+        admin: bool = False,
+        otp_secret: str | None = None,
+    ) -> str:
+        """An enabled user with `PASSWORD`; its id. `admin` puts it in openit-admins."""
+        created = self.request(
+            "POST",
+            f"{realm}/users",
+            json={
+                "username": username,
+                "enabled": True,
+                "credentials": user_credentials(PASSWORD, otp_secret),
+            },
+        )
+        user_id = created.headers["location"].rsplit("/", 1)[1]
+        if roles:
+            found = [self.get(f"{realm}/roles/{name}") for name in roles]
+            self.request("POST", f"{realm}/users/{user_id}/role-mappings/realm", json=found)
+        if admin:
+            group = self.get(f"{realm}/group-by-path/{ADMIN_GROUP}")
+            self.request("PUT", f"{realm}/users/{user_id}/groups/{group['id']}")
+        return user_id
+
+    def patient(self, username: str, *, otp_secret: str | None = None) -> str:
+        return self.make_user(username, roles=(PATIENT_ROLE,), otp_secret=otp_secret)
+
+    def credential_types(self, user_id: str) -> list[str]:
+        return sorted(c["type"] for c in self.get(f"{REALM}/users/{user_id}/credentials"))
+
+
+def submit(
+    client: httpx.Client, page: httpx.Response, form_id: str, fields: Mapping[str, str]
+) -> httpx.Response:
+    """POST `fields` to the action of the form `form_id` on `page`."""
+    actions = page_forms(page.text).actions
+    assert form_id in actions, f"no form {form_id!r} on the page; forms: {sorted(actions)}"
+    return client.post(actions[form_id], data=dict(fields))
+
+
+def follow(client: httpx.Client, response: httpx.Response, stop_at: str) -> httpx.Response:
+    """Follow redirects up to the one that leads to `stop_at`."""
+    while response.is_redirect and not response.headers["location"].startswith(stop_at):
+        response = client.get(response.headers["location"])
+    return response
+
+
+def web_login(client: httpx.Client, username: str) -> None:
+    """The app's web login, through Keycloak's form, leaving the session cookie."""
+    start = client.get(f"{APP}/auth/login")
+    assert start.status_code == 302, start.text
+    page = client.get(start.headers["location"])
+    assert page.status_code == 200, page.text
+    sent = submit(client, page, "kc-form-login", {"username": username, "password": PASSWORD})
+    landed = follow(client, sent, f"{APP}/auth/callback")
+    assert landed.is_redirect, landed.text
+    done = client.get(landed.headers["location"])
+    assert done.status_code == 303, done.text
+
+
+def account_token(client: httpx.Client, username: str, otp_secret: str) -> str:
+    """An access token of the account console, after password and code."""
+    verifier, challenge = pkce_pair()
+    params = {
+        "client_id": "account-console",
+        "redirect_uri": ACCOUNT_CONSOLE,
+        "response_type": "code",
+        "scope": "openid",
+        "state": "state",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    page = client.get(f"{REALM_URL}/protocol/openid-connect/auth?{urlencode(params)}")
+    assert page.status_code == 200, page.text
+    sent = submit(client, page, "kc-form-login", {"username": username, "password": PASSWORD})
+    asked = follow(client, sent, ACCOUNT_CONSOLE)
+    sent = submit(client, asked, "kc-otp-login-form", {"otp": totp(otp_secret)})
+    landed = follow(client, sent, ACCOUNT_CONSOLE)
+    code = callback_code(landed, ACCOUNT_CONSOLE)
+    assert code is not None, landed.text
+    exchanged = client.post(
+        f"{REALM_URL}/protocol/openid-connect/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": "account-console",
+            "code": code,
+            "redirect_uri": ACCOUNT_CONSOLE,
+            "code_verifier": verifier,
+        },
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    assert parse_qs(urlsplit(landed.headers["location"]).query)["state"] == ["state"]
+    token: str = exchanged.json()["access_token"]
+    return token

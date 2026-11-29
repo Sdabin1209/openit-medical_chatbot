@@ -8,7 +8,8 @@
 # - Each service is given only the variables it needs, by name: no `env_file` of the
 #   whole settings file. `${NAME:?...}` stops compose before it creates anything; a name
 #   with no value under `environment:` is passed through only when it is set.
-# - No service here publishes a port. Both networks lead nowhere outside.
+# - Only the proxy publishes ports: 80 and 443, and 8443 on 127.0.0.1 for the server
+#   itself. It alone is on a network that leads outside.
 # - Files mounted from deploy/ must be world-readable: the containers have users of
 #   their own.
 
@@ -175,6 +176,8 @@ services:
       OPENIT_BACKEND_CLIENT_SECRET: ${OPENIT_BACKEND_CLIENT_SECRET:?the backend client's secret}
       OPENIT_SESSION_SECRET: ${OPENIT_SESSION_SECRET:?the secret that signs the login cookie}
       OPENIT_ADDRESS_LIMITS: ${OPENIT_ADDRESS_LIMITS:?on or off}
+      # The proxy's address on `edge`, the only one whose forwarded headers are believed.
+      OPENIT_FORWARDED_ALLOW_IPS: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
       OPENIT_VLLM_A_URL: http://vllm-a:8000/v1
       OPENIT_VLLM_B_URL: http://vllm-b:8000/v1
       OPENIT_VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
@@ -200,13 +203,71 @@ services:
         condition: service_completed_successfully
     networks: [internal, edge]
 
+  # The only way in (ADR 0012): deploy/nginx.
+  proxy:
+    <<: *service
+    image: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
+    environment:
+      OPENIT_DOMAIN: ${OPENIT_DOMAIN:?the service's domain name}
+      OPENIT_AUTH_DOMAIN: ${OPENIT_AUTH_DOMAIN:?the login server's domain name}
+      OPENIT_ADDRESS_LIMITS: ${OPENIT_ADDRESS_LIMITS:?on or off}
+      OPENIT_PROXY_LIMIT_PER_MINUTE: ${OPENIT_PROXY_LIMIT_PER_MINUTE:-30}
+      OPENIT_PROXY_LIMIT_BURST: ${OPENIT_PROXY_LIMIT_BURST:-10}
+      # The template's own nginx variables are not the environment's to replace.
+      NGINX_ENVSUBST_FILTER: ^OPENIT_
+    volumes:
+      - ./deploy/nginx:/etc/nginx/openit:ro
+      - ./deploy/nginx/templates:/etc/nginx/templates:ro
+      # Read by nginx's root process, so the key may be readable by its owner only.
+      - type: bind
+        source: ${OPENIT_TLS_CERT_FILE:?the TLS certificate chain, PEM}
+        target: /etc/nginx/certs/tls.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENIT_TLS_KEY_FILE:?the TLS certificate's key, PEM}
+        target: /etc/nginx/certs/tls.key
+        read_only: true
+        bind:
+          create_host_path: false
+    # IPv4 only: nginx's limits cannot count an IPv6 /64 as one.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      # The login server with every path, the master admin console among them (Q94).
+      # Needs Docker Engine 28 or later: before it, hosts on the same network reach a
+      # port published on 127.0.0.1.
+      - "127.0.0.1:8443:8443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    depends_on:
+      app:
+        condition: service_healthy
+    # It stops before the app does: running turns finish through it.
+    stop_grace_period: ${OPENIT_STOP_GRACE_PERIOD:-90s}
+    networks:
+      edge:
+        ipv4_address: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.2
+      public:
+
 networks:
   # The services among themselves.
   internal:
     internal: true
-  # Between the proxy and what it serves: app and keycloak.
+  # Between the proxy and what it serves: app and keycloak. The proxy has a fixed address
+  # here; the others are given theirs from the upper half.
   edge:
     internal: true
+    ipam:
+      config:
+        - subnet: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.0/24
+          ip_range: ${OPENIT_EDGE_SUBNET_PREFIX:-10.213.94}.128/25
+  # The proxy's way to its clients.
+  public:
 
 volumes:
   postgres-data:

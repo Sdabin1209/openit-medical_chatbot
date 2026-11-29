@@ -1,5 +1,6 @@
 """The install bundle's core (phase 7 part 2 design §4, §5, §7, §8; carryover rulings R7,
-"The app container"): PostgreSQL, the migrations, Keycloak with its realm, and the app.
+"The app container"): PostgreSQL, the migrations, Keycloak with its realm, the app, and
+which of them the proxy can be reached by (what the proxy does is in test_proxy.py).
 
 First the compose model only; then installs that must not come up; then one install with
 the fake model servers. Each removes what it made. What needs no Docker is in
@@ -35,7 +36,7 @@ from tests.support.keycloak import (
 pytestmark = pytest.mark.integration
 
 ONE_SHOT = ("db-upgrade", "keycloak-config", "keycloak-master")
-LONG_RUNNING = ("postgres", "keycloak", "app")
+LONG_RUNNING = ("postgres", "keycloak", "app", "proxy")
 # Which install secrets each service is given (ASVS 13.2.2): its own and no other.
 SECRETS_OF = {
     "postgres": {
@@ -58,6 +59,7 @@ SECRETS_OF = {
         "OPENIT_SESSION_SECRET",
         "OPENIT_VLLM_API_KEY",
     },
+    "proxy": set(),
 }
 
 
@@ -99,15 +101,38 @@ def test_compose_refuses_a_missing_install_value(unstarted: Bundle, name: str, h
     assert re.search(rf"required variable {name} is missing a value", result.stderr), result.stderr
 
 
-def test_nothing_is_published_and_the_networks_lead_nowhere(unstarted: Bundle) -> None:
+def test_only_the_proxy_publishes_and_only_it_leads_outside(unstarted: Bundle) -> None:
     model = _model(unstarted)
-    assert set(model["services"]) == {*ONE_SHOT, *LONG_RUNNING}
-    assert not any(service.get("ports") for service in model["services"].values())
+    services = model["services"]
+    assert set(services) == {*ONE_SHOT, *LONG_RUNNING}
+    published = {
+        name: [(p["host_ip"], p["published"], p["target"]) for p in service["ports"]]
+        for name, service in services.items()
+        if service.get("ports")
+    }
+    assert published == {
+        "proxy": [("0.0.0.0", "80", 80), ("0.0.0.0", "443", 443), ("127.0.0.1", "8443", 8443)]
+    }
     assert model["networks"]["internal"]["internal"] is True
     assert model["networks"]["edge"]["internal"] is True
-    on_edge = {name for name, s in model["services"].items() if "edge" in s["networks"]}
-    assert on_edge == {"app", "keycloak"}
+    assert not model["networks"]["public"].get("internal")
+    on = {
+        network: {name for name, s in services.items() if network in s["networks"]}
+        for network in ("edge", "public")
+    }
+    assert on == {"edge": {"app", "keycloak", "proxy"}, "public": {"proxy"}}
     assert model["name"] == unstarted.project
+
+
+def test_the_app_is_told_the_proxys_fixed_address(unstarted: Bundle) -> None:
+    unstarted.write_env({**unstarted.values, "OPENIT_EDGE_SUBNET_PREFIX": "10.9.8"})
+    model = unstarted.config(override=False)
+
+    (subnet,) = model["networks"]["edge"]["ipam"]["config"]
+    assert (subnet["subnet"], subnet["ip_range"]) == ("10.9.8.0/24", "10.9.8.128/25")
+    proxy = model["services"]["proxy"]["networks"]["edge"]
+    app = model["services"]["app"]["environment"]
+    assert proxy["ipv4_address"] == app["OPENIT_FORWARDED_ALLOW_IPS"] == "10.9.8.2"
 
 
 def test_every_service_rotates_its_log_and_restarts_as_its_kind(unstarted: Bundle) -> None:
@@ -119,6 +144,7 @@ def test_every_service_rotates_its_log_and_restarts_as_its_kind(unstarted: Bundl
     for name in ONE_SHOT:
         assert services[name]["restart"] == "no", name
     assert services["app"]["stop_grace_period"] == "1m30s"
+    assert services["proxy"]["stop_grace_period"] == "1m30s"
     assert services["app"]["environment"]["OPENIT_SHUTDOWN_GRACE_SECONDS"] == "70"
 
 
@@ -305,7 +331,7 @@ def _assert_one_shots_succeeded(containers: dict[str, dict[str, Any]]) -> None:
 def test_the_one_shot_services_succeed_and_the_app_is_healthy(running: Bundle) -> None:
     containers = running.containers()
     _assert_one_shots_succeeded(containers)
-    for name in ("postgres", "keycloak", "app"):
+    for name in LONG_RUNNING:
         assert containers[name]["State"]["Health"]["Status"] == "healthy", name
 
 
