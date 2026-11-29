@@ -2,11 +2,23 @@
 settings sample and what git ignores. What compose makes of them is test_compose_core.py.
 """
 
+import json
 import re
 import subprocess
+from pathlib import Path
+from typing import Any
 
 from openit.interfaces.settings import AppSettings
-from tests.deploy.compose_support import COMPOSE_FILE, ENV_EXAMPLE, REQUIRED, ROOT
+from tests.deploy.compose_support import (
+    COMPOSE_FILE,
+    ENV_EXAMPLE,
+    REQUIRED,
+    ROOT,
+    _clean_environment,
+    bundle,
+)
+
+GPU_OVERRIDE = ROOT / "tests" / "deploy" / "compose.gpu.yaml"
 
 # Not the name of anything else: the volumes and networks carry it from the first install.
 PROJECT = "openit-intake"
@@ -66,3 +78,51 @@ def test_the_filled_settings_file_cannot_be_committed() -> None:
         ["git", "check-ignore", "--quiet", ".env"], cwd=ROOT, timeout=30, check=False
     )
     assert ignored.returncode == 0
+
+
+def _gpu_model(tmp_path: Path) -> dict[str, Any]:
+    """compose.yaml with the GPU override, as the operator on the GPU server runs it."""
+    install = bundle(tmp_path)
+    command = ["docker", "compose", "--project-name", install.project]
+    command += ["--env-file", str(install.env_file)]
+    for file in (COMPOSE_FILE, GPU_OVERRIDE):
+        command += ["--file", str(file)]
+    result = subprocess.run(
+        [*command, "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env=_clean_environment(),
+    )
+    assert result.returncode == 0, result.stderr
+    model: dict[str, Any] = json.loads(result.stdout)
+    return model
+
+
+def test_the_gpu_override_publishes_on_the_loopback_only(tmp_path: Path) -> None:
+    services = _gpu_model(tmp_path)["services"]
+
+    published = {
+        (name, port.get("host_ip"), int(port["published"]), port["target"])
+        for name, service in services.items()
+        for port in service.get("ports", [])
+    }
+
+    assert published == {
+        ("proxy", "127.0.0.1", 80, 80),
+        ("proxy", "127.0.0.1", 443, 443),
+        ("proxy", "127.0.0.1", 8443, 8443),
+        ("vllm-a", "127.0.0.1", 8001, 8000),
+        ("vllm-b", "127.0.0.1", 8002, 8000),
+    }
+
+
+def test_the_gpu_override_keeps_the_real_model_servers(tmp_path: Path) -> None:
+    services = _gpu_model(tmp_path)["services"]
+    real = re.search(r"^x-vllm-image: &vllm-image (\S+)$", COMPOSE_FILE.read_text("utf-8"), re.M)
+    assert real is not None
+    assert real[1].startswith("vllm/vllm-openai:v0.34.0@sha256:")
+
+    for name in ("vllm-a", "vllm-b"):
+        assert services[name]["image"] == real[1]

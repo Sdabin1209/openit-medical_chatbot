@@ -1,7 +1,8 @@
 """The engine over the real models A and B served by vLLM (spec §9, `e2e`).
 
 Runs only on the GPU server the user opens: it skips unless both OPENIT_VLLM_A_URL and
-OPENIT_VLLM_B_URL are set to OpenAI-compatible base URLs ending in /v1. Model replies
+OPENIT_VLLM_B_URL are set to OpenAI-compatible base URLs ending in /v1; it sends
+OPENIT_VLLM_API_KEY to both. Model replies
 vary, so it never asserts their content: only that A's output parsed and B replied.
 """
 
@@ -32,6 +33,8 @@ B_URL = os.environ.get("OPENIT_VLLM_B_URL", "")
 # The served model names from spec §8.
 A_MODEL = os.environ.get("OPENIT_VLLM_A_MODEL", "openit-a")
 B_MODEL = os.environ.get("OPENIT_VLLM_B_MODEL", "openit-b")
+# The key the servers require (compose.yaml: OPENIT_VLLM_API_KEY).
+API_KEY = os.environ.get("OPENIT_VLLM_API_KEY", "EMPTY")
 UTTERANCE = "아니요, 그런 진단은 받은 적 없어요."
 
 
@@ -52,8 +55,8 @@ async def test_real_models_first_and_second_turn() -> None:
     questionnaire = loaded.questionnaire
     prompts = load_system_prompts(PROMPTS_DIR)
     async with (
-        AsyncOpenAI(base_url=A_URL, api_key="EMPTY") as a_client,
-        AsyncOpenAI(base_url=B_URL, api_key="EMPTY") as b_client,
+        AsyncOpenAI(base_url=A_URL, api_key=API_KEY) as a_client,
+        AsyncOpenAI(base_url=B_URL, api_key=API_KEY) as b_client,
     ):
         ports = Ports(
             interpreter=VllmInterpreter(
