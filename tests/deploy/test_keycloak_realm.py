@@ -550,6 +550,29 @@ def test_admin_with_a_session_enters_password_and_code_at_the_console(
     assert callback_code(landed, _console_url(keycloak)) is not None, landed.text
 
 
+def test_another_users_sso_session_refuses_the_console_login(
+    keycloak: KeycloakRealm,
+) -> None:
+    """Appendix L, K24: in a browser where someone else is logged in, the admin console
+    takes the admin's password and code and then refuses the login."""
+    seated, admin, otp_secret = _name("seated"), _name("visiting-admin"), new_otp_secret()
+    keycloak.make_user(seated, PASSWORD)
+    keycloak.make_user(admin, PASSWORD, groups=(ADMIN_GROUP,), otp_secret=otp_secret)
+
+    with FormBrowser(keycloak.url) as browser:
+        _console_login(keycloak, browser, seated, PASSWORD)
+        asked = _enter_password_again(keycloak, browser, admin)
+        # Only the admin has OTP, so this form shows whose password was taken.
+        landed = browser.settle(
+            browser.submit(asked, "kc-otp-login-form", {"otp": totp(otp_secret)}),
+            stop_at=_console_url(keycloak),
+        )
+
+    assert callback_code(landed, _console_url(keycloak)) is None
+    assert landed.status_code == 400, landed.text
+    assert "already authenticated as different user" in landed.text
+
+
 # Clients and tokens: design §4, §15.14.
 
 
@@ -1142,6 +1165,45 @@ def test_our_clients_have_only_the_scopes_they_need(keycloak: KeycloakRealm) -> 
         "query-users",
         "query-groups",
     }
+
+
+def _scope_mapped_roles(keycloak: KeycloakRealm, owner: str) -> set[str]:
+    """The role scope mappings of a client or client scope (`owner` is its Admin REST
+    path), as `realm:<role>` and `<client>:<role>`."""
+    mapped = keycloak.admin.connection.raw_get(
+        f"admin/realms/{keycloak.realm}/{owner}/scope-mappings"
+    ).json()
+    roles = {f"realm:{role['name']}" for role in mapped.get("realmMappings", [])}
+    for client_id, entry in mapped.get("clientMappings", {}).items():
+        roles |= {f"{client_id}:{role['name']}" for role in entry["mappings"]}
+    return roles
+
+
+def test_only_these_clients_can_carry_admin_roles(keycloak: KeycloakRealm) -> None:
+    """Q87, item 16 holds while no browser login without the admin console's own flow
+    gives a token that acts as admin. A role reaches a token through full scope or a role
+    scope mapping, of the client or of a client scope; all of them are listed here."""
+    clients = [c for c in keycloak.admin.get_clients() if c["clientId"] != TEST_CLIENT_ID]
+    assert {c["clientId"] for c in clients if c["fullScopeAllowed"]} == {
+        "admin-cli",  # no login: no code flow, no password grant
+        BACKEND_CLIENT_ID,  # no login: its own service account
+        ADMIN_CONSOLE_CLIENT_ID,  # the flow without a cookie step
+    }
+    by_client = {
+        c["clientId"]: roles
+        for c in clients
+        if (roles := _scope_mapped_roles(keycloak, f"clients/{c['id']}"))
+    }
+    assert by_client == {
+        WEB_CLIENT_ID: {f"realm:{PATIENT_ROLE}"},
+        ACCOUNT_CONSOLE_CLIENT_ID: {"account:manage-account", "account:view-groups"},
+    }
+    by_client_scope = {
+        s["name"]: roles
+        for s in keycloak.admin.get_client_scopes()
+        if (roles := _scope_mapped_roles(keycloak, f"client-scopes/{s['id']}"))
+    }
+    assert by_client_scope == {"offline_access": {"realm:offline_access"}}
 
 
 def test_web_token_carries_the_patient_role_and_nothing_else(keycloak: KeycloakRealm) -> None:
