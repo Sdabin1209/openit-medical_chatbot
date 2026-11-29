@@ -54,6 +54,8 @@ describe("QuestionnaireForm", () => {
     expect(within(seen).getByText("Yes").closest("[data-selected]")).toHaveAttribute("data-selected", "true");
     expect(within(seen).getByText("No").closest("[data-selected]")).toHaveAttribute("data-selected", "false");
     expect(within(seen).getAllByText("선택됨")).toHaveLength(1);
+    // The glyphs are for the eye: a screen reader hears the words, not "ballot box".
+    for (const glyph of document.querySelectorAll(".check")) expect(glyph).toHaveAttribute("aria-hidden", "true");
   });
 
   it("fills the blanks of a split field in order", () => {

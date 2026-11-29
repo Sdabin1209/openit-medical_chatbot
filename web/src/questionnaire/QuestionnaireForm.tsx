@@ -62,7 +62,9 @@ function Options({ field }: { field: FieldView }) {
     <span className="options">
       {field.options.map((option) => (
         <span key={option.code} className="option" data-selected={option.selected ? "true" : "false"}>
-          <span className="check">{option.selected ? "☑" : "☐"}</span>
+          <span className="check" aria-hidden="true">
+            {option.selected ? "☑" : "☐"}
+          </span>
           <span className="option-text">{option.display}</span>
           {option.selected && <span className="visually-hidden">선택됨</span>}
         </span>
