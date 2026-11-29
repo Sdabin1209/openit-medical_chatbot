@@ -152,7 +152,8 @@ def fetch(env: Mapping[str, str]) -> None:
         raise
     except Exception as error:
         said = f"could not download: {type(error).__name__}: {error}"
-        raise Refused(said.replace(token, "***")) from None
+        # One line, with the token taken out first.
+        raise Refused(" ".join(said.replace(token, "***").split())) from None
 
 
 def main() -> None:

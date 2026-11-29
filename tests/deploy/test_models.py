@@ -168,6 +168,8 @@ def test_each_model_server_serves_its_folder_with_the_flags(
     assert not server.get("ports")
     assert server["restart"] == "unless-stopped"
     assert server["stop_grace_period"] == "30s"
+    # vLLM's processes talk through shared memory; Docker's default is 64 MB.
+    assert server["shm_size"] == str(2 * 1024**3)
     check = server["healthcheck"]
     assert "/v1/models" in check["test"][-1] and "VLLM_API_KEY" in check["test"][-1]
     assert check["start_period"] == "30m0s"
@@ -237,6 +239,8 @@ def test_only_models_fetch_reaches_hugging_face_and_holds_the_token(
     assert fetch["image"] == VLLM_IMAGE
     assert fetch["entrypoint"] == ["python3", "-I", "/opt/openit/fetch.py"]
     assert fetch["restart"] == "no"
+    # Python as the first process would not end on a stop in the middle of a download.
+    assert fetch["init"] is True
     assert fetch["environment"]["OPENIT_HF_TOKEN"] == FAKE_TOKEN
     assert fetch["environment"]["OPENIT_HF_REVISION"] == COMMIT
     assert fetch["environment"]["OPENIT_HF_REPO"] == "owner/repo"
@@ -298,13 +302,23 @@ _DIR = {"OPENIT_MODELS_DIR": "/somewhere/models"}
         ({**_DIR, "OPENIT_HF_TOKEN": FAKE_TOKEN}, ["both", "OPENIT_HF_TOKEN"]),
         (_HUB, ["missing", "OPENIT_HF_TOKEN"]),
         ({"OPENIT_HF_TOKEN": FAKE_TOKEN}, ["missing", "OPENIT_HF_REPO", "OPENIT_HF_REVISION"]),
-        ({"OPENIT_MODELS_DIR": "relative/models"}, ["absolute"]),
+        # Compose takes these as paths. One without "./" it reads as the name of a volume
+        # and refuses itself, so the script never sees it.
+        *(
+            ({"OPENIT_MODELS_DIR": directory}, ["absolute"])
+            for directory in ("./models", "../models", "~/models")
+        ),
         *(
             (
                 {**_HUB, "OPENIT_HF_REVISION": revision, "OPENIT_HF_TOKEN": FAKE_TOKEN},
                 ["OPENIT_HF_REVISION", "full commit hash"],
             )
             for revision in ("main", "v1.0", COMMIT[:12], f"{COMMIT}0", "G" * 40)
+        ),
+        # The token put in the revision's place.
+        (
+            {**_HUB, "OPENIT_HF_REVISION": FAKE_TOKEN, "OPENIT_HF_TOKEN": FAKE_TOKEN},
+            ["OPENIT_HF_REVISION", "full commit hash"],
         ),
         ({**_DIR, "OPENIT_A_MODEL_FOLDER": "../elsewhere"}, ["OPENIT_A_MODEL_FOLDER"]),
         ({**_DIR, "OPENIT_B_MODEL_FOLDER": ".."}, ["OPENIT_B_MODEL_FOLDER"]),
@@ -345,16 +359,54 @@ def test_fetch_refuses_a_weights_directory_without_both_folders(
     assert f"{missing}/config.json" in output and f"{present}/config.json" not in output, output
 
 
-def test_a_download_that_fails_says_why_and_never_the_token(tmp_path: Path) -> None:
-    """All three settings, so it goes to download; there is no network, and here no
-    client either."""
+# A stand-in for the Hugging Face client whose error repeats what it was given, over
+# several lines. The token is the one fetch.py handed it.
+_LEAKING_CLIENT = """
+class HfApi:
+    def __init__(self, token):
+        self.token = token
+
+    def list_repo_tree(self, repo, **_):
+        raise RuntimeError(
+            f'401 for {repo}\\nAuthorization: Bearer {self.token}\\r\\n\\nrequest id 1'
+        )
+
+def snapshot_download(*_, **__):
+    raise AssertionError('not reached')
+"""
+
+
+def test_a_download_that_fails_says_why_in_one_line_and_never_the_token(
+    tmp_path: Path,
+) -> None:
+    """All three settings, so the real script goes to download, with the stand-in where
+    the small image would have the client."""
     _require_docker()
-    code, output = _fetch({**_HUB, "OPENIT_HF_TOKEN": FAKE_TOKEN}, tmp_path)
+    client = tmp_path / "huggingface_hub"
+    client.mkdir()
+    (client / "__init__.py").write_text(_LEAKING_CLIENT, encoding="utf-8")
+    (client / "hf_api.py").write_text("class RepoFile:\n    pass\n", encoding="utf-8")
+
+    code, output = _run(
+        ["python3", "-I", "/opt/openit/fetch.py"],
+        env={
+            "OPENIT_A_MODEL_FOLDER": FOLDERS["a"],
+            "OPENIT_B_MODEL_FOLDER": FOLDERS["b"],
+            **_HUB,
+            "OPENIT_HF_TOKEN": FAKE_TOKEN,
+        },
+        options=[
+            *_bind(FETCH, "/opt/openit/fetch.py"),
+            *_bind(client, "/usr/local/lib/python3.12/site-packages/huggingface_hub"),
+        ],
+    )
 
     assert code != 0
-    assert "could not download" in output, output
-    assert FAKE_TOKEN not in output
-    assert "Traceback" not in output, output
+    assert FAKE_TOKEN not in output, output
+    assert output.splitlines() == [
+        "models-fetch: could not download: RuntimeError: 401 for owner/repo "
+        "Authorization: Bearer *** request id 1"
+    ]
 
 
 # --- The fetch script: the download ------------------------------------------------------

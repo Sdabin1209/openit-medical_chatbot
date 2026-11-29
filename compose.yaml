@@ -47,6 +47,8 @@ x-vllm: &vllm
   restart: unless-stopped
   logging: *logging
   image: *vllm-image
+  # vLLM's processes talk through shared memory; Docker's default is 64 MB.
+  shm_size: 2gb
   environment:
     # vLLM's --api-key, read from here: not on a command line, and not in its log.
     VLLM_API_KEY: ${OPENIT_VLLM_API_KEY:?the model servers' key}
@@ -257,6 +259,8 @@ services:
   models-fetch:
     <<: *one-shot
     image: *vllm-image
+    # So a stop ends a long download: Python as the first process would ignore it.
+    init: true
     entrypoint: ["python3", "-I", "/opt/openit/fetch.py"]
     environment:
       OPENIT_HF_REPO:
