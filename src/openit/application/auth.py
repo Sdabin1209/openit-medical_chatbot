@@ -16,7 +16,7 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from datetime import timedelta
 
 from pydantic import BaseModel, ConfigDict
@@ -152,17 +152,22 @@ class AuthService:
             await uow.commit()
         return NewSession(session_id=session_id, csrf_token=csrf_token)
 
-    async def end_session(self, session_id: str) -> None:
-        """End the provider's session as best effort, then delete the row regardless."""
+    async def end_session(self, session_id: str) -> bool:
+        """End the provider's session as best effort, then delete the row regardless.
+
+        False when the provider did not end its session, so the caller can log it: a
+        misconfiguration must not look like a successful logout (ruling R9)."""
         id_hash = _id_hash(session_id)
         session = await self._load(id_hash)
         if session is None:
-            return
+            return True
         try:
-            with suppress(IdentityProviderError):
-                await self._idp.end_session(session.tokens.refresh_token)
+            await self._idp.end_session(session.tokens.refresh_token)
+        except IdentityProviderError:
+            return False
         finally:
             await self._delete(id_hash)
+        return True
 
     @staticmethod
     def verify_csrf(expected: str, given: str | None) -> None:

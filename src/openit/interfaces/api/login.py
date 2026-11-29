@@ -1,0 +1,246 @@
+"""`/auth/login`, `/auth/callback` and `/auth/logout` (phase 5 design §3.2, §5, §15.6,
+§15.7, §15.17, §15.18; ADR 0002; ruling R13).
+
+Authlib runs the authorization-code flow with PKCE and checks the ID token. Its state,
+nonce, code verifier and the `next` path stay in a cache in this process; the
+`__Host-openit_login` cookie only marks the browser that started the login. The
+endpoints are registered one by one, without discovery: the browser is sent to
+Keycloak's public address, and the server calls go to the internal one.
+
+The tokens stay on the server: the browser gets an opaque session cookie.
+"""
+
+import logging
+import time
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Final, NamedTuple, cast
+from urllib.parse import quote
+
+from authlib.integrations.starlette_client import OAuth
+from cachetools import TTLCache
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import SecretStr
+
+from openit.application.auth import AuthService
+from openit.domain.types import StoredWebSession, Tokens
+from openit.interfaces.api.auth import (
+    SESSION_COOKIE,
+    csrf_token_from,
+    delete_session_cookie,
+    set_session_cookie,
+    web_session_optional,
+)
+from openit.interfaces.api.rate_limit import client_address
+from openit.interfaces.api.services import ServicesDep
+
+_log = logging.getLogger(__name__)
+
+LOGIN_COOKIE: Final = "__Host-openit_login"
+# How long a login may take: the cookie and the server-side state both end then.
+LOGIN_SECONDS: Final = 600
+CALLBACK_PATH: Final = "/auth/callback"
+_LOGINS_IN_PROGRESS: Final = 10_000
+_PROVIDER: Final = "keycloak"
+_HTTP_TIMEOUT_SECONDS: Final = 5.0
+# As in the identity adapter: a token is refreshed before Keycloak would refuse it.
+_ACCESS_EXPIRY_MARGIN: Final = timedelta(seconds=10)
+
+
+@dataclass(frozen=True)
+class OidcSettings:
+    """What the login needs. The secrets are SecretStr, so a repr does not show them."""
+
+    # The browser's Keycloak address, which the issuer is based on, and the server's.
+    public_url: str
+    internal_url: str
+    realm: str
+    client_id: str
+    client_secret: SecretStr
+    # The app's own public address; the redirect URI is this plus /auth/callback.
+    public_base_url: str
+    # Signs the login cookie.
+    session_secret: SecretStr
+
+
+class LoginCallbackFailed(Exception):
+    """The callback did not complete a login. The cause is chained, never shown."""
+
+
+class LoginCache:
+    """Authlib's cache of the logins in progress, in this process: there is one app
+    process (ADR 0004), and a restart only means starting the login again.
+
+    Authlib tests the cache for truth before it uses it, so this class must not define
+    `__len__` or `__bool__`: an empty cache would put the state in the cookie."""
+
+    def __init__(self, *, timer: Callable[[], float] = time.monotonic) -> None:
+        self._entries: TTLCache[str, str] = TTLCache(
+            maxsize=_LOGINS_IN_PROGRESS, ttl=LOGIN_SECONDS, timer=timer
+        )
+
+    async def get(self, key: str) -> str | None:
+        return self._entries.get(key)
+
+    async def set(self, key: str, value: str, expire: int) -> None:
+        # Authlib asks for an hour; every entry lives as long as the login cookie.
+        self._entries[key] = value
+
+    async def delete(self, key: str) -> None:
+        self._entries.pop(key, None)
+
+
+class CompletedLogin(NamedTuple):
+    tokens: Tokens
+    sub: str
+    next_path: str | None
+
+
+class LoginFlow:
+    """The two halves of the login, on Authlib's Starlette client."""
+
+    def __init__(self, oidc: OidcSettings) -> None:
+        realm = f"/realms/{quote(oidc.realm, safe='')}"
+        issuer = f"{oidc.public_url.rstrip('/')}{realm}"
+        internal = f"{oidc.internal_url.rstrip('/')}{realm}/protocol/openid-connect"
+        self._issuer = issuer
+        self._client_id = oidc.client_id
+        self._redirect_uri = f"{oidc.public_base_url.rstrip('/')}{CALLBACK_PATH}"
+        self._client = OAuth(cache=LoginCache()).register(
+            _PROVIDER,
+            client_id=oidc.client_id,
+            client_secret=oidc.client_secret.get_secret_value(),
+            authorize_url=f"{issuer}/protocol/openid-connect/auth",
+            access_token_url=f"{internal}/token",
+            client_kwargs={
+                "scope": "openid",
+                "code_challenge_method": "S256",
+                "timeout": _HTTP_TIMEOUT_SECONDS,
+            },
+            # Server metadata, given here instead of through discovery.
+            issuer=issuer,
+            jwks_uri=f"{internal}/certs",
+            id_token_signing_alg_values_supported=["RS256"],
+        )
+
+    async def start(self, request: Request, next_path: str | None) -> Response:
+        """Send the browser to Keycloak, keeping the state and `next_path` here."""
+        authorization = await self._client.create_authorization_url(self._redirect_uri)
+        await self._client.save_authorize_data(
+            request, redirect_uri=self._redirect_uri, next=next_path, **authorization
+        )
+        return RedirectResponse(authorization["url"], status_code=302)
+
+    async def finish(self, request: Request) -> CompletedLogin:
+        """Exchange the callback's code and check the ID token; the state is used up."""
+        # None unless this browser started the login with this state. Refuse here:
+        # Authlib would delete the state from the cache before refusing, so another
+        # browser's callback could cancel the login. It also clears the state while
+        # exchanging, so `next` is read now.
+        state = request.query_params.get("state")
+        started = await self._client.framework.get_state_data(request.session, state)
+        if started is None:
+            raise LoginCallbackFailed()
+        now = datetime.now(UTC)
+        try:
+            # The signature, nonce, times and `azp` are Authlib's own checks; it checks
+            # the audience only when asked to.
+            token = await self._client.authorize_access_token(
+                request,
+                claims_options={
+                    "iss": {"essential": True, "value": self._issuer},
+                    "aud": {"essential": True, "value": self._client_id},
+                },
+            )
+            # `userinfo` holds the claims of a checked ID token, and only of one.
+            sub = token["userinfo"]["sub"]
+            if not isinstance(sub, str) or not sub:
+                raise ValueError("the ID token has no subject")
+            tokens = Tokens(
+                access_token=token["access_token"],
+                refresh_token=token["refresh_token"],
+                id_token=token["id_token"],
+                access_expires_at=now
+                + timedelta(seconds=int(token["expires_in"]))
+                - _ACCESS_EXPIRY_MARGIN,
+            )
+        except Exception as error:
+            # Authlib, joserfc and its HTTP client raise many types. Whatever the
+            # parameters or the provider's answer did, the result is the same: no login.
+            raise LoginCallbackFailed() from error
+        return CompletedLogin(tokens=tokens, sub=sub, next_path=started.get("next"))
+
+
+def _internal_path(target: str | None) -> str | None:
+    """`target` if it is a path of this app, else None (design §15.6, ASVS 1.2.2, 3.7.2).
+
+    Browsers read a backslash as a slash and drop some control characters, so neither
+    may appear anywhere."""
+    if target is None or not target.startswith("/") or target.startswith("//"):
+        return None
+    if "\\" in target or any(unicodedata.category(char) == "Cc" for char in target):
+        return None
+    return target
+
+
+def _login_flow(request: Request) -> LoginFlow:
+    return cast(LoginFlow, request.app.state.login_flow)
+
+
+LoginFlowDep = Annotated[LoginFlow, Depends(_login_flow)]
+
+# Mounted only when the login is configured; logout needs no provider settings.
+login_router = APIRouter(prefix="/auth")
+logout_router = APIRouter(prefix="/auth")
+
+
+@login_router.get("/login", status_code=302)
+async def login(
+    request: Request,
+    services: ServicesDep,
+    flow: LoginFlowDep,
+    target: Annotated[str | None, Query(alias="next")] = None,
+) -> Response:
+    services.rate_limits.check("auth", client_address(request))
+    return await flow.start(request, _internal_path(target))
+
+
+@login_router.get("/callback", status_code=303)
+async def callback(request: Request, services: ServicesDep, flow: LoginFlowDep) -> Response:
+    services.rate_limits.check("auth", client_address(request))
+    done = await flow.finish(request)
+    # The session the browser had goes first (ASVS 7.2.4).
+    session = await services.auth.start_session(
+        done.tokens, done.sub, replace_session_id=request.cookies.get(SESSION_COOKIE) or None
+    )
+    response = RedirectResponse(done.next_path or "/", status_code=303)
+    set_session_cookie(response, session.session_id)
+    return response
+
+
+@logout_router.post("/logout", status_code=204)
+async def logout(
+    request: Request,
+    services: ServicesDep,
+    stored: Annotated[StoredWebSession | None, Depends(web_session_optional)],
+) -> Response:
+    """End the session of the request's cookie, whatever the patient's approval."""
+    response = Response(status_code=204)
+    session_id = request.cookies.get(SESSION_COOKIE)
+    if session_id is None:
+        # A cross-site POST arrives without the cookie; deleting it here would let any
+        # site log the patient out (ruling R13).
+        return response
+    if stored is not None:
+        AuthService.verify_csrf(stored.csrf_token, await csrf_token_from(request))
+        if not await services.auth.end_session(session_id):
+            # Our session is gone, but Keycloak's may live on (ruling R9).
+            _log.warning(
+                "logout did not end the identity provider session",
+                extra={"error_kind": "auth:idp_unavailable"},
+            )
+    delete_session_cookie(response)
+    return response

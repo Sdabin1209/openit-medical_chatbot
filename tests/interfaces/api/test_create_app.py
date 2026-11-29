@@ -320,6 +320,18 @@ async def test_startup_refusal_logs_the_operator_message(
     ]
 
 
+def test_create_app_mounts_the_login_routes() -> None:
+    app = create_app(_offline_settings())
+
+    assert set(app.openapi()["paths"]) >= {
+        "/auth/login",
+        "/auth/callback",
+        "/auth/logout",
+        "/account/session",
+        "/account/api-keys",
+    }
+
+
 @pytest.mark.asyncio
 async def test_other_startup_failure_logs_its_class_only(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -1,10 +1,14 @@
 """Rate limits by patient and by address (phase 5 design §8, §15.3; ASVS 2.4.1, 6.1.1).
 
-`limits` is called directly, first thing in a dependency or route, so a refused request
-locks no session and reaches no identity provider. A refused request is not counted. The
-counts live in this process: there is one app process (ADR 0004).
+`limits` is called directly in a dependency or route, before the work it guards, so a
+refused request locks no session and starts none of that work. Only a refused bearer
+request is sure to have reached no identity provider: its check by address runs before
+authentication, while the checks by patient need the patient that authentication names.
+A refused request is not counted. The counts live in this process: there is one app
+process (ADR 0004).
 """
 
+import ipaddress
 import math
 import time
 from collections.abc import Mapping
@@ -54,5 +58,21 @@ class RateLimits:
 
 
 def client_address(request: Request) -> str:
-    """The peer's address; behind Caddy, uvicorn's proxy headers give the real client's."""
-    return request.client.host if request.client else "unknown"
+    """The key of the limits by address: the peer's address, which behind Caddy uvicorn's
+    proxy headers give as the real client's.
+
+    An IPv6 address counts as its /64 (ruling R15): one subscriber holds the whole /64,
+    so a key per address would neither limit them nor stay small."""
+    if request.client is None:
+        return "unknown"
+    host = request.client.host
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if not isinstance(address, ipaddress.IPv6Address):
+        return host
+    # A dual-stack socket shows IPv4 peers like this; their /64 would be one for all.
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(address), 64), strict=False))

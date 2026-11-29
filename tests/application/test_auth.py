@@ -265,18 +265,19 @@ async def test_end_session_deletes_even_if_idp_fails() -> None:
     ended = await setup.login()
     stored = await setup.stored(ended.session_id)
     assert stored is not None
-    await setup.service.end_session(ended.session_id)
+    assert await setup.service.end_session(ended.session_id) is True
     assert await setup.stored(ended.session_id) is None
     assert await setup.idp.refresh(stored.tokens.refresh_token) is None
 
-    # Unreachable: the row goes anyway and nothing is raised.
+    # Unreachable: the row goes anyway and nothing is raised; the answer says the
+    # provider's session may still live (ruling R9).
     session = await setup.login()
     setup.idp.unreachable = True
-    await setup.service.end_session(session.session_id)
+    assert await setup.service.end_session(session.session_id) is False
     assert await setup.stored(session.session_id) is None
 
     # An unknown session is a no-op.
-    await setup.service.end_session("no-such-session")
+    assert await setup.service.end_session("no-such-session") is True
 
 
 async def test_session_for_logout_skips_approval() -> None:

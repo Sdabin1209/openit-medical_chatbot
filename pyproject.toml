@@ -10,9 +10,12 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "authlib>=1.9.10",
+    "cachetools>=8.0.3",
     "fastapi>=0.165.0",
     "fhir-resources>=8.3.0",
     "httpx>=0.29.0",
+    "itsdangerous>=2.2.0",
     "langgraph>=1.2,<2",
     "limits>=5.8.0",
     "openai>=3.60.0,<4",
@@ -84,6 +87,11 @@ mypy_path = "src"
 module = ["asyncpg", "docker", "docker.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# Authlib ships no type information.
+module = ["authlib.*"]
+ignore_missing_imports = true
+
 [tool.importlinter]
 root_package = "openit"
 include_external_packages = true
@@ -128,6 +136,11 @@ forbidden_modules = [
     "python_multipart",
     "multipart",
     "limits",
+    # The OIDC client, the login cookie's signer and the login cache.
+    "authlib",
+    "joserfc",
+    "itsdangerous",
+    "cachetools",
 ]
 
 [[tool.importlinter.contracts]]
@@ -152,6 +165,11 @@ forbidden_modules = [
     "python_multipart",
     "multipart",
     "limits",
+    # The OIDC client, the login cookie's signer and the login cache.
+    "authlib",
+    "joserfc",
+    "itsdangerous",
+    "cachetools",
 ]
 
 [[tool.importlinter.contracts]]
@@ -181,5 +199,7 @@ source_modules = [
     "openit.interfaces.api.health",
     "openit.interfaces.api.sessions",
     "openit.interfaces.api.turns",
+    "openit.interfaces.api.login",
+    "openit.interfaces.api.account",
 ]
 forbidden_modules = ["openit.interfaces.api.app"]

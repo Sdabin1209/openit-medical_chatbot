@@ -15,6 +15,7 @@ from limits.storage import MemoryStorage
 from openai import AsyncOpenAI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp
 
 from openit.adapters.clock import SystemClock
@@ -38,9 +39,18 @@ from openit.application.sessions import SessionService
 from openit.application.turns import TurnService
 from openit.domain.ports import Ports
 from openit.domain.types import PatientId, QuestionnaireContent
+from openit.interfaces.api.account import router as account_router
 from openit.interfaces.api.auth import api_patient, web_patient
 from openit.interfaces.api.cache_control import NoStoreMiddleware
 from openit.interfaces.api.health import router as health_router
+from openit.interfaces.api.login import (
+    LOGIN_COOKIE,
+    LOGIN_SECONDS,
+    LoginFlow,
+    OidcSettings,
+    login_router,
+    logout_router,
+)
 from openit.interfaces.api.problems import register_problem_handlers
 from openit.interfaces.api.rate_limit import RateLimits
 from openit.interfaces.api.request_id import RequestIdMiddleware
@@ -109,13 +119,15 @@ def create_api(
     *,
     patient_dependency: Callable[..., Awaitable[PatientId]] | None = None,
     web_identity_dependency: Callable[..., Awaitable[WebIdentity]] | None = None,
+    oidc: OidcSettings | None = None,
     lifespan: Lifespan | None = None,
     expose_api_docs: bool = False,
 ) -> FastAPI:
     """Build the app. Without `services`, the lifespan must set `app.state.services`.
 
-    The two dependency arguments replace the credential checks, for tests only. The API
-    docs are served only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
+    The two dependency arguments replace the credential checks, for tests only. Without
+    `oidc`, `/auth/login` and `/auth/callback` are not mounted. The API docs are served
+    only when `expose_api_docs` is set (design §8, ASVS 13.4.5)."""
     app = _ApiApp(
         lifespan=logging_lifespan(lifespan),
         docs_url="/docs" if expose_api_docs else None,
@@ -132,6 +144,20 @@ def create_api(
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(turns_router)
+    app.include_router(logout_router)
+    app.include_router(account_router)
+    if oidc is not None:
+        app.state.login_flow = LoginFlow(oidc)
+        # The cookie of a login in progress only; the session cookie is another one.
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=oidc.session_secret.get_secret_value(),
+            session_cookie=LOGIN_COOKIE,
+            https_only=True,
+            max_age=LOGIN_SECONDS,
+            same_site="lax",
+        )
+        app.include_router(login_router)
     return app
 
 
@@ -319,6 +345,15 @@ def create_app(
 
     return create_api(
         patient_dependency=patient_dependency,
+        oidc=OidcSettings(
+            public_url=settings.keycloak_public_url,
+            internal_url=settings.keycloak_internal_url,
+            realm=settings.keycloak_realm,
+            client_id=settings.web_client_id,
+            client_secret=settings.web_client_secret,
+            public_base_url=settings.public_base_url,
+            session_secret=settings.session_secret,
+        ),
         lifespan=lifespan,
         expose_api_docs=settings.expose_api_docs,
     )

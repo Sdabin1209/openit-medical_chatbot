@@ -1,6 +1,6 @@
 """Rate limits by patient and by address, applied before any work starts (phase 5 design
-§8, §15.3; ASVS 2.4.1). A refused request locks no session and reaches no identity
-provider."""
+§8, §15.3; ASVS 2.4.1). A refused request locks no session; a refused bearer request
+also reaches no identity provider."""
 
 import dataclasses
 import json
@@ -180,7 +180,45 @@ async def test_retry_after_header(api: ApiSetup, capsys: pytest.CaptureFixture[s
 
 
 async def test_client_address_is_the_peer_or_unknown() -> None:
-    scope = {"type": "http", "headers": []}
+    assert _address(NEAR) == NEAR
+    assert _address(None) == "unknown"
 
-    assert client_address(Request({**scope, "client": (NEAR, 1)})) == NEAR
-    assert client_address(Request({**scope, "client": None})) == "unknown"
+
+def _address(host: str | None) -> str:
+    client = None if host is None else (host, 1)
+    return client_address(Request({"type": "http", "headers": [], "client": client}))
+
+
+@pytest.mark.parametrize(
+    ("host", "key"),
+    [
+        # IPv6: one key per /64, the network a single subscriber holds (ruling R15).
+        ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+        ("2001:0DB8:0001:0002:0000:0000:0000:0001", "2001:db8:1:2::/64"),
+        ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ("fe80::1%eth0", "fe80::/64"),
+        # An IPv4-mapped address is that IPv4 host, not part of one shared ::/64.
+        ("::ffff:192.0.2.1", "192.0.2.1"),
+        # IPv4, and anything that is not an address, stay as they are.
+        ("192.0.2.1", "192.0.2.1"),
+        ("testclient", "testclient"),
+    ],
+)
+async def test_client_address_groups_ipv6_by_its_64(host: str, key: str) -> None:
+    assert _address(host) == key
+
+
+async def test_one_ipv6_64_shares_a_limit(api: ApiSetup) -> None:
+    services = dataclasses.replace(
+        api.services(),
+        rate_limits=RateLimits(MemoryStorage(), {"bearer": RateLimitItemPerMinute(1)}),
+    )
+    app = create_api(services)
+    bad = {"Authorization": "Bearer nope"}
+    statuses = []
+    for address in ("2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:3::1"):
+        async with _from(app, address) as client:
+            statuses.append((await client.get("/api/v1/sessions", headers=bad)).status_code)
+
+    assert statuses == [401, 429, 401]

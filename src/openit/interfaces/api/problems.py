@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from openit.application.errors import (
+    ApiKeyLimitReached,
+    ApiKeyNotFound,
     CsrfMismatch,
     IdentityUnavailable,
     InvalidUtterance,
@@ -21,7 +23,8 @@ from openit.application.errors import (
     SessionNotActive,
     SessionNotFound,
 )
-from openit.interfaces.api.auth import SESSION_COOKIE, WebNotAuthenticated
+from openit.interfaces.api.auth import WebNotAuthenticated, delete_session_cookie
+from openit.interfaces.api.login import LoginCallbackFailed
 
 log = structlog.get_logger("openit.api")
 _auth_log = logging.getLogger(__name__)
@@ -48,7 +51,7 @@ async def _not_authenticated(_request: Request, exc: Exception) -> JSONResponse:
     # Only the cookie that came with a web request and failed goes. An API 401, or one
     # without the cookie, touches none: a cross-site link must not log anyone out (R13).
     if isinstance(exc, WebNotAuthenticated):
-        response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+        delete_session_cookie(response)
     return response
 
 
@@ -65,6 +68,12 @@ async def _csrf_mismatch(_request: Request, _exc: Exception) -> JSONResponse:
     )
 
 
+async def _login_failed(_request: Request, _exc: Exception) -> JSONResponse:
+    # Nothing of the callback's parameters is repeated, here or in the log.
+    _auth_failure("callback")
+    return problem(400, "로그인 실패", "로그인을 완료하지 못했습니다. 다시 로그인하세요.")
+
+
 async def _identity_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
     _auth_failure("idp_unavailable")
     return problem(
@@ -78,6 +87,16 @@ async def _rate_limited(_request: Request, exc: Exception) -> JSONResponse:
     response = problem(429, "요청이 너무 많음", "잠시 후 다시 시도하세요.")
     response.headers["Retry-After"] = str(exc.retry_after)
     return response
+
+
+async def _key_limit(_request: Request, _exc: Exception) -> JSONResponse:
+    return problem(
+        409, "API 키 한도 초과", "API 키를 더 만들 수 없습니다. 쓰지 않는 키를 지우세요."
+    )
+
+
+async def _key_not_found(_request: Request, _exc: Exception) -> JSONResponse:
+    return problem(404, "API 키를 찾을 수 없음", "해당 API 키를 찾을 수 없습니다.")
 
 
 async def _not_found(_request: Request, _exc: Exception) -> JSONResponse:
@@ -136,6 +155,9 @@ def register_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(CsrfMismatch, _csrf_mismatch)
     app.add_exception_handler(IdentityUnavailable, _identity_unavailable)
     app.add_exception_handler(RateLimited, _rate_limited)
+    app.add_exception_handler(LoginCallbackFailed, _login_failed)
+    app.add_exception_handler(ApiKeyLimitReached, _key_limit)
+    app.add_exception_handler(ApiKeyNotFound, _key_not_found)
     app.add_exception_handler(SessionNotFound, _not_found)
     app.add_exception_handler(SessionBusy, _busy)
     app.add_exception_handler(SessionNotActive, _not_active)

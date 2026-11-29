@@ -12,12 +12,14 @@
   or expiry check, so a revoked patient can still log out. The route checks CSRF with
   `csrf_token_from` and `AuthService.verify_csrf`.
 
+The session cookie is set and deleted only here, so its attributes are in one place.
+
 The errors the application raises become problem details in `problems.py`.
 """
 
 from typing import Final
 
-from fastapi import Request
+from fastapi import Request, Response
 from fastapi.security.utils import get_authorization_scheme_param
 
 from openit.application.auth import AuthService, WebIdentity
@@ -39,6 +41,17 @@ _FORM_MAX_PART_BYTES: Final = 4096
 
 class WebNotAuthenticated(NotAuthenticated):
     """The session cookie the request carried did not authenticate."""
+
+
+def set_session_cookie(response: Response, session_id: str) -> None:
+    """No Max-Age: the server enforces the session's lifetime."""
+    response.set_cookie(
+        SESSION_COOKIE, session_id, path="/", secure=True, httponly=True, samesite="lax"
+    )
+
+
+def delete_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
 
 
 async def api_patient(request: Request, services: ServicesDep) -> PatientId:
