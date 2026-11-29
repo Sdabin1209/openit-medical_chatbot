@@ -2,11 +2,14 @@
 
 Runs only on the GPU server the user opens: it skips unless both OPENIT_VLLM_A_URL and
 OPENIT_VLLM_B_URL are set to OpenAI-compatible base URLs ending in /v1; it sends
-OPENIT_VLLM_API_KEY to both. Model replies
+OPENIT_VLLM_API_KEY to both. The whole test is limited to
+OPENIT_E2E_TIMEOUT_SECONDS (default 180). Model replies
 vary, so it never asserts their content: only that A's output parsed and B replied.
 """
 
+import asyncio
 import os
+from collections.abc import Coroutine
 from pathlib import Path
 
 import pytest
@@ -35,7 +38,22 @@ A_MODEL = os.environ.get("OPENIT_VLLM_A_MODEL", "openit-a")
 B_MODEL = os.environ.get("OPENIT_VLLM_B_MODEL", "openit-b")
 # The key the servers require (compose.yaml: OPENIT_VLLM_API_KEY).
 API_KEY = os.environ.get("OPENIT_VLLM_API_KEY", "EMPTY")
+DEFAULT_TIMEOUT_SECONDS = 180.0
 UTTERANCE = "아니요, 그런 진단은 받은 적 없어요."
+
+
+def e2e_timeout_seconds() -> float:
+    """The overall limit for the test, from OPENIT_E2E_TIMEOUT_SECONDS (default 180)."""
+    return float(os.environ.get("OPENIT_E2E_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+
+
+async def run_within_limit(body: Coroutine[None, None, None], seconds: float) -> None:
+    """Run the body; fail the test naming the limit if it takes longer (a hung server)."""
+    try:
+        async with asyncio.timeout(seconds):
+            await body
+    except TimeoutError:
+        pytest.fail(f"the real-model test exceeded its overall limit of {seconds} seconds")
 
 
 def _replied(result: TurnResult) -> None:
@@ -51,6 +69,10 @@ def _replied(result: TurnResult) -> None:
 )
 @pytest.mark.asyncio
 async def test_real_models_first_and_second_turn() -> None:
+    await run_within_limit(_first_and_second_turn(), e2e_timeout_seconds())
+
+
+async def _first_and_second_turn() -> None:
     loaded = load_questionnaire(read_questionnaire_dir(QUESTIONNAIRE_DIR))
     questionnaire = loaded.questionnaire
     prompts = load_system_prompts(PROMPTS_DIR)
