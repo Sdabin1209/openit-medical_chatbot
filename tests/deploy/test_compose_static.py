@@ -102,14 +102,16 @@ def _require_compose_cli() -> None:
         pytest.skip(f"the docker compose plugin is not available: {probe.stderr.strip()}")
 
 
-def _merged(tmp_path: Path, override: Path) -> dict[str, Any]:
-    """compose.yaml with `override` over it, rendered by `docker compose config`."""
+def _merged(tmp_path: Path, override: Path | None) -> dict[str, Any]:
+    """compose.yaml, with `override` over it unless None, rendered by `docker compose
+    config`."""
     _require_compose_cli()
     install = bundle(tmp_path)
     command = ["docker", "compose", "--project-name", install.project]
     command += ["--env-file", str(install.env_file)]
     for file in (COMPOSE_FILE, override):
-        command += ["--file", str(file)]
+        if file is not None:
+            command += ["--file", str(file)]
     result = subprocess.run(
         [*command, "config", "--format", "json"],
         capture_output=True,
@@ -156,11 +158,14 @@ def test_the_gpu_override_keeps_the_real_model_servers(tmp_path: Path) -> None:
         assert services[name]["image"] == real[1]
 
 
-@pytest.mark.parametrize("override", [GPU_OVERRIDE, TEST_OVERRIDE], ids=["gpu", "fake-models"])
+@pytest.mark.parametrize(
+    "override", [None, GPU_OVERRIDE, TEST_OVERRIDE], ids=["compose-only", "gpu", "fake-models"]
+)
 def test_every_service_that_publishes_is_on_a_network_that_is_not_internal(
-    tmp_path: Path, override: Path
+    tmp_path: Path, override: Path | None
 ) -> None:
-    """Docker publishes nothing for a container whose networks are all `internal: true`."""
+    """Docker publishes nothing for a container whose networks are all `internal: true`:
+    the install as it ships (compose.yaml alone) and with each override over it."""
     model = _merged(tmp_path, override)
     internal = {name for name, net in model.get("networks", {}).items() if net.get("internal")}
 

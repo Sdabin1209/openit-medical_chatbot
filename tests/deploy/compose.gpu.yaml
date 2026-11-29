@@ -8,6 +8,13 @@
 # the model servers are on `internal` only. `model-test` is a second network, not
 # internal, that exists only so the host-side real-model test can reach them; the servers
 # stay offline (HF_HUB_OFFLINE=1), and `internal` is kept so the app reaches them by name.
+#
+# `ports: !override` needs Docker Compose 2.24.4 or later. The tag came with compose-go
+# v2.0.0-rc.3 ("!override can be used to replace value", compose-spec/compose-go#552);
+# Compose 2.24.4 is the first release on it (its release notes: "bump compose-go
+# v2.0.0-rc3 to fix multiple compose files merge issues", docker/compose#11416; 2.24.3's
+# go.mod still has rc.2). The Compose file reference documents the tag without a version.
+# Run with Compose 2.40.3 (this PC) and v5.7.1 (the GPU server).
 
 services:
   proxy:
