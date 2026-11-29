@@ -30,6 +30,7 @@
   "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "eventsEnabled": true,
+  "eventsListeners": [],
   "eventsExpiration": 15552000,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": true,

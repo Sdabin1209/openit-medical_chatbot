@@ -180,7 +180,7 @@ def test_the_realm_needs_no_keycloak_import(keycloak: BundleKeycloak) -> None:
     assert {r["realm"] for r in admin.get_realms()} == {"master", REALM}
 
 
-def test_the_master_realm_gets_its_address_and_content_policy_and_nothing_else(
+def test_the_master_realm_gets_its_address_content_policy_and_events_and_nothing_else(
     installed: tuple[BundleKeycloak, dict[str, Any]],
 ) -> None:
     keycloak, before = installed
@@ -192,8 +192,14 @@ def test_the_master_realm_gets_its_address_and_content_policy_and_nothing_else(
     }
     headers = before["realm"]["browserSecurityHeaders"]
     assert headers["contentSecurityPolicy"] != SCREEN_POLICY
+    # Keycloak's own master realm stores no events and logs them (requirements §9).
+    assert before["realm"]["eventsEnabled"] is False
+    assert before["realm"]["eventsListeners"] == ["jboss-logging"]
     assert after["realm"] == before["realm"] | {
-        "browserSecurityHeaders": headers | {"contentSecurityPolicy": SCREEN_POLICY}
+        "browserSecurityHeaders": headers | {"contentSecurityPolicy": SCREEN_POLICY},
+        "eventsEnabled": True,
+        "eventsExpiration": 180 * 24 * 60 * 60,
+        "eventsListeners": [],
     }
     for part in before.keys() - {"attributes", "realm"}:
         assert after[part] == before[part], part
@@ -203,6 +209,69 @@ def test_the_master_realm_gets_its_address_and_content_policy_and_nothing_else(
     again = _master_state(keycloak.admin("master"))
     for part in after:
         assert again[part] == after[part], part
+
+
+def _failed_password_login(keycloak: BundleKeycloak, realm: str, client_id: str) -> str:
+    """A password grant for a user who does not exist; returns the username tried."""
+    username = f"no-such-user-{uuid4().hex[:8]}"
+    with pytest.raises(httpx.HTTPStatusError):
+        keycloak.token(
+            realm,
+            {
+                "grant_type": "password",
+                "client_id": client_id,
+                "username": username,
+                "password": PASSWORD,
+            },
+        )
+    return username
+
+
+def test_a_failed_login_is_stored_as_an_event_and_never_logged(keycloak: BundleKeycloak) -> None:
+    """Requirements §9 (logs carry no username or address): no realm has an event
+    listener, so Keycloak's default `jboss-logging` writes no line for a failed login.
+    The events are stored instead, on both realms, and an update takes away a listener
+    that was added since. The openit realm's admin events do not need a listener either."""
+    admin = keycloak.admin()
+    # The openit realm has no client with the password grant on: one of the test's own.
+    direct_id = f"failed-login-{uuid4().hex[:8]}"
+    direct_uuid = admin.create_client(
+        {"clientId": direct_id, "publicClient": True, "directAccessGrantsEnabled": True}
+    )
+    admin_events = admin.connection.raw_get(
+        f"admin/realms/{REALM}/admin-events?operationTypes=CREATE&resourceTypes=CLIENT&max=1000"
+    )
+    assert admin_events.status_code == 200, admin_events.text
+    assert f"clients/{direct_uuid}" in {e["resourcePath"] for e in admin_events.json()}
+    # Master's admin-cli has the password grant on, as Keycloak makes it.
+    realms = ((REALM, direct_id), ("master", "admin-cli"))
+
+    def tried_and_checked() -> None:
+        tried = {realm: _failed_password_login(keycloak, realm, client) for realm, client in realms}
+        stdout, stderr = keycloak.container.get_logs()
+        log = (stdout + stderr).decode(errors="replace")
+        assert "[org.keycloak.events]" not in log
+        for username in tried.values():
+            assert username not in log
+        for realm, username in tried.items():
+            found = keycloak.admin(realm).connection.raw_get(
+                f"admin/realms/{realm}/events?type=LOGIN_ERROR&max=1000"
+            )
+            assert found.status_code == 200, found.text
+            stored = {e.get("details", {}).get("username") for e in found.json()}
+            assert username in stored, realm
+
+    tried_and_checked()
+    for realm, _ in realms:
+        assert keycloak.admin(realm).get_realm(realm)["eventsListeners"] == [], realm
+
+    for realm, _ in realms:
+        keycloak.admin(realm).update_realm(realm, {"eventsListeners": ["jboss-logging"]})
+    keycloak.apply()
+
+    for realm, _ in realms:
+        assert keycloak.admin(realm).get_realm(realm)["eventsListeners"] == [], realm
+    tried_and_checked()
 
 
 def test_master_login_works_at_the_loopback_address(keycloak: BundleKeycloak) -> None:
