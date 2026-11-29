@@ -5,8 +5,8 @@ For the real-model run on the GPU server (docs/superpowers/specs/
 per command and reads the counselor's reply, how long its first text took, the item now
 asked and whether the questionnaire ended.
 
-    uv run python -m tools.real_visit --state S --ca-file tls.crt \\
-        setup --username U --password P --env-file .env
+    OPENIT_VISIT_PASSWORD=... uv run python -m tools.real_visit --state S --ca-file tls.crt \\
+        setup --username U --env-file .env
     uv run python -m tools.real_visit --state S --ca-file tls.crt start
     uv run python -m tools.real_visit --state S --ca-file tls.crt turn "TEXT"
     uv run python -m tools.real_visit --state S --ca-file tls.crt form
@@ -18,8 +18,17 @@ install's certificate is checked with `--ca-file`; `--insecure` turns checking o
 
 `setup` makes and approves a patient the way the deploy tests do (the Admin API on 8443 as
 the master realm's `openit-config`, whose secret is OPENIT_KEYCLOAK_CONFIG_SECRET from the
-environment or `--env-file`), logs in through the web flow and issues an API key. Every
-other command takes a fresh token by client credentials, so a long visit outlives tokens.
+environment or `--env-file`), logs in through the web flow and issues an API key. The
+patient's password comes from OPENIT_VISIT_PASSWORD or, when that is unset, a prompt that
+does not echo (only on a terminal), so it is in neither the process list nor the shell
+history. Every other command takes a fresh token by client credentials, so a long visit
+outlives tokens.
+
+`first_text_s` is measured client-side: from just before this tool sends the turn request
+to the arrival of the first event with counselor text. It includes the network, the proxy,
+the wait for the session's turn slot and the server's work before A is called, so it is an
+upper bound on the budget of requirements §6 (from the start of A's call on the server to
+the first character). The output line says so: `first_text_s (client-side, upper bound)`.
 
 The state file (`--state`, mode 600) holds the key's client id and secret, the session id
 and the seq of the last message; nothing secret is printed. Every failure prints a line
@@ -28,13 +37,14 @@ a connection error) and exits 1.
 """
 
 import argparse
+import getpass
 import json
 import os
 import ssl
 import sys
 import tempfile
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Final, TextIO
@@ -43,6 +53,8 @@ import httpx
 from tests.deploy.proxy_support import APP, REALM_URL, Operator, _ToLoopback, web_login
 
 CONFIG_SECRET_ENV: Final = "OPENIT_KEYCLOAK_CONFIG_SECRET"
+PASSWORD_ENV: Final = "OPENIT_VISIT_PASSWORD"
+FIRST_TEXT_LABEL: Final = "first_text_s (client-side, upper bound)"
 KEY_LABEL: Final = "real-visit"
 NO_TEXT: Final = "stream ended without counselor text"
 _TIMEOUT: Final = httpx.Timeout(30.0, read=300.0)
@@ -157,7 +169,10 @@ def _seconds(value: float | None) -> str:
 def render_turn(result: TurnResult, asked: tuple[str, str] | None) -> str:
     """The lines a turn prints; `asked` is the item now asked (id, question)."""
     lines = [f"failure: {result.failure}"] if result.failure else [f"reply: {result.reply}"]
-    lines += [f"first_text_s: {_seconds(result.first_text_s)}", f"total_s: {result.total_s:.3f}"]
+    lines += [
+        f"{FIRST_TEXT_LABEL}: {_seconds(result.first_text_s)}",
+        f"total_s: {result.total_s:.3f}",
+    ]
     lines.append("item: none" if asked is None else f"item: {asked[0]} {asked[1]}")
     if result.status is not None:
         lines.append(f"status: {result.status}")
@@ -402,6 +417,24 @@ def _config_secret(env_file: Path | None) -> str:
     return secret
 
 
+def ask_without_echo(prompt: str) -> str:
+    """A no-echo prompt on the terminal; without one, getpass would echo, so refuse."""
+    if not sys.stdin.isatty():
+        raise Failure(f"no terminal to ask for the password; set {PASSWORD_ENV}")
+    try:
+        return getpass.getpass(prompt)
+    except EOFError:
+        raise Failure("no password typed") from None
+
+
+def visit_password(environ: Mapping[str, str], ask: Callable[[str], str]) -> str:
+    """The patient's password: PASSWORD_ENV when set, else `ask` (a no-echo prompt)."""
+    password = environ.get(PASSWORD_ENV) or ask(f"password for the patient ({PASSWORD_ENV}): ")
+    if not password:
+        raise Failure(f"no password ({PASSWORD_ENV} unset and nothing typed)")
+    return password
+
+
 def _setup(network: _Network, args: argparse.Namespace, out: TextIO) -> int:
     state_path: Path = args.state
     if state_path.exists():
@@ -409,11 +442,12 @@ def _setup(network: _Network, args: argparse.Namespace, out: TextIO) -> int:
         return 1
     try:
         secret = _config_secret(args.env_file)
+        password = visit_password(os.environ, ask_without_echo)
         with network.client() as admin:
-            Operator(admin, secret).patient(args.username, password=args.password)
+            Operator(admin, secret).patient(args.username, password=password)
         with network.client() as browser:
             try:
-                web_login(browser, args.username, args.password)
+                web_login(browser, args.username, password)
             except AssertionError:
                 raise Failure("web login did not end in a session") from None
             session = browser.get(f"{APP}/account/session")
@@ -462,7 +496,6 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="make, approve and log in a patient; issue a key")
     setup.add_argument("--username", required=True)
-    setup.add_argument("--password", required=True)
     setup.add_argument("--env-file", type=Path, help=f"the install's .env with {CONFIG_SECRET_ENV}")
     commands.add_parser("start", help="start a questionnaire and print the first reply")
     turn = commands.add_parser("turn", help="send one utterance and print the reply")

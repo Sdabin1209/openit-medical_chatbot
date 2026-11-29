@@ -150,7 +150,7 @@ def test_a_good_turn_reads_reply_timing_item_and_end() -> None:
     shown = render_turn(result, ("Q1.D02", "문항의 말"))
     assert shown.splitlines() == [
         "reply: 안녕",
-        "first_text_s: 0.250",
+        "first_text_s (client-side, upper bound): 0.250",
         "total_s: 1.500",
         "item: Q1.D02 문항의 말",
         "status: active",
@@ -257,7 +257,7 @@ async def test_start_turn_and_form_against_the_app(tmp_path: Path, api: ApiSetup
     assert code == 0, shown
     lines = shown.splitlines()
     assert lines[0] == "reply: 안녕하세요"
-    assert lines[1].startswith("first_text_s: ")
+    assert lines[1].startswith("first_text_s (client-side, upper bound): ")
     assert lines[3].startswith("item: Q1.D01 ")
     assert lines[-2:] == ["ended: no", f"session: {load_state(served.state_path).session_id}"]
 
@@ -337,3 +337,50 @@ def test_an_unreadable_stream_is_a_failure(tmp_path: Path) -> None:
         code = real_visit.run_command("turn", ["네"], client, "token", path, out)
     assert code != 0
     assert out.getvalue().startswith("failure: unreadable answer")
+
+
+# --- The patient's password for setup ---
+
+
+def test_setup_takes_the_password_from_the_environment() -> None:
+    def ask(_prompt: str) -> str:
+        raise AssertionError("no prompt when the variable is set")
+
+    environ = {real_visit.PASSWORD_ENV: "from the environment"}
+    assert real_visit.visit_password(environ, ask) == "from the environment"
+
+
+def test_setup_asks_without_echo_when_the_variable_is_unset() -> None:
+    prompts: list[str] = []
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return "typed"
+
+    assert real_visit.visit_password({}, ask) == "typed"
+    assert len(prompts) == 1
+    assert real_visit.visit_password({real_visit.PASSWORD_ENV: ""}, ask) == "typed"
+
+
+def test_an_empty_password_is_a_failure() -> None:
+    with pytest.raises(real_visit.Failure):
+        real_visit.visit_password({}, lambda _prompt: "")
+
+
+def test_setup_takes_no_password_argument(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        real_visit.main(["--state", "s.json", "setup", "--username", "u", "--password", "p"])
+    assert refused.value.code == 2
+    assert "--password" in capsys.readouterr().err
+
+
+def test_the_doc_says_first_text_is_measured_at_the_client() -> None:
+    doc = real_visit.__doc__ or ""
+    assert "client-side" in doc and "upper bound" in doc
+
+
+def test_without_a_terminal_setup_refuses_to_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """getpass would fall back to an echoing read; the variable is the way then."""
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped password\n"))
+    with pytest.raises(real_visit.Failure, match=real_visit.PASSWORD_ENV):
+        real_visit.ask_without_echo("password: ")
