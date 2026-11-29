@@ -25,7 +25,7 @@ def test_settings_env_prefix_and_defaults(monkeypatch: pytest.MonkeyPatch) -> No
     for key, value in REQUIRED.items():
         monkeypatch.setenv(key, value)
     settings = AppSettings(_env_file=None)  # type: ignore[call-arg]
-    assert settings.database_url == "postgresql+asyncpg://u:p@h/db"
+    assert settings.database_url.get_secret_value() == "postgresql+asyncpg://u:p@h/db"
     assert settings.questionnaire_dir == Path("q")
     assert settings.prompts_dir == Path("p")
     assert settings.vllm_a_url == "http://a/v1"
@@ -104,7 +104,7 @@ def test_database_settings_needs_only_url(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("OPENIT_DATABASE_URL", "postgresql+asyncpg://u:p@h/db")
     monkeypatch.setenv("OPENIT_UNRELATED_KEY", "ignored")
     settings = DatabaseSettings(_env_file=None)  # type: ignore[call-arg]
-    assert settings.database_url == "postgresql+asyncpg://u:p@h/db"
+    assert settings.database_url.get_secret_value() == "postgresql+asyncpg://u:p@h/db"
 
 
 def test_database_settings_carry_the_model_error_retention(
@@ -157,3 +157,78 @@ def test_address_limits_loads_on_and_off(monkeypatch: pytest.MonkeyPatch, value:
         monkeypatch.setenv(key, text)
     monkeypatch.setenv("OPENIT_ADDRESS_LIMITS", value)
     assert AppSettings(_env_file=None).address_limits == value  # type: ignore[call-arg]
+
+
+def _load(monkeypatch: pytest.MonkeyPatch, **override: str) -> AppSettings:
+    for key, value in {**REQUIRED, **override}.items():
+        monkeypatch.setenv(key, value)
+    return AppSettings(_env_file=None)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    ("name", "bad", "good"),
+    [
+        ("OPENIT_TURN_CONCURRENCY", "0", "1"),
+        ("OPENIT_FIRST_TOKEN_BUDGET_SECONDS", "0", "0.5"),
+        ("OPENIT_AFTER_FIRST_TOKEN_SECONDS", "-1", "0.5"),
+        ("OPENIT_SESSION_IDLE_MINUTES", "5", "6"),
+        ("OPENIT_SESSION_MAX_HOURS", "0", "1"),
+        ("OPENIT_MODEL_ERROR_RETENTION_DAYS", "0", "1"),
+        ("OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES", "0", "1"),
+        ("OPENIT_SHUTDOWN_GRACE_SECONDS", "0", "1"),
+        ("OPENIT_STALE_LOCK_SECONDS", "50", "51"),
+    ],
+)
+def test_setting_bounds_are_refused_with_the_setting_name(
+    monkeypatch: pytest.MonkeyPatch, name: str, bad: str, good: str
+) -> None:
+    with pytest.raises(ValidationError) as info:
+        _load(monkeypatch, **{name: bad})
+    assert problem_lines(info.value) == [f"{name}: invalid"]
+    _load(monkeypatch, **{name: good})
+
+
+def test_stale_lock_must_outlast_both_model_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value in ("50", "30"):
+        with pytest.raises(ValidationError) as info:
+            _load(monkeypatch, OPENIT_STALE_LOCK_SECONDS=value)
+        assert problem_lines(info.value) == ["OPENIT_STALE_LOCK_SECONDS: invalid"]
+    with pytest.raises(ValidationError) as info:
+        _load(
+            monkeypatch,
+            OPENIT_STALE_LOCK_SECONDS="300",
+            OPENIT_AFTER_FIRST_TOKEN_SECONDS="300",
+        )
+    assert problem_lines(info.value) == ["OPENIT_STALE_LOCK_SECONDS: invalid"]
+
+
+def test_shutdown_grace_and_model_key_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _load(monkeypatch)
+    assert settings.shutdown_grace_seconds == 70
+    assert settings.vllm_api_key is None
+
+
+def test_database_password_and_model_key_stay_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "postgresql+asyncpg://u:DB-PASSWORD-VALUE@h/db"
+    settings = _load(monkeypatch, OPENIT_DATABASE_URL=url, OPENIT_VLLM_API_KEY="model-key-value")
+    assert settings.database_url.get_secret_value() == url
+    assert settings.vllm_api_key is not None
+    assert settings.vllm_api_key.get_secret_value() == "model-key-value"
+    for text in (repr(settings), str(settings)):
+        assert "DB-PASSWORD-VALUE" not in text
+        assert "model-key-value" not in text
+    with pytest.raises(ValidationError) as info:
+        _load(monkeypatch, OPENIT_TURN_CONCURRENCY="0")
+    assert "DB-PASSWORD-VALUE" not in str(info.value)
+    assert "model-key-value" not in str(info.value)
+
+
+def test_database_settings_hide_the_password_and_bound_the_retention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENIT_DATABASE_URL", "postgresql+asyncpg://u:DB-PASSWORD-VALUE@h/db")
+    assert "DB-PASSWORD-VALUE" not in repr(DatabaseSettings(_env_file=None))  # type: ignore[call-arg]
+    monkeypatch.setenv("OPENIT_MODEL_ERROR_RETENTION_DAYS", "0")
+    with pytest.raises(ValidationError) as info:
+        DatabaseSettings(_env_file=None)  # type: ignore[call-arg]
+    assert problem_lines(info.value) == ["OPENIT_MODEL_ERROR_RETENTION_DAYS: invalid"]

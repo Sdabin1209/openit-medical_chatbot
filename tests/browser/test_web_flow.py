@@ -151,7 +151,7 @@ def _running_app(site: Site, database_url: str, web_dir: Path, models: Models) -
     keycloak = site.keycloak
     settings = AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
+        database_url=SecretStr(database_url),
         questionnaire_dir=NATIONAL_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=models.a.base_url,

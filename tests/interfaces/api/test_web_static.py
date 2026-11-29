@@ -103,7 +103,7 @@ async def test_nothing_outside_assets_is_served(api: ApiSetup, dist: Path, path:
 def _settings(web_dir: Path) -> AppSettings:
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url="postgresql+asyncpg://openit@127.0.0.1:1/openit",
+        database_url=SecretStr("postgresql+asyncpg://openit@127.0.0.1:1/openit"),
         questionnaire_dir=QUESTIONNAIRE_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url="http://127.0.0.1:1/v1",

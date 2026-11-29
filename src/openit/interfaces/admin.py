@@ -107,7 +107,7 @@ def _json(record: StoredModelError) -> str:
 
 
 async def _errors(args: argparse.Namespace, settings: DatabaseSettings) -> int:
-    engine = create_async_engine(settings.database_url)
+    engine = create_async_engine(settings.database_url.get_secret_value())
     try:
         service = ModelErrorService(
             sql_uow_factory(engine), SystemClock(), settings.model_error_retention_days
@@ -151,7 +151,7 @@ async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
     idp = _identity_provider(settings)
     engine: AsyncEngine | None = None
     try:
-        engine = create_async_engine(settings.database_url)
+        engine = create_async_engine(settings.database_url.get_secret_value())
         service = ApiKeyService(sql_uow_factory(engine), idp, SystemClock())
         try:
             result = await service.revoke_all(PatientId(args.owner))
@@ -176,7 +176,7 @@ async def _keys(args: argparse.Namespace, settings: KeycloakSettings) -> int:
 
 async def _run(args: argparse.Namespace, settings: DatabaseSettings) -> int:
     if args.group == "db":
-        await upgrade_to_head(settings.database_url)
+        await upgrade_to_head(settings.database_url.get_secret_value())
         print("database is at the latest schema")
         return EXIT_OK
     return await _errors(args, settings)

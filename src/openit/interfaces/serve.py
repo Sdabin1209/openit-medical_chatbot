@@ -39,5 +39,6 @@ def main(argv: Sequence[str] | None = None) -> int | None:
         access_log=False,
         proxy_headers=True,
         forwarded_allow_ips=settings.forwarded_allow_ips,
+        timeout_graceful_shutdown=settings.shutdown_grace_seconds,
     )
     return None

@@ -112,7 +112,7 @@ async def _models() -> AsyncIterator[Models]:
 def _settings(database_url: str, models: Models, questionnaire_dir: Path) -> AppSettings:
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
+        database_url=SecretStr(database_url),
         questionnaire_dir=questionnaire_dir,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=models.a.base_url,

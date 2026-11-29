@@ -99,7 +99,7 @@ async def _service(database_url: str, keycloak: KeycloakRealm) -> AsyncIterator[
         async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
             settings = AppSettings(
                 _env_file=None,  # type: ignore[call-arg]
-                database_url=database_url,
+                database_url=SecretStr(database_url),
                 questionnaire_dir=NATIONAL_DIR,
                 prompts_dir=PROMPTS_DIR,
                 vllm_a_url=a.base_url,

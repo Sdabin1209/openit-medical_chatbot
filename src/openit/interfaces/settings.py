@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, ValidationError
+from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,8 +13,8 @@ class DatabaseSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="OPENIT_", env_file=".env", extra="ignore")
 
-    database_url: str
-    model_error_retention_days: int = 180
+    database_url: SecretStr = Field(min_length=1)
+    model_error_retention_days: int = Field(default=180, ge=1)
 
 
 class KeycloakSettings(DatabaseSettings):
@@ -38,12 +38,14 @@ class AppSettings(KeycloakSettings):
     vllm_b_url: str
     vllm_a_model: str = "openit-a"
     vllm_b_model: str = "openit-b"
+    # The model servers' bearer key (vLLM --api-key); unset, the clients send "EMPTY".
+    vllm_api_key: SecretStr | None = None
     a_max_model_len: int = 5120
     b_max_model_len: int = 4096
-    after_first_token_seconds: float = 30.0
-    first_token_budget_seconds: float = 20.0
-    turn_concurrency: int = 1
-    stale_lock_seconds: float = 300.0
+    after_first_token_seconds: float = Field(default=30.0, gt=0)
+    first_token_budget_seconds: float = Field(default=20.0, gt=0)
+    turn_concurrency: int = Field(default=1, ge=1)
+    stale_lock_seconds: float = 300.0  # must outlast both model budgets, see the validator
     # Accounts and security (phase 5 design §15.5). Secrets are SecretStr, so a repr or a
     # validation error never shows them.
     # The browser's Keycloak address, which `iss` is based on.
@@ -55,17 +57,30 @@ class AppSettings(KeycloakSettings):
     # since one attacker would then block everyone (ADR 0014). No default: the installer
     # chooses.
     address_limits: Literal["on", "off"]
-    session_idle_minutes: int = 30
-    session_max_hours: int = 12
+    session_idle_minutes: int = Field(default=30, ge=6)
+    session_max_hours: int = Field(default=12, ge=1)
     expose_api_docs: bool = False
     # An API key is issued only in a web session that logged in this recently (ASVS 7.5.1).
-    api_key_issue_max_session_minutes: int = 10
+    api_key_issue_max_session_minutes: int = Field(default=10, ge=1)
     forwarded_allow_ips: str = "127.0.0.1"
+    # How long uvicorn lets running turns finish after SIGTERM; keep it above the turn budgets.
+    shutdown_grace_seconds: int = Field(default=70, ge=1)
     # Must be the role in openit-web's `scopeMappings` (realm file), the only one a web
     # token can carry: another value refuses every web session.
     patient_role: str = "patient"
     # The built web app (`web/dist`); unset, the app serves the API only.
     web_dir: Path | None = None
+
+    @field_validator("stale_lock_seconds")
+    @classmethod
+    def _outlasts_the_model_budgets(cls, value: float, info: ValidationInfo) -> float:
+        """A turn's lock must not be taken as stale while its model calls may still run.
+        A field validator, so `problem_lines` names this setting."""
+        first = info.data.get("first_token_budget_seconds")
+        after = info.data.get("after_first_token_seconds")
+        if first is not None and after is not None and value <= first + after:
+            raise ValueError("stale_lock_seconds must exceed both model budgets together")
+        return value
 
 
 def problem_lines(error: ValidationError) -> list[str]:

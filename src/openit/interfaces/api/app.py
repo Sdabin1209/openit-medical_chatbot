@@ -14,6 +14,7 @@ import httpx
 from fastapi import FastAPI
 from limits.storage import MemoryStorage
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.sessions import SessionMiddleware
@@ -186,12 +187,12 @@ def vllm_health_url(base_url: str) -> str:
     return base_url.rstrip("/").removesuffix("/v1") + "/health"
 
 
-def _vllm_client(base_url: str) -> AsyncOpenAI:
+def _vllm_client(base_url: str, api_key: SecretStr | None) -> AsyncOpenAI:
     """The SDK follows redirects by default; a model server never needs one, and a
     followed one would send the patient's words elsewhere (ASVS 15.3.2)."""
     return AsyncOpenAI(
         base_url=base_url,
-        api_key="EMPTY",
+        api_key="EMPTY" if api_key is None else api_key.get_secret_value(),
         http_client=DefaultAsyncHttpxClient(follow_redirects=False),
     )
 
@@ -260,9 +261,10 @@ async def _stop(task: asyncio.Task[None]) -> None:
 async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> None:
     """Open the database, register the configured questionnaire, and build the model
     adapters and the services onto `app.state`; `stack` closes whatever was opened."""
-    engine = create_async_engine(settings.database_url)
+    database_url = settings.database_url.get_secret_value()
+    engine = create_async_engine(database_url)
     stack.push_async_callback(engine.dispose)
-    if not await is_at_head(settings.database_url):
+    if not await is_at_head(database_url):
         raise StartupRefused(_SCHEMA_BEHIND_HEAD)
     uow_factory = sql_uow_factory(engine)
     clock = SystemClock()
@@ -278,9 +280,9 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         await uow.commit()
 
     prompts = load_system_prompts(settings.prompts_dir)
-    client_a = _vllm_client(settings.vllm_a_url)
+    client_a = _vllm_client(settings.vllm_a_url, settings.vllm_api_key)
     stack.push_async_callback(client_a.close)
-    client_b = _vllm_client(settings.vllm_b_url)
+    client_b = _vllm_client(settings.vllm_b_url, settings.vllm_api_key)
     stack.push_async_callback(client_b.close)
     interpreter = VllmInterpreter(
         client_a,

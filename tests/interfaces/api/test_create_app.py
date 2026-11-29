@@ -69,7 +69,7 @@ def test_vllm_health_url_strips_v1() -> None:
 def _settings(database_url: str, a: FakeOpenAIServer, b: FakeOpenAIServer) -> AppSettings:
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
+        database_url=SecretStr(database_url),
         questionnaire_dir=QUESTIONNAIRE_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url=a.base_url,
@@ -270,7 +270,7 @@ def offline_settings() -> AppSettings:
     """Settings whose database is never reached: the engine connects lazily."""
     return AppSettings(
         _env_file=None,  # type: ignore[call-arg]
-        database_url="postgresql+asyncpg://openit:SECRET-PW@127.0.0.1:1/openit",
+        database_url=SecretStr("postgresql+asyncpg://openit:SECRET-PW@127.0.0.1:1/openit"),
         questionnaire_dir=QUESTIONNAIRE_DIR,
         prompts_dir=PROMPTS_DIR,
         vllm_a_url="http://127.0.0.1:1/v1",
@@ -473,7 +473,9 @@ async def test_vllm_clients_follow_no_redirect(
     monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
     monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
     async with FakeOpenAIServer() as server:
-        app = create_app(_settings(offline_settings().database_url, server, server))
+        app = create_app(
+            _settings(offline_settings().database_url.get_secret_value(), server, server)
+        )
         async with app.router.lifespan_context(app):
             assert len(clients) == 2
             for client in clients:
@@ -572,3 +574,30 @@ async def test_address_limits_follow_the_setting_and_startup_logs_it(
     events = {line["event"] for line in lines}
     assert f"address_limits_{choice}" in events
     assert f"address_limits_{'off' if choice == 'on' else 'on'}" not in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "expected"), [(None, "EMPTY"), ("model-key-value", "model-key-value")]
+)
+async def test_vllm_clients_carry_the_model_key(
+    monkeypatch: pytest.MonkeyPatch, key: str | None, expected: str
+) -> None:
+    clients: list[AsyncOpenAI] = []
+
+    def recording(adapter: Callable[..., Any]) -> Callable[..., Any]:
+        def build(client: AsyncOpenAI, *args: Any, **kwargs: Any) -> Any:
+            clients.append(client)
+            return adapter(client, *args, **kwargs)
+
+        return build
+
+    _start_without_database(monkeypatch)
+    monkeypatch.setattr(app_module, "VllmInterpreter", recording(VllmInterpreter))
+    monkeypatch.setattr(app_module, "VllmCounselor", recording(VllmCounselor))
+    settings = offline_settings().model_copy(
+        update={"vllm_api_key": None if key is None else SecretStr(key)}
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        assert [client.api_key for client in clients] == [expected, expected]

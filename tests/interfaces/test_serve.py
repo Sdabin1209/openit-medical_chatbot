@@ -39,6 +39,7 @@ def test_serve_runs_the_factory_without_uvicorn_logging(
         "access_log": False,
         "proxy_headers": True,
         "forwarded_allow_ips": "127.0.0.1",
+        "timeout_graceful_shutdown": 70,
     }
     module, _, name = args[0].partition(":")
     assert callable(getattr(importlib.import_module(module), name))
@@ -118,3 +119,13 @@ def test_serve_with_an_invalid_value_does_not_print_it(
     assert "abc" not in output
     assert "SECRETPW" not in output
     assert "Traceback" not in output
+
+
+def test_serve_drains_for_the_shutdown_grace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _, kwargs = _run(monkeypatch, tmp_path, [])
+    assert kwargs["timeout_graceful_shutdown"] == 70
+
+    _, kwargs = _run(monkeypatch, tmp_path, [], OPENIT_SHUTDOWN_GRACE_SECONDS="95")
+    assert kwargs["timeout_graceful_shutdown"] == 95
