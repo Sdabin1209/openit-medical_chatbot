@@ -4,6 +4,9 @@
 - A user token is active while its user is enabled and its session lives; introspection
   gives the user's roles now, not the roles the token was issued with.
 - Disabling or deleting a user ends the user's sessions, so their tokens stay inactive.
+- Refresh tokens rotate: a refresh spends the token it was given. Using a spent one is
+  refused and ends the session, so the newest tokens die too. Earlier access tokens
+  stay active after a refresh, and logout takes a spent token as well.
 - A key-client token is active while its client exists. It names the client and carries
   no patient role, and the owner's state does not reach it: the caller checks the owner
   through `user_status`.
@@ -54,6 +57,7 @@ class _State:
     # Token -> the session it belongs to.
     access_tokens: dict[str, str] = field(default_factory=dict)
     refresh_tokens: dict[str, str] = field(default_factory=dict)
+    spent_refresh_tokens: set[str] = field(default_factory=set)
     # Key clients by client_uuid, and key tokens -> client_id.
     clients: dict[str, _KeyClient] = field(default_factory=dict)
     key_tokens: dict[str, str] = field(default_factory=dict)
@@ -125,6 +129,10 @@ class FakeIdentityProvider:
         session_id = self._state.refresh_tokens.get(refresh_token)
         if session_id is None or not self._session_usable(session_id):
             return None
+        if refresh_token in self._state.spent_refresh_tokens:
+            del self._state.sessions[session_id]
+            return None
+        self._state.spent_refresh_tokens.add(refresh_token)
         return self._issue(session_id)
 
     async def end_session(self, refresh_token: str) -> None:

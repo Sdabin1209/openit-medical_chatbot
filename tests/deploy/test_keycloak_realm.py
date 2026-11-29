@@ -1,7 +1,7 @@
 """The realm in deploy/keycloak/openit-realm.json, pinned on a real Keycloak.
 
 Each test names the requirement or design item it pins: requirements §2, §3 (Q16, Q42,
-Q83, Q85, Q87), design §4, §15.14, §15.15, §16, rulings R5 and R21, and the ASVS rows of
+Q83, Q85, Q87), design §4, §15.14, §15.15, §16, ruling R21, and the ASVS rows of
 docs/security/asvs-5-l2.md whose evidence it is.
 """
 
@@ -548,7 +548,7 @@ def test_admin_with_a_session_enters_password_and_code_at_the_console(
     assert callback_code(landed, _console_url(keycloak)) is not None, landed.text
 
 
-# Clients and tokens: design §4, §15.14, ruling R5.
+# Clients and tokens: design §4, §15.14.
 
 
 def test_tokens_carry_backend_audience(keycloak: KeycloakRealm) -> None:
@@ -617,22 +617,75 @@ def test_web_client_requires_pkce_s256(keycloak: KeycloakRealm) -> None:
             assert "error=invalid_request" in refused.headers["location"]
 
 
-def test_refresh_token_is_not_rotated(keycloak: KeycloakRealm) -> None:
+def _public_client_tokens(
+    keycloak: KeycloakRealm, username: str, client_id: str, redirect_uri: str
+) -> dict[str, Any]:
+    """A built-in console's token response for a real login: code with PKCE."""
+    verifier, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        params = _authorize_params(challenge, client_id=client_id, redirect_uri=redirect_uri)
+        page = browser.get(keycloak.auth_endpoint, params)
+        sent = browser.submit(page, "kc-form-login", {"username": username, "password": PASSWORD})
+        landed = browser.settle(sent, stop_at=redirect_uri)
+    code = callback_code(landed, redirect_uri)
+    assert code is not None, landed.text
+    exchanged = httpx.post(
+        keycloak.token_endpoint,
+        data={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+        timeout=_TIMEOUT,
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    body: dict[str, Any] = exchanged.json()
+    return body
+
+
+@pytest.mark.parametrize("client_id", [ACCOUNT_CONSOLE_CLIENT_ID, ADMIN_CONSOLE_CLIENT_ID])
+def test_refresh_token_is_rotated_and_reuse_is_refused(
+    keycloak: KeycloakRealm, client_id: str
+) -> None:
+    """ASVS 10.4.5 (Q87, item 6; reverses ruling R5), on the public clients that get a
+    refresh token: each refresh gives a new one, and a spent one is refused and revokes
+    the newest too."""
     username = _name("refresh")
     keycloak.make_user(username, PASSWORD)
-    refresh_token = keycloak.user_token(username, PASSWORD)["refresh_token"]
+    console = (
+        _account_console(keycloak)
+        if client_id == ACCOUNT_CONSOLE_CLIENT_ID
+        else _console_url(keycloak)
+    )
+    first = _public_client_tokens(keycloak, username, client_id, console)["refresh_token"]
 
-    for _ in range(2):
-        refreshed = httpx.post(
+    def refresh(refresh_token: str) -> httpx.Response:
+        return httpx.post(
             keycloak.token_endpoint,
             data={
                 "grant_type": "refresh_token",
-                "client_id": TEST_CLIENT_ID,
+                "client_id": client_id,
                 "refresh_token": refresh_token,
             },
             timeout=_TIMEOUT,
         )
-        assert refreshed.status_code == 200, refreshed.text
+
+    once = refresh(first)
+    assert once.status_code == 200, once.text
+    second = once.json()["refresh_token"]
+    assert second != first
+    twice = refresh(second)
+    assert twice.status_code == 200, twice.text
+    third = twice.json()["refresh_token"]
+
+    reused = refresh(first)
+    assert reused.status_code == 400, reused.text
+    assert reused.json()["error"] == "invalid_grant"
+    newest = refresh(third)
+    assert newest.status_code == 400, newest.text
+    assert keycloak.introspect(twice.json()["access_token"])["active"] is False
 
 
 def test_install_values_come_from_environment(keycloak: KeycloakRealm) -> None:
@@ -655,7 +708,8 @@ def test_session_lifetimes_and_event_storage(keycloak: KeycloakRealm) -> None:
     assert realm["ssoSessionIdleTimeout"] == 30 * 60
     assert realm["ssoSessionMaxLifespan"] == 12 * 60 * 60
     assert realm["accessTokenLifespan"] == 5 * 60
-    assert realm["revokeRefreshToken"] is False
+    assert realm["revokeRefreshToken"] is True
+    assert realm["refreshTokenMaxReuse"] == 0
     assert realm["eventsEnabled"] is True
     assert realm["adminEventsEnabled"] is True
 
@@ -1181,7 +1235,7 @@ def test_disabling_keeps_the_sso_session_and_deleting_ends_it(keycloak: Keycloak
     username = keycloak.admin.get_user(disabled)["username"]
     tokens = keycloak.user_token(username, PASSWORD)
 
-    def refresh(refresh_token: str) -> int:
+    def refresh(refresh_token: str) -> httpx.Response:
         return httpx.post(
             keycloak.token_endpoint,
             data={
@@ -1190,22 +1244,24 @@ def test_disabling_keeps_the_sso_session_and_deleting_ends_it(keycloak: Keycloak
                 "refresh_token": refresh_token,
             },
             timeout=_TIMEOUT,
-        ).status_code
+        )
 
     keycloak.admin.update_user(disabled, {"enabled": False})
-    assert refresh(tokens["refresh_token"]) == 400
+    assert refresh(tokens["refresh_token"]).status_code == 400
     assert keycloak.introspect(tokens["access_token"])["active"] is False
     keycloak.admin.update_user(disabled, {"enabled": True})
-    assert refresh(tokens["refresh_token"]) == 200
-    # Ending the user's sessions is what closes it for good.
+    back = refresh(tokens["refresh_token"])
+    assert back.status_code == 200, back.text
+    # Ending the user's sessions is what closes it for good. The newest token is unused,
+    # so its refusal is the logout's doing, not rotation's.
     keycloak.admin.user_logout(disabled)
-    assert refresh(tokens["refresh_token"]) == 400
+    assert refresh(back.json()["refresh_token"]).status_code == 400
 
     deleted_name = _name("deleted")
     deleted = keycloak.make_user(deleted_name, PASSWORD)
     tokens = keycloak.user_token(deleted_name, PASSWORD)
     keycloak.admin.delete_user(deleted)
-    assert refresh(tokens["refresh_token"]) == 400
+    assert refresh(tokens["refresh_token"]).status_code == 400
     assert keycloak.introspect(tokens["access_token"])["active"] is False
 
 
