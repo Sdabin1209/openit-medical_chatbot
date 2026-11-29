@@ -1,8 +1,8 @@
 """Security headers on every response (phase 6 design §5.4; ASVS 3.4.3, 3.4.4, 3.4.5).
 
 Pure ASGI middleware like `NoStoreMiddleware`, outside Starlette's ServerErrorMiddleware,
-so the 500 it builds carries them too. The API docs load their page from a CDN, so they
-get no CSP."""
+so the 500 it builds carries them too. The API docs load their page from a CDN, so while
+they are served their paths get no CSP."""
 
 from typing import Final
 
@@ -14,18 +14,19 @@ CONTENT_SECURITY_POLICY: Final = (
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
     "form-action 'self'"
 )
-_NO_POLICY_PATHS: Final = frozenset({"/docs", "/redoc"})
 
 
 class SecurityHeadersMiddleware:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, without_policy: frozenset[str] = frozenset()) -> None:
         self.app = app
+        # The paths of the API docs, when the app serves them.
+        self.without_policy = without_policy
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        with_policy = scope["path"] not in _NO_POLICY_PATHS
+        with_policy = scope["path"] not in self.without_policy
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

@@ -118,9 +118,9 @@ class _ApiApp(FastAPI):
     exception gets neither header and its log line no request ID."""
 
     def build_middleware_stack(self) -> ASGIApp:
-        return RequestIdMiddleware(
-            NoStoreMiddleware(SecurityHeadersMiddleware(super().build_middleware_stack()))
-        )
+        docs = frozenset(path for path in (self.docs_url, self.redoc_url) if path is not None)
+        secured = SecurityHeadersMiddleware(super().build_middleware_stack(), without_policy=docs)
+        return RequestIdMiddleware(NoStoreMiddleware(secured))
 
 
 def create_api(

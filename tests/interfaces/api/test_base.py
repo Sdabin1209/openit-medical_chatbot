@@ -257,6 +257,17 @@ async def test_security_headers_on_success_and_500() -> None:
 
 
 @pytest.mark.asyncio
+async def test_docs_paths_keep_the_policy_while_the_docs_are_off() -> None:
+    async for client in _client(create_api(_services())):
+        docs = await client.get("/docs")
+        redoc = await client.get("/redoc")
+
+    for response in (docs, redoc):
+        assert response.status_code == 404
+        assert response.headers["Content-Security-Policy"] == CSP
+
+
+@pytest.mark.asyncio
 async def test_problem_types() -> None:
     from fastapi import Request
     from pydantic import BaseModel
