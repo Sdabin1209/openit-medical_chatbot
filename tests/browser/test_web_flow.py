@@ -802,6 +802,127 @@ async def test_an_idle_screen_clears_itself_without_asking_the_server(
     assert watch.found == []
 
 
+# The part 1 hardening of the session end.
+
+TWO_ENGINES: Final = ("chromium", "firefox")
+
+
+async def _start_visit(
+    watch: Watch, a: FakeOpenAIServer, b: FakeOpenAIServer, username: str, password: str
+) -> None:
+    """Log in and open a new questionnaire, then wait until the screen is at rest."""
+    del a
+    page = watch.page
+    await page.goto(watch.base_url + "/")
+    await page.get_by_role("link", name="로그인").click()
+    await _log_in(page, username, password)
+    b.queue(FakeReply(chunks=list(GREETING)))
+    await page.get_by_role("button", name="새 문진 시작").click()
+    await expect(page.get_by_text("".join(GREETING)).first).to_be_visible()
+    await expect(page.get_by_role("button", name="보내기")).to_be_disabled()
+    await page.wait_for_load_state("networkidle")
+
+
+@pytest.mark.parametrize("engine", TWO_ENGINES)
+async def test_a_newer_login_clears_the_older_tab(
+    engine: str, browser_server: str, site: Site, web_dist: Path, postgres_url: str
+) -> None:
+    """On a shared browser the next person's login must not leave the first person's
+    questionnaire on screen in another tab (ASVS 14.3.1)."""
+    username, password = f"swap-{secrets.token_hex(6)}", _password()
+    site.keycloak.make_user(username, password, [PATIENT_ROLE])
+    await upgrade_to_head(postgres_url)
+    async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+        with _running_app(site, postgres_url, web_dist, Models(a, b)) as base:
+            async with async_playwright() as playwright:
+                browser = await connect(playwright, engine, browser_server)
+                try:
+                    context = await _context(playwright, browser, None)
+                    watch = await Watch.on(context, base)
+                    first = watch.page
+                    await _start_visit(watch, a, b, username, password)
+                    await expect(first.locator(".bubble")).not_to_have_count(0)
+
+                    # The next person (here, the same account) logs in on this browser.
+                    second = await context.new_page()
+                    await second.goto(base + "/auth/login?next=%2F")
+                    # Keycloak knows the account already and asks for the password alone.
+                    await second.locator("#password").fill(password)
+                    await second.locator("#kc-login").click()
+                    await expect(_heading(second, "문진 목록")).to_be_visible()
+
+                    await expect(_heading(first, "화면이 오래되었습니다")).to_be_visible()
+                    await expect(first.locator(".bubble, .paper")).to_have_count(0)
+                    await expect(_heading(second, "문진 목록")).to_be_visible()
+                finally:
+                    await browser.close()
+    assert watch.found == []
+
+
+@pytest.mark.parametrize("engine", TWO_ENGINES)
+async def test_the_expiry_warning_leaves_the_tabs_and_the_questions_reachable(
+    engine: str, browser_server: str, site: Site, web_dist: Path, postgres_url: str
+) -> None:
+    """At 390 px the tab row does not sit behind the warning, even on a scrolled page, and a
+    delete question that is open when the warning appears does not stay over it (WCAG 2.4.11)."""
+    username, password = f"warn-{secrets.token_hex(6)}", _password()
+    site.keycloak.make_user(username, password, [PATIENT_ROLE])
+    await upgrade_to_head(postgres_url)
+    async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+        with _running_app(site, postgres_url, web_dist, Models(a, b)) as base:
+            async with async_playwright() as playwright:
+                browser = await connect(playwright, engine, browser_server)
+                try:
+                    context = await browser.new_context(
+                        ignore_https_errors=True, viewport={"width": 390, "height": 700}
+                    )
+                    watch = await Watch.on(context, base)
+                    page = watch.page
+                    await page.clock.install()
+                    await _start_visit(watch, a, b, username, password)
+
+                    tabs = page.get_by_role("tablist", name="보기")
+                    await expect(tabs).to_be_visible()
+                    # Make the page long and scroll it, as a long conversation would.
+                    await page.evaluate(
+                        "() => { document.body.style.minHeight = '3000px'; scrollTo(0, 400); }"
+                    )
+                    go_on = page.get_by_role("button", name="계속 이용")
+                    await page.clock.fast_forward(26 * 60 * 1000)
+                    await expect(go_on).to_be_visible()
+                    warning = page.locator(".session-warning")
+                    assert await tabs.evaluate("e => getComputedStyle(e).position") == "static"
+                    for scroll in (400, 0):
+                        await page.evaluate(f"() => window.scrollTo(0, {scroll})")
+                        warned = await warning.bounding_box()
+                        row = await tabs.bounding_box()
+                        assert warned is not None and row is not None
+                        covered = (
+                            row["y"] < warned["y"] + warned["height"]
+                            and row["y"] + row["height"] > warned["y"]
+                        )
+                        assert not covered, (scroll, warned, row)
+                    await go_on.click()
+                    await expect(go_on).to_have_count(0)
+                    await page.wait_for_load_state("networkidle")
+
+                    # A delete question open when the warning appears gives way to it.
+                    await page.evaluate("() => window.scrollTo(0, 0)")
+                    await page.get_by_role("link", name="문진 목록").click()
+                    await page.get_by_role("button", name="삭제").click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog).to_be_visible()
+                    await page.clock.fast_forward(26 * 60 * 1000)
+                    await expect(go_on).to_be_visible()
+                    await expect(dialog).to_have_count(0)
+                    await go_on.click()
+                    await expect(go_on).to_have_count(0)
+                    await expect(page.get_by_role("button", name="삭제")).to_be_visible()
+                finally:
+                    await browser.close()
+    assert watch.found == []
+
+
 # The checks themselves.
 
 

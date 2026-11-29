@@ -9,12 +9,12 @@ Until these two tests exist and pass, the deployment is open; do not release wit
 - The proxy test that refuses the four account REST `DELETE` paths (ruling R23, "Proxy" below).
 - The compose test that Keycloak does not start with an unset install value (ruling R7, "Keycloak" below).
 
-Fix first, from the final re-review of phase 6 (parked there; nothing is deployed before phase 7):
+Fixed first, from the final re-review of phase 6 (done in part 1 of phase 7, 2026-11-29; kept as the record):
 
-- **An old tab is not cleared when someone else logs in on the same browser** (shared PC). It keeps the previous patient's data, and its reads use the new cookie. Fix: a `{type: "login", login}` message in `web/src/sessionChannel.ts` (and `read()`), sent when the session loads; a tab holding another login moves to the replaced screen. Do not reuse `seen`. Update the ASVS 14.3.1 wording.
-- **The time-limit warning can cover the tab row on narrow screens** (WCAG 2.4.11, AA). `.session-warning` and `.tab-list` both stick at `top: 0`. For example `body:has(.session-warning) .tab-list { position: static; }`, and check focus under the banner.
-- `web/src/pages/ReplacedPage.tsx` passes the current path to `location.replace` without the internal-path check: use `/` when it starts with `//`.
-- Smaller: the warning is inert while a confirm `<dialog>` is open.
+- ~~**An old tab is not cleared when someone else logs in on the same browser** (shared PC). It keeps the previous patient's data, and its reads use the new cookie. Fix: a `{type: "login", login}` message in `web/src/sessionChannel.ts` (and `read()`), sent when the session loads; a tab holding another login moves to the replaced screen. Do not reuse `seen`. Update the ASVS 14.3.1 wording.~~ DONE (`login` message; browser test `test_a_newer_login_clears_the_older_tab`; ASVS 14.3.1 updated).
+- ~~**The time-limit warning can cover the tab row on narrow screens** (WCAG 2.4.11, AA). `.session-warning` and `.tab-list` both stick at `top: 0`. For example `body:has(.session-warning) .tab-list { position: static; }`, and check focus under the banner.~~ DONE (rule in `base.css`; browser test `test_the_expiry_warning_leaves_the_tabs_and_the_questions_reachable`). Focus under the banner with a real keyboard and screen reader stays a human check (checklist 2.4.11).
+- ~~`web/src/pages/ReplacedPage.tsx` passes the current path to `location.replace` without the internal-path check: use `/` when it starts with `//`.~~ DONE.
+- ~~Smaller: the warning is inert while a confirm `<dialog>` is open.~~ DONE (the dialog closes when the warning shows; browser-tested).
 
 ## Rate limits at the proxy (ruling R22, ASVS item 18, Q87; ASVS 2.4.1, 6.1.1, 6.3.1)
 
@@ -29,6 +29,8 @@ Fix first, from the final re-review of phase 6 (parked there; nothing is deploye
 
 - Two hosts (Q84, ASVS 3.5.4): `auth.<domain>` goes to Keycloak, `<domain>` to the app.
 - **Block `DELETE` on both `/realms/openit/account/credentials/*` and `/realms/openit/account/v1alpha1/credentials/*`, each with and without a trailing slash,** on `auth.<domain>` (7.5.1, ruling R23). Keycloak serves the same account REST API under both, and removes an OTP credential there without re-authentication. A deploy test sends each of the four paths through the proxy; `tests/deploy/test_keycloak_realm.py::test_account_rest_removes_otp_without_reauthentication` lists them (the versioned one with a trailing slash answers 404 today; block it anyway). Matching only the unversioned path leaves the gap open. The re-review found `;` parameters and percent-encoded variants answered 400 by Keycloak; check how the proxy normalizes paths before matching. The account console UI does not call these (26.8.2 removes credentials through `kc_action=delete_credential`, which re-authenticates); on a Keycloak upgrade, look for new version segments.
+- **Block `/metrics` from outside** (part 1 added it to the app; it is not behind a login). Restrict the methods the proxy passes to the ones the app uses (no TRACE, no unlisted methods); the metrics label bounds the method, but the proxy is the first line.
+- **nginx reads `OPENIT_ADDRESS_LIMITS` (`on`/`off`, ADR 0014):** `on` applies `limit_req` by address; `off` (Docker Desktop) applies none by address. Same value as the app's setting, from one install variable. The ASVS rows 2.4.1, 6.1.1, 6.3.1 are written as "on: proxy and app limits / off (Docker Desktop): exception"; the proxy part is still yours.
 - Block `/readyz` from outside (13.4.5). It names the components. Keycloak's management and metrics endpoints stay inside too.
 - No response buffering for `text/event-stream`, and forward client disconnects to the app.
 - A request body size limit (nginx `client_max_body_size`). The app bounds only the CSRF form read; JSON bodies, also on web routes, are read before authentication (ruling R14, 15.2.2).
@@ -48,6 +50,7 @@ Fix first, from the final re-review of phase 6 (parked there; nothing is deploye
 - **`OPENIT_WEB_DIR`** points at the built web app. Unset, the app serves the API only; set without an `index.html`, it does not start. The app image sets it.
 - **Node build stage:** a multi-stage Docker build runs `npm ci --ignore-scripts` and `npm run build` in `web/` and copies only `web/dist` into the app image. The runtime image has no Node. Pin the Node image by digest and use **npm >= 11.10** in it (`web/package.json` `engines`): older npm ignores `min-release-age`.
 - **`npm audit` step** before a release, beside the Python dependency check (15.1.x, 15.2.1).
+- **Settings sample must list** `OPENIT_ADDRESS_LIMITS` (required, no default), `OPENIT_VLLM_API_KEY` and `OPENIT_SHUTDOWN_GRACE_SECONDS`, with their bounds (part 1).
 - **`OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`** (`api_key_issue_max_session_minutes`, default 10): how recent a web login must be to issue an API key (ASVS 7.5.1). Put it in the settings sample and the install document; bound it to a positive number.
 - **Korean screens stop at the `openit` realm** (Q39). The `master` realm and its admin console stay English: the realm file does not configure them. Say so in the install document, or turn internationalization on for `master` at install. The account console of `openit` is Korean except these strings of Keycloak 26.8.2 (checked 2026-11-29): the page title "Account Management", the client name "Account Console" (device activity and applications pages; a realm setting could rename the client), and the accessible names "navigation", "Global", "credential list", "device-sessions-content" and "Details". The realm's `displayName` "openit" heads the login pages.
 - **Keycloak accessibility findings** (axe, 26.8.2, not fixed by us): the account console's language picker (`label-content-name-mismatch`) and its row menu button on a phone (`button-name`). `tests/browser/test_web_flow.py` lists them as known; recheck on a Keycloak upgrade.
@@ -56,7 +59,7 @@ Fix first, from the final re-review of phase 6 (parked there; nothing is deploye
 ## The model servers (ASVS item 12, Q87)
 
 - vLLM A and B are on the compose internal network only, with no published host port.
-- Start both with `--api-key` (or `VLLM_API_KEY`), and have the app read the key from its settings (a `SecretStr`; today `api_key="EMPTY"`). It guards only some path prefixes (`/v1` and others; vLLM 0.34.0), so the closed ports stay the main control.
+- Start both with `--api-key` (or `VLLM_API_KEY`), and have the app read the key from `OPENIT_VLLM_API_KEY` (a `SecretStr`, done in part 1; **name it in the settings sample**, and give vLLM and the app the same random value). It guards only some path prefixes (`/v1` and others; vLLM 0.34.0), so the closed ports stay the main control.
 - The exception to 13.2.1 stays (Q23 read to include authentication).
 
 ## The app container
@@ -68,11 +71,11 @@ Fix first, from the final re-review of phase 6 (parked there; nothing is deploye
 - **`OPENIT_PATIENT_ROLE` equals the role in `openit-web`'s `scopeMappings`** (realm file; default `patient`), or every web session is refused (ADR 0011). Leave it unset in the install unless the realm file changes with it.
 - **No HTTP proxy variables.** The app's httpx clients and Authlib honour `HTTP_PROXY`. The app container sets none, or sets `NO_PROXY` for Keycloak and vLLM, so client secrets and patient words stay inside.
 - **Never start the app against an empty, new or foreign database while Keycloak holds keys:** the startup cleanup deletes them. This includes the middle of a restore (wider than ruling R19's "older backup").
-- **Add a guard in code first (phase 5 final re-review, ruling R30):** run the row-less client sweep only when at least one key row's `client_id` is among the listed clients. A key client with no row cannot authenticate to the app, so keeping it is harmless, while a recreated, half-restored or foreign database would otherwise delete every patient's key. `db upgrade` as a one-shot compose service makes that route realistic.
+- ~~**Add a guard in code first (phase 5 final re-review, ruling R30):** run the row-less client sweep only when at least one key row's `client_id` is among the listed clients. A key client with no row cannot authenticate to the app, so keeping it is harmless, while a recreated, half-restored or foreign database would otherwise delete every patient's key. `db upgrade` as a one-shot compose service makes that route realistic.~~ DONE in part 1.
 - **Health checks:** the container healthcheck calls `/healthz`. `/readyz` (DB, Keycloak, vLLM) is for readiness and monitoring only: vLLM being down must not restart the app.
-- **Shutdown:** set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.
-- **Settings:** `database_url` as `SecretStr`; bounds on settings: `turn_concurrency >= 1`, positive budgets and session lifetimes, `stale_lock_seconds` above the longest turn, `model_error_retention_days >= 1`.
-- **Metrics:** keep FastAPI's OpenTelemetry module off (`FASTAPI_OTEL_AUTO_CONFIGURE` unset) unless it is chosen as the "API 서버 표준 라이브러리의 기본 HTTP 지표" of §9; check that it records no exception messages. Architecture design §5 names `prometheus-fastapi-instrumentator`. Metrics are not exposed outside.
+- **Shutdown (app side DONE in part 1: `timeout_graceful_shutdown` 70 s, `OPENIT_SHUTDOWN_GRACE_SECONDS`; the compose part stays):** ~~set uvicorn's `timeout_graceful_shutdown` (`openit-serve` does not set it yet) and compose `stop_grace_period` above the longest turn (about 60 s), so in-flight turns save or discard cleanly.~~ Still to do: **compose `stop_grace_period` above the app's 70 s shutdown grace** (for example 90 s), and name `OPENIT_SHUTDOWN_GRACE_SECONDS` in the settings sample.
+- ~~**Settings:** `database_url` as `SecretStr`; bounds on settings: `turn_concurrency >= 1`, positive budgets and session lifetimes, `stale_lock_seconds` above the longest turn, `model_error_retention_days >= 1`.~~ DONE in part 1.
+- **Metrics:** `/metrics` with the standard HTTP metrics (bounded labels) is DONE in part 1; **nginx must block `/metrics` from outside and restrict the methods it passes** (see the proxy list). Keep FastAPI's OpenTelemetry module off (`FASTAPI_OTEL_AUTO_CONFIGURE` unset) unless it is chosen as the "API 서버 표준 라이브러리의 기본 HTTP 지표" of §9; check that it records no exception messages. Architecture design §5 names `prometheus-fastapi-instrumentator`. Metrics are not exposed outside.
 - Image: no `.git`, no tests or development dependencies, no debug or reload (13.4.1, 13.4.2, 15.2.3).
 
 ## Keycloak
@@ -115,7 +118,7 @@ Fix first, from the final re-review of phase 6 (parked there; nothing is deploye
   - Or the patient deletes them first. That works only while the patient is approved and enabled (`/account/api-keys` refuses otherwise), so before the role is removed.
   - A row left behind opens nothing; it stays in the patient's list and counts towards the five until the patient revokes it.
   - Decided (Q86): the `keys revoke` command above. Keys are not revoked automatically on password reset.
-- **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
+- **Back up Keycloak and the app DB together** (Q27: daily, 14 days), and restore them together. **Put the restore advice of ADR 0010 (known limit, daily cleanup) into the part 3 restore docs:** after restoring, before starting the app, compare IDs (not counts) of `select client_id from api_keys` with the `key-` clients in the Keycloak admin console; a `key-` client without a row is deleted at start. Either accept it and tell those patients to issue new keys, or restore the two matching backups together. A row without a client is harmless; keys rows with no key client at all give a `cleanup:no_known_client` warning and delete nothing. After restoring an older app DB, the keys issued after that backup are removed at the next cleanup (ruling R19).
 - One realm must not serve two app databases: each would delete the other's `key-` clients.
 - **Admins are new dedicated accounts** (ASVS item 16, Q87). Make a new account for each admin and put it in `openit-admins` before its first login. Never grant admin to a patient account or to any account that has logged in before; an admin who is also a patient has two accounts.
   - Use a browser profile of its own for the admin console: while another account is logged in in the same browser, the console refuses the admin's login ("You are already authenticated as different user", K24).
