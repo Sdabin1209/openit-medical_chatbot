@@ -17,11 +17,27 @@ export class ApiProblem extends Error {
   }
 }
 
-let onUnauthorized: (() => void) | null = null;
+/**
+ * Why no request of this screen can succeed any more: the login ended, its approval is gone, or
+ * a newer login replaced it (its token never matches again).
+ */
+export type Refusal = "expired" | "not-approved" | "replaced";
 
-/** The one place that hears of every 401 (the app tree then shows the expired page). */
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
-  onUnauthorized = handler;
+/** Whether the server answered that what was asked about is not there. */
+export const isNotFound = (error: unknown): boolean => error instanceof ApiProblem && error.status === 404;
+
+let onRefused: ((why: Refusal) => void) | null = null;
+
+/** The one place that hears of every such refusal (the app tree then takes the screen away). */
+export function setRefusalHandler(handler: ((why: Refusal) => void) | null): void {
+  onRefused = handler;
+}
+
+function refusalOf(status: number, type: string): Refusal | null {
+  if (status === 401) return "expired";
+  if (status === 403 && type === "/problems/not-approved") return "not-approved";
+  if (status === 403 && type === "/problems/csrf") return "replaced";
+  return null;
 }
 
 function secondsOf(header: string | null): number | undefined {
@@ -29,9 +45,8 @@ function secondsOf(header: string | null): number | undefined {
   return Number(header);
 }
 
-/** The problem a non-2xx response carries; a 401 is announced to the handler first. */
+/** The problem a non-2xx response carries; a refusal of the login is announced to the handler first. */
 export async function problemFrom(response: Response): Promise<ApiProblem> {
-  if (response.status === 401) onUnauthorized?.();
   let type = "about:blank";
   let detail = response.statusText;
   if ((response.headers.get("content-type") ?? "").includes("application/problem+json")) {
@@ -39,6 +54,8 @@ export async function problemFrom(response: Response): Promise<ApiProblem> {
     if (typeof body.type === "string") type = body.type;
     if (typeof body.detail === "string") detail = body.detail;
   }
+  const refusal = refusalOf(response.status, type);
+  if (refusal !== null) onRefused?.(refusal);
   return new ApiProblem(response.status, type, detail, secondsOf(response.headers.get("retry-after")));
 }
 

@@ -7,6 +7,7 @@ export type TabMessage =
   | { type: "logout" }
   | { type: "logout-unconfirmed" }
   | { type: "expired"; login: string }
+  | { type: "replaced"; login: string }
   | { type: "seen"; login: string; at: number };
 
 const NAME = "openit-session";
@@ -25,7 +26,7 @@ function read(data: unknown): TabMessage | null {
   const { type, login, at } = data as Record<string, unknown>;
   if (type === "logout" || type === "logout-unconfirmed") return { type };
   if (typeof login !== "string") return null;
-  if (type === "expired") return { type, login };
+  if (type === "expired" || type === "replaced") return { type, login };
   if (type === "seen" && typeof at === "number") return { type, login, at };
   return null;
 }

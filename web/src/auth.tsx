@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { ApiProblem, api, setUnauthorizedHandler } from "./api/client";
+import { ApiProblem, api, setRefusalHandler, type Refusal } from "./api/client";
 import type { AccountSessionInfo } from "./api/types";
 import { endLogin, isStaleToken, storedToken } from "./logout";
 import { LogoutContext } from "./logoutContext";
@@ -9,6 +9,7 @@ import { LoggingOutPage } from "./pages/LoggingOutPage";
 import { LoginPage } from "./pages/LoginPage";
 import { LogoutUnconfirmedPage } from "./pages/LogoutUnconfirmedPage";
 import { NotApprovedPage } from "./pages/NotApprovedPage";
+import { ReplacedPage } from "./pages/ReplacedPage";
 import { PageTitle } from "./PageTitle";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 import { useSessionExpiry, type Lifetime } from "./sessionExpiry";
@@ -35,6 +36,7 @@ type State =
   | { kind: "login-service-down" }
   | { kind: "failed" }
   | { kind: "expired" }
+  | { kind: "replaced" }
   | { kind: "logging-out" }
   | { kind: "logout-unconfirmed"; csrf: string | null; stale: boolean };
 
@@ -67,8 +69,8 @@ async function loadSession(): Promise<State> {
 
 /**
  * Decides what the visitor sees from `GET /account/session`. Once in, the end of the login takes
- * the whole tree away, however it is learnt: a 401, the server's time limits running out, a logout
- * in another tab, or a logout started here (ASVS 14.3.1).
+ * the whole tree away, however it is learnt: a refused request (401, approval gone, a newer login),
+ * the server's time limits running out, another tab, or a logout started here (ASVS 14.3.1).
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -95,11 +97,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const warning = useSessionExpiry(lifetime, expired);
 
+  const refused = useCallback(
+    (why: Refusal) => {
+      if (why === "expired") {
+        expired();
+        return;
+      }
+      // The other tabs of this login are refused the same way: they clear now.
+      if (login !== null) tellOtherTabs({ type: why === "replaced" ? "replaced" : "expired", login });
+      setState({ kind: why });
+    },
+    [login, expired],
+  );
+
   useEffect(() => {
     if (login === null) return;
-    setUnauthorizedHandler(expired);
-    return () => setUnauthorizedHandler(null);
-  }, [login, expired]);
+    setRefusalHandler(refused);
+    return () => setRefusalHandler(null);
+  }, [login, refused]);
 
   const unconfirmed = state.kind === "logout-unconfirmed";
   useEffect(() => {
@@ -107,6 +122,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return hearOtherTabs((message) => {
       if (message.type === "logout") setState({ kind: "expired" });
       else if (message.type === "expired" && message.login === login) setState({ kind: "expired" });
+      else if (message.type === "replaced" && message.login === login) setState({ kind: "replaced" });
       else if (message.type === "logout-unconfirmed" && login !== null) {
         setState({ kind: "logout-unconfirmed", csrf: login, stale: false });
       }
@@ -160,6 +176,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       );
     case "expired":
       return <ExpiredPage next={next} />;
+    case "replaced":
+      return <ReplacedPage next={next} />;
     case "logging-out":
       return <LoggingOutPage />;
     case "logout-unconfirmed":
@@ -168,7 +186,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return (
         <LogoutContext.Provider value={leave}>
           <SessionContext.Provider value={state.session}>
-            {warning !== null && <SessionWarning warning={warning} />}
+            {warning !== null && <SessionWarning warning={warning} login={state.session.csrf} onReplaced={() => refused("replaced")} />}
             {children}
           </SessionContext.Provider>
         </LogoutContext.Provider>

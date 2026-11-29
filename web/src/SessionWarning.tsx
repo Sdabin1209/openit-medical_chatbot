@@ -1,20 +1,30 @@
 import { useState } from "react";
 import { api } from "./api/client";
+import type { AccountSessionInfo } from "./api/types";
 import type { Warning } from "./sessionExpiry";
 import { kstClock } from "./time";
+
+interface Props {
+  warning: Warning;
+  /** The CSRF token of the login this screen was built for. */
+  login: string;
+  onReplaced(): void;
+}
 
 /**
  * Says that the login is about to end, while there is still time to act (WCAG 2.2.1). It takes no
  * focus, so typing goes on. The idle limit can be extended; the maximum age cannot.
  */
-export function SessionWarning({ warning }: { warning: Warning }) {
+export function SessionWarning({ warning, login, onReplaced }: Props) {
   const [failed, setFailed] = useState(false);
 
   async function goOn() {
     setFailed(false);
     try {
       // The patient's own request counts as activity; the timer hears of it and moves the end.
-      await api("/account/session");
+      const info = await api<AccountSessionInfo>("/account/session");
+      // The cookie now holds a newer login: that one was extended, not this screen's.
+      if (info.csrf_token !== login) onReplaced();
     } catch {
       setFailed(true);
     }

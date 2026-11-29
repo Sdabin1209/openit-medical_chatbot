@@ -260,6 +260,31 @@ describe("SessionPage: a turn", () => {
     expect(server.gets).toHaveLength(reads);
   });
 
+  it.each([
+    [403, "/problems/csrf", "화면이 오래되었습니다"],
+    [403, "/problems/not-approved", "문진"],
+  ])("clears the conversation when a turn is refused with a %i %s", async (status, type, heading) => {
+    const server = fakeServer();
+    const answer = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) =>
+      url === "/account/session"
+        ? new Response(
+            JSON.stringify({ csrf_token: "tok", account_console_url: null, idle_timeout_seconds: 1800, expires_in_seconds: 43200 }),
+          )
+        : answer(url, init),
+    );
+    render(
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [`/sessions/${SESSION}`] })} />,
+    );
+    await screen.findByRole("region", { name: "대화 내용" });
+    server.refuse = { status, type };
+    await userEvent.type(box(), "비밀 이야기{Enter}");
+    expect(await screen.findByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+    expect(screen.queryByText("비밀 이야기")).not.toBeInTheDocument();
+    expect(screen.queryByText("첫 인사")).not.toBeInTheDocument();
+  });
+
   it("aborts a running turn and clears the conversation when the login ends", async () => {
     const server = fakeServer();
     const answer = server.fetch.getMockImplementation()!;
@@ -495,7 +520,6 @@ describe("SessionPage: a failed turn", () => {
   it.each([
     [503, "/problems/identity-unavailable", "로그인 서비스에 연결할 수 없습니다"],
     [503, "/problems/no-questionnaire", "지금은 문진을 처리할 수 없습니다"],
-    [403, "/problems/csrf", "페이지를 새로고침"],
     [422, "/problems/invalid-utterance", "보낼 수 없는 내용입니다"],
     [500, "about:blank", "보내지 못했습니다"],
   ])("explains a %i %s and keeps the words", async (status, type, text) => {
@@ -506,6 +530,62 @@ describe("SessionPage: a failed turn", () => {
     expect(box()).toHaveValue("내 말");
     expect(bubbles()).toEqual(["상담원: 첫 인사"]);
     expect(sendButton()).toBeEnabled();
+  });
+});
+
+describe("SessionPage: a session deleted in use", () => {
+  const gone = () => screen.findByRole("heading", { name: "이 문진은 없습니다" });
+
+  async function nothingLeft() {
+    expect(await gone()).toHaveFocus();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("첫 인사")).not.toBeInTheDocument();
+    expect(screen.queryByText("비밀 이야기")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Made-up form" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/다시 보내/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "문진 목록으로" })).toHaveAttribute("href", "/");
+  }
+
+  it("is told from the refused turn", async () => {
+    const { server } = await open();
+    server.deleted = true;
+    await userEvent.type(box(), "비밀 이야기{Enter}");
+    await nothingLeft();
+  });
+
+  it("is told from the reading after a broken stream", async () => {
+    const { server } = await open();
+    const turn = await say(server, "비밀 이야기");
+    server.deleted = true;
+    await emit(() => turn.cut());
+    await nothingLeft();
+  });
+
+  it("is told from the form read after a turn", async () => {
+    const { server } = await open();
+    const turn = await say(server, "비밀 이야기");
+    server.deleted = true;
+    await emit(() => turn.error());
+    await nothingLeft();
+  });
+
+  it("is told from a check the patient asked for", async () => {
+    const { server } = await open();
+    const turn = await say(server, "비밀 이야기");
+    server.down = true;
+    await emit(() => turn.cut());
+    server.down = false;
+    server.deleted = true;
+    await userEvent.click(screen.getByRole("button", { name: "다시 확인" }));
+    await nothingLeft();
+  });
+
+  it("is told when the screen is opened", async () => {
+    const server = fakeServer();
+    server.deleted = true;
+    show();
+    expect(await gone()).toBeVisible();
+    expect(screen.queryByText(/새로고침/)).not.toBeInTheDocument();
   });
 });
 

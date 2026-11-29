@@ -2,7 +2,7 @@ import { render, screen, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, setUnauthorizedHandler } from "./api/client";
+import { api, setRefusalHandler } from "./api/client";
 import { AuthGate, useSession } from "./auth";
 
 const replaceLocation = vi.hoisted(() => vi.fn());
@@ -51,7 +51,7 @@ function renderGate(path = "/sessions/7?x=1") {
 
 beforeEach(() => replaceLocation.mockReset());
 afterEach(() => {
-  setUnauthorizedHandler(null);
+  setRefusalHandler(null);
   vi.unstubAllGlobals();
 });
 

@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router";
 import { useSession } from "../auth";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FormPanel } from "../chat/FormPanel";
+import { SessionGone } from "../chat/SessionGone";
 import { SessionTabs } from "../chat/SessionTabs";
 import { useConversation } from "../chat/useConversation";
 import { PageTitle } from "../PageTitle";
@@ -22,6 +23,7 @@ function Session({ sessionId }: { sessionId: string }) {
   const talk = useConversation(sessionId, csrf);
   const wide = useMediaQuery(SIDE_BY_SIDE);
 
+  if (talk.phase === "gone") return <SessionGone />;
   const title = <PageTitle name="문진 대화" />;
   if (talk.phase === "loading") {
     return (

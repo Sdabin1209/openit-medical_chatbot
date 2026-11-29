@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiProblem, api, setUnauthorizedHandler } from "./client";
+import { ApiProblem, api, setRefusalHandler } from "./client";
 
 function respond(status: number, body: BodyInit | null, headers: Record<string, string> = {}) {
   const fetchMock = vi.fn().mockResolvedValue(new Response(body, { status, headers }));
@@ -15,7 +15,7 @@ const problem = (status: number, type: string, extra: Record<string, string> = {
   });
 
 afterEach(() => {
-  setUnauthorizedHandler(null);
+  setRefusalHandler(null);
   vi.unstubAllGlobals();
 });
 
@@ -66,18 +66,30 @@ describe("api", () => {
 
   it("calls the registered handler on every 401, and still throws", async () => {
     const handler = vi.fn();
-    setUnauthorizedHandler(handler);
+    setRefusalHandler(handler);
     problem(401, "/problems/not-authenticated");
     await expect(api("/x")).rejects.toBeInstanceOf(ApiProblem);
     problem(401, "/problems/not-authenticated");
     await expect(api("/y")).rejects.toBeInstanceOf(ApiProblem);
     expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler).toHaveBeenLastCalledWith("expired");
   });
 
-  it("does not call the handler for other statuses", async () => {
+  it.each([
+    ["/problems/not-approved", "not-approved"],
+    ["/problems/csrf", "replaced"],
+  ])("tells the handler of a 403 %s", async (type, why) => {
     const handler = vi.fn();
-    setUnauthorizedHandler(handler);
-    problem(403, "/problems/csrf");
+    setRefusalHandler(handler);
+    problem(403, type);
+    await expect(api("/x")).rejects.toBeInstanceOf(ApiProblem);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(why);
+  });
+
+  it("does not call the handler for other problems", async () => {
+    const handler = vi.fn();
+    setRefusalHandler(handler);
+    problem(403, "/problems/reauthentication-required");
     await expect(api("/x")).rejects.toBeInstanceOf(ApiProblem);
     expect(handler).not.toHaveBeenCalled();
   });

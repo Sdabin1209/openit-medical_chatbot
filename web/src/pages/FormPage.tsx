@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client";
+import { api, isNotFound } from "../api/client";
 import type { QuestionnairePage } from "../api/types";
+import { SessionGone } from "../chat/SessionGone";
 import { PageTitle } from "../PageTitle";
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
 import { STATUS_TEXT } from "../sessionStatus";
 
 const NOTHING: Set<string> = new Set();
 
-type State = { kind: "loading" } | { kind: "ready"; page: QuestionnairePage } | { kind: "failed" };
+type State = { kind: "loading" } | { kind: "ready"; page: QuestionnairePage } | { kind: "failed" } | { kind: "gone" };
 
 /** The result screen: the filled form alone, with the session's status (Q63). */
 export function FormPage() {
@@ -19,12 +20,13 @@ export function FormPage() {
     let current = true;
     api<QuestionnairePage>(`/account/sessions/${encodeURIComponent(sessionId ?? "")}/questionnaire`)
       .then((page) => current && setState({ kind: "ready", page }))
-      .catch(() => current && setState({ kind: "failed" }));
+      .catch((error: unknown) => current && setState({ kind: isNotFound(error) ? "gone" : "failed" }));
     return () => {
       current = false;
     };
   }, [sessionId]);
 
+  if (state.kind === "gone") return <SessionGone />;
   const title = <PageTitle name="문진표" />;
   if (state.kind === "loading") {
     return (

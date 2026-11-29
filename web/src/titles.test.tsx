@@ -2,7 +2,7 @@
 import { render, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setUnauthorizedHandler } from "./api/client";
+import { setRefusalHandler } from "./api/client";
 import { fakeServer, SESSION, stubWidth } from "./chat/testServer";
 import { fakeFetch, json, problem, type Call } from "./pages/accountServer";
 import { routes } from "./routes";
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   shipped.remove();
-  setUnauthorizedHandler(null);
+  setRefusalHandler(null);
   vi.unstubAllGlobals();
 });
 

@@ -431,7 +431,7 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await dialog.get_by_role("button", name="삭제", exact=True).click()
     await expect(page.get_by_text("아직 문진이 없습니다.")).to_be_visible()
     await page.goto(session_url)
-    await expect(page.get_by_text("문진을 불러오지 못했습니다.")).to_be_visible()
+    await expect(_heading(page, "이 문진은 없습니다")).to_be_visible()
     await watch.screen("session-gone")
 
     await _keys(watch, site, label=label)

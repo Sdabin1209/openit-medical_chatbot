@@ -1,11 +1,11 @@
 /** The screen clears itself when the login ends without this tab asking the server (ASVS 14.3.1). */
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holdExpiry } from "./api/activity";
-import { api, setUnauthorizedHandler } from "./api/client";
+import { api, setRefusalHandler } from "./api/client";
 import { fakeFetch, json, problem, summary, type Call } from "./pages/accountServer";
 import { routes } from "./routes";
 
@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   otherTab.close();
-  setUnauthorizedHandler(null);
+  setRefusalHandler(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -93,13 +93,13 @@ describe("the login running out", () => {
   it("does not count requests the server does not count as activity", async () => {
     await open((call) => {
       if (call.path === "/account/down") return problem(503, "/problems/identity-unavailable");
-      if (call.path === "/account/forged") return problem(403, "/problems/csrf");
+      if (call.path === "/account/old") return problem(403, "/problems/reauthentication-required");
       if (call.path === "/account/unreachable") throw new TypeError("network");
       return undefined;
     });
     await later(20);
     await ask("/account/down");
-    await ask("/account/forged");
+    await ask("/account/old");
     await ask("/account/unreachable");
     await ask("/auth/session");
     await later(11);
@@ -331,5 +331,68 @@ describe("the warning before the login runs out", () => {
     vi.useRealTimers();
     const found = await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
     expect(found.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+});
+
+const replaced = () => screen.queryByRole("heading", { name: "화면이 오래되었습니다" });
+const notApproved = () => screen.queryByText("관리자 승인 후 이용할 수 있습니다.");
+
+/** Presses delete on the listed session and confirms. */
+async function remove() {
+  await userEvent.click(screen.getByRole("button", { name: /삭제/ }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+}
+
+// A login made again (for a key, say) leaves the other tabs with a token that never works again.
+describe("a login replaced by a newer one", () => {
+  const forged = (call: Call) =>
+    call.method === "GET" ? undefined : problem(403, "/problems/csrf");
+
+  it.each([
+    ["deleting a session", remove],
+    ["starting one", () => userEvent.click(screen.getByRole("button", { name: "새 문진 시작" }))],
+  ])("is learnt from %s: the screen is cleared and asks for a reload", async (_, act_) => {
+    await open(forged);
+    await act_();
+    expect(await screen.findByRole("heading", { name: "화면이 오래되었습니다" })).toBeVisible();
+    expect(content()).not.toBeInTheDocument();
+    expect(screen.queryByText(/잠시 뒤에 다시/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "새로고침" }));
+    expect(replaceLocation).toHaveBeenCalledWith("/");
+    await act(delivery);
+    expect(heard).toContainEqual({ type: "replaced", login: "tok" });
+  });
+
+  it("clears when another tab of the same login learnt it", async () => {
+    await open();
+    await fromAnotherTab({ type: "replaced", login: "an older one" });
+    expect(content()).toBeInTheDocument();
+    await fromAnotherTab({ type: "replaced", login: "tok" });
+    expect(content()).not.toBeInTheDocument();
+    expect(replaced()).toBeVisible();
+  });
+
+  it("is learnt when going on answers with another login's token", async () => {
+    let newer = false;
+    await open((call) =>
+      newer && call.path === "/account/session" ? json({ ...INFO, csrf_token: "another" }) : undefined,
+    );
+    await later(26);
+    newer = true;
+    await press();
+    expect(await screen.findByRole("heading", { name: "화면이 오래되었습니다" })).toBeVisible();
+    expect(content()).not.toBeInTheDocument();
+  });
+});
+
+describe("an approval revoked in use", () => {
+  it("clears the screen at the next request, like the end of the login, and tells the others", async () => {
+    await open((call) => (call.method === "DELETE" ? problem(403, "/problems/not-approved") : undefined));
+    await remove();
+    expect(await screen.findByText("관리자 승인 후 이용할 수 있습니다.")).toBeVisible();
+    expect(content()).not.toBeInTheDocument();
+    expect(notApproved()).toBeVisible();
+    await act(delivery);
+    expect(heard).toContainEqual({ type: "expired", login: "tok" });
   });
 });

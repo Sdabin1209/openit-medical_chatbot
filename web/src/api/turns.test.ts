@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expiryHeld, setActivityListener } from "./activity";
-import { ApiProblem, setUnauthorizedHandler } from "./client";
+import { ApiProblem, setRefusalHandler } from "./client";
 import { streamTurn } from "./turns";
 import type { DoneData, ErrorData, TokenData, WaitingData } from "./types";
 
@@ -45,7 +45,7 @@ function handlers() {
 }
 
 afterEach(() => {
-  setUnauthorizedHandler(null);
+  setRefusalHandler(null);
   vi.unstubAllGlobals();
 });
 
@@ -127,7 +127,7 @@ describe("streamTurn", () => {
 
   it("throws an ApiProblem before the stream on a non-2xx answer, and 401 calls the handler", async () => {
     const handler = vi.fn();
-    setUnauthorizedHandler(handler);
+    setRefusalHandler(handler);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -145,7 +145,7 @@ describe("streamTurn", () => {
 
   it("throws a 409 problem without the handler", async () => {
     const handler = vi.fn();
-    setUnauthorizedHandler(handler);
+    setRefusalHandler(handler);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(

@@ -1,6 +1,6 @@
 /** The state of one conversation and everything that changes it. The view only draws it. */
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { ApiProblem, api } from "../api/client";
+import { ApiProblem, api, isNotFound } from "../api/client";
 import { streamTurn } from "../api/turns";
 import type {
   DoneData,
@@ -41,7 +41,8 @@ export interface Notice {
 }
 
 interface State {
-  phase: "loading" | "ready" | "failed";
+  /** "gone": the server no longer has the session, and the screen holds nothing of it. */
+  phase: "loading" | "ready" | "failed" | "gone";
   status: SessionStatus;
   turns: Turn[];
   pending: PendingTurn | null;
@@ -88,6 +89,7 @@ interface Reading {
 type Action =
   | { type: "loaded"; reading: Reading }
   | { type: "loadFailed" }
+  | { type: "gone" }
   | { type: "draft"; text: string }
   | { type: "sending"; utterance: string | null }
   | { type: "waiting" }
@@ -175,8 +177,12 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
 }
 
 function reduce(state: State, action: Action): State {
+  // Nothing brings back a session that is gone: a late answer changes nothing.
+  if (state.phase === "gone") return state;
   const { pending } = state;
   switch (action.type) {
+    case "gone":
+      return { ...START, phase: "gone" };
     case "loaded":
       return { ...withPage(state, action.reading.page), ...action.reading, phase: "ready" };
     case "loadFailed":
@@ -271,9 +277,6 @@ function refusal(problem: ApiProblem, first: boolean): Notice {
     return said(`로그인 서비스에 연결할 수 없습니다. 잠시 뒤에 ${again}`);
   }
   if (problem.status === 503) return said(`지금은 문진을 처리할 수 없습니다. 잠시 뒤에 ${again}`);
-  if (problem.type === "/problems/csrf") {
-    return said(`화면이 오래되었습니다. 페이지를 새로고침한 뒤 ${again}`);
-  }
   if (problem.status === 422) return said("보낼 수 없는 내용입니다. 고쳐서 다시 보내 주세요.");
   return said(first ? "문진을 시작하지 못했습니다. 다시 시도해 주세요." : "보내지 못했습니다. 다시 보내 주세요.");
 }
@@ -306,8 +309,8 @@ export function useConversation(sessionId: string, csrf: string) {
     try {
       const page = await api<QuestionnairePage>(`${path}/questionnaire`);
       if (current()) dispatch({ type: "page", page });
-    } catch {
-      if (current()) dispatch({ type: "formStale" });
+    } catch (error) {
+      if (current()) dispatch({ type: isNotFound(error) ? "gone" : "formStale" });
     }
   }, [path]);
 
@@ -321,8 +324,9 @@ export function useConversation(sessionId: string, csrf: string) {
       try {
         const reading = await read(path);
         if (!signal.aborted) dispatch({ type: "synced", reading, sent });
-      } catch {
-        if (!signal.aborted) dispatch({ type: "unreachable", sent });
+      } catch (error) {
+        if (signal.aborted) return;
+        dispatch(isNotFound(error) ? { type: "gone" } : { type: "unreachable", sent });
       }
       busy.current = false;
     },
@@ -374,6 +378,10 @@ export function useConversation(sessionId: string, csrf: string) {
           await resync(null);
           return;
         }
+        if (isNotFound(error)) {
+          dispatch({ type: "gone" });
+          return;
+        }
         const wait = error.status === 429 ? error.retryAfter : undefined;
         dispatch({ type: "refused", notice: refusal(error, utterance === null), blocked: wait !== undefined });
         if (wait !== undefined) {
@@ -396,8 +404,8 @@ export function useConversation(sessionId: string, csrf: string) {
         // starts it, so StrictMode's second mount does not start it twice.
         if (reading.status === "active" && reading.turns.length === 0) void run(null, 0);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) dispatch({ type: "loadFailed" });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) dispatch({ type: isNotFound(error) ? "gone" : "loadFailed" });
       });
     return () => {
       controller.abort();

@@ -101,6 +101,8 @@ export function fakeServer(
     refuse: null as Refusal | null,
     /** While true every GET of the session fails. */
     down: false,
+    /** While true the session is no longer there: every request for it is a 404. */
+    deleted: false,
     gets: [] as string[],
     created: 0,
     fetch: vi.fn(async (url: string, init: RequestInit = {}): Promise<Response> => {
@@ -110,6 +112,7 @@ export function fakeServer(
           return json({ id: "s2" }, 201);
         }
         if (url !== `${BASE}/turns`) return problem({ status: 404, type: "about:blank" });
+        if (server.deleted) return problem({ status: 404, type: "/problems/session-not-found" });
         const sent = JSON.parse(init.body as string) as { utterance: string | null; after_seq?: number };
         const refusal = server.refuse;
         if (refusal !== null) {
@@ -128,6 +131,7 @@ export function fakeServer(
       }
       server.gets.push(url);
       if (server.down) throw new TypeError("network");
+      if (server.deleted) return problem({ status: 404, type: "/problems/session-not-found" });
       if (url === `${BASE}/messages`) return json(structuredClone(server.messages));
       if (url === `${BASE}/questionnaire`) return json({ ...server.page, status: server.status });
       if (url === BASE) return json({ id: SESSION, status: server.status });
