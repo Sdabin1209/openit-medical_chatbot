@@ -28,6 +28,10 @@ client_max_body_size 64k;
 client_body_buffer_size 64k;
 proxy_max_temp_file_size 0;
 
+# Before the first map (the limits file has one): the framed pages' paths in a map below
+# are longer than the default bucket (64) holds.
+map_hash_bucket_size 128;
+
 # Limits by client address (Q92): `on` or `off` sets the key they count by, and any other
 # value names no file, so nginx does not start. An empty key is not counted.
 include /etc/nginx/openit/limits-${OPENIT_ADDRESS_LIMITS}.conf;
@@ -56,6 +60,27 @@ map $upstream_status $openit_missing_policy {
 map $upstream_http_content_security_policy $openit_policy {
     "" $openit_missing_policy;
     default "";
+}
+
+# The pages Keycloak's consoles load in a frame, which Keycloak sends without
+# `frame-ancestors` (ASVS 3.4.6), also with the trailing slash Keycloak takes: auth.conf
+# adds this as a second policy, so only the same origin (the consoles) may frame them.
+# Exact paths of the two realms there are, not a regex map (see the top of this file).
+# A map, unlike `set`, has its value also for a request nginx refuses before reading it.
+map $uri $openit_framed_policy {
+    default "";
+    /realms/openit/protocol/openid-connect/login-status-iframe.html "frame-ancestors 'self'";
+    /realms/openit/protocol/openid-connect/login-status-iframe.html/ "frame-ancestors 'self'";
+    /realms/openit/protocol/openid-connect/3p-cookies/step1.html "frame-ancestors 'self'";
+    /realms/openit/protocol/openid-connect/3p-cookies/step1.html/ "frame-ancestors 'self'";
+    /realms/openit/protocol/openid-connect/3p-cookies/step2.html "frame-ancestors 'self'";
+    /realms/openit/protocol/openid-connect/3p-cookies/step2.html/ "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/login-status-iframe.html "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/login-status-iframe.html/ "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/3p-cookies/step1.html "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/3p-cookies/step1.html/ "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/3p-cookies/step2.html "frame-ancestors 'self'";
+    /realms/master/protocol/openid-connect/3p-cookies/step2.html/ "frame-ancestors 'self'";
 }
 # Kept by the servers that add a header of their own.
 add_header_inherit merge;

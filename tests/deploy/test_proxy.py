@@ -888,6 +888,49 @@ def test_the_proxy_keeps_no_access_log(running: Bundle, proxy: Proxy) -> None:
     assert marker not in logs and "GET /" not in logs, logs[-3000:]
 
 
+_BROKEN_REQUESTS: Final = (
+    # A request line nginx cannot read.
+    b"G@T /{marker} HTTP/1.1\r\nHost: {host}\r\n\r\n",
+    # A request line longer than nginx's buffers (414).
+    b"GET /{marker}" + b"a" * 9000 + b" HTTP/1.1\r\nHost: {host}\r\n\r\n",
+    # A header longer than nginx's buffers (400).
+    b"GET /{marker} HTTP/1.1\r\nHost: {host}\r\nX-Big: " + b"b" * 9000 + b"\r\n\r\n",
+    # A Host that is no name.
+    b"GET /{marker} HTTP/1.1\r\nHost: bad/host\r\n\r\n",
+)
+
+
+@pytest.mark.parametrize("port", [443, 8443])
+def test_a_request_nginx_cannot_read_leaves_nothing_in_the_log(
+    running: Bundle, proxy: Proxy, port: int
+) -> None:
+    """Requirements §9: refused before any of the server's own directives ran, a request
+    must not have nginx log a line naming the client (an unset variable would)."""
+    before = set(running.logs(["proxy"], tail=5000).splitlines())
+    marker = f"openit-marker-{uuid4().hex}"
+    statuses = []
+    for template in _BROKEN_REQUESTS:
+        request = template.replace(b"{marker}", marker.encode()).replace(
+            b"{host}", AUTH_DOMAIN.encode()
+        )
+        with (
+            socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
+            proxy.context().wrap_socket(plain, server_hostname=AUTH_DOMAIN) as secured,
+        ):
+            secured.sendall(request)
+            statuses.append(secured.recv(64).split(b"\r\n")[0])
+    assert statuses == [
+        b"HTTP/1.1 400 Bad Request",
+        b"HTTP/1.1 414 Request-URI Too Large",
+        b"HTTP/1.1 400 Bad Request",
+        b"HTTP/1.1 400 Bad Request",
+    ]
+
+    new = [line for line in running.logs(["proxy"], tail=5000).splitlines() if line not in before]
+    assert not [line for line in new if "client:" in line or marker in line], new
+    assert "uninitialized" not in "\n".join(new), new
+
+
 # --- The consoles in a browser -------------------------------------------------------------
 
 _BROWSER_TIMEOUT_MS: Final = 30_000

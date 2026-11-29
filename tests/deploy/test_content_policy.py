@@ -428,6 +428,39 @@ def test_the_framed_pages_may_be_framed_by_their_own_origin_only(
     assert answer.all("X-Frame-Options") == []
 
 
+# Other spellings of a framed page's path. nginx sends Keycloak the normalized path, and
+# Keycloak serves the page with a trailing slash too (measured on 26.8.2).
+_SERVED_SPELLINGS: Final = ("/", "//", "%2F", "/./", "/%2e/")
+_OTHER_SPELLINGS: Final = ("/x", "/init", "X")
+
+
+@pytest.mark.parametrize("page", FRAMED_PAGES)
+@pytest.mark.parametrize(("port", "realm"), [(443, "openit"), (8443, "master")])
+def test_every_spelling_of_a_framed_page_carries_the_policy(
+    proxy: Proxy, port: int, realm: str, page: str
+) -> None:
+    """A spelling Keycloak serves as the page gets the proxy's policy as well; the others
+    are not the page."""
+    base = f"/realms/{realm}/protocol/openid-connect/"
+    for spelling in _SERVED_SPELLINGS:
+        answer = proxy.raw("GET", AUTH_DOMAIN, base + page + spelling, port=port)
+        assert answer.status == 200, (spelling, answer.status)
+        assert answer.all("Content-Security-Policy") == [FRAMED_POLICY, FRAMED_ANCESTORS], spelling
+    for spelling in (
+        *(page + other for other in _OTHER_SPELLINGS),
+        page.upper(),
+        page.replace(".html", ".HTML"),
+    ):
+        answer = proxy.raw("GET", AUTH_DOMAIN, base + spelling, port=port)
+        html = any("text/html" in value for value in answer.all("Content-Type"))
+        policies = answer.all("Content-Security-Policy")
+        assert not (answer.status == 200 and html) or FRAMED_ANCESTORS in policies, (
+            spelling,
+            answer.status,
+            policies,
+        )
+
+
 async def _master_admin(watch: Watch, operator: Operator) -> None:
     """The master login, the admin console's screens for both realms and logging out."""
     page = watch.page
