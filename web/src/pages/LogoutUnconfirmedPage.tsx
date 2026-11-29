@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { endLogin } from "../logout";
+import { endLogin, isStaleToken } from "../logout";
 import { replaceLocation } from "../navigate";
 import { PageTitle } from "../PageTitle";
 
@@ -14,14 +14,18 @@ interface Props {
 export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
   const [trying, setTrying] = useState(false);
   const [failedAgain, setFailedAgain] = useState(false);
+  /** A retry may be the first to learn that the token no longer matches. */
+  const [learnt, setLearnt] = useState(false);
+  const reload = stale || learnt;
 
   async function again() {
     setTrying(true);
     setFailedAgain(false);
     try {
       await endLogin(csrf);
-    } catch {
-      setFailedAgain(true);
+    } catch (error) {
+      if (isStaleToken(error)) setLearnt(true);
+      else setFailedAgain(true);
     }
     setTrying(false);
   }
@@ -32,12 +36,12 @@ export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
       <h1>로그아웃을 확인하지 못했습니다</h1>
       <p role="alert">
         화면의 내용은 지웠습니다. 다만 서버에서 로그아웃되었는지 확인하지 못했습니다.{" "}
-        {stale
+        {reload
           ? "화면이 오래되었습니다. 새로고침한 뒤 다시 로그아웃해 주세요."
           : "연결을 확인한 뒤 다시 로그아웃해 주세요."}
       </p>
       <p role="status">{failedAgain ? "아직 로그아웃하지 못했습니다. 잠시 뒤에 다시 시도해 주세요." : ""}</p>
-      {stale ? (
+      {reload ? (
         <button type="button" className="button" onClick={() => replaceLocation("/")}>
           새로고침
         </button>

@@ -148,6 +148,28 @@ describe("a logout that could not be confirmed", () => {
     for (const [, init] of logouts) expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe("tok");
   });
 
+  it("asks for a reload when a retry finds the token stale", async () => {
+    let answer = () => Promise.resolve(new Response(null, { status: 500 }));
+    renderGated(() => answer());
+    await leave();
+    await unconfirmed();
+    answer = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ type: "/problems/csrf" }), {
+          status: 403,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
+    await userEvent.click(screen.getByRole("button", { name: "다시 로그아웃" }));
+    const reload = await screen.findByRole("button", { name: "새로고침" });
+    expect(screen.queryByRole("button", { name: "다시 로그아웃" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("화면이 오래되었습니다");
+    expect(screen.queryByText(/아직 로그아웃하지 못했습니다/)).not.toBeInTheDocument();
+    expect(reload).toHaveFocus();
+    await userEvent.click(reload);
+    expect(replaceLocation).toHaveBeenCalledWith("/");
+  });
+
   it("clears the screen when the token is stale too, and asks for a reload", async () => {
     renderGated(() =>
       Promise.resolve(
