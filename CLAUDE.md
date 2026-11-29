@@ -28,6 +28,7 @@ uv run openit-serve                             # run the app
 uv run openit-admin errors list                 # operator commands on the server
 uv run openit-admin db upgrade                  # apply migrations
 uv run openit-admin keys revoke --owner <id>    # delete all of one patient's API keys (Q86)
+uv run openit-admin keys sweep [--delete]       # list (or delete) key clients the database has no row for (Q93)
 uv run pytest -q -m integration tests/deploy/test_keycloak_realm.py  # Keycloak container test; OPENIT_TEST_KEYCLOAK_IMAGE overrides the image
 uv run pytest -q -m integration tests/browser/<file>  # browser tests (browsers in Docker); OPENIT_TEST_PLAYWRIGHT_IMAGE overrides the image
 
