@@ -156,10 +156,11 @@ class Operator:
 
     client: httpx.Client
     secret: str
+    master: str = MASTER
 
     def token(self) -> str:
         response = self.client.post(
-            f"{MASTER}/realms/master/protocol/openid-connect/token",
+            f"{self.master}/realms/master/protocol/openid-connect/token",
             data={"grant_type": "client_credentials"},
             auth=(CONFIG_CLIENT_ID, self.secret),
         )
@@ -171,7 +172,7 @@ class Operator:
         """`path` under `/admin/realms/`; raises when Keycloak refuses."""
         response = self.client.request(
             method,
-            f"{MASTER}/admin/realms/{path}",
+            f"{self.master}/admin/realms/{path}",
             json=json,
             headers={"Authorization": f"Bearer {self.token()}"},
         )
@@ -237,14 +238,17 @@ def follow(client: httpx.Client, response: httpx.Response, stop_at: str) -> http
     return response
 
 
-def web_login(client: httpx.Client, username: str, password: str = PASSWORD) -> None:
-    """The app's web login, through Keycloak's form, leaving the session cookie."""
-    start = client.get(f"{APP}/auth/login")
+def web_login(
+    client: httpx.Client, username: str, password: str = PASSWORD, app: str = APP
+) -> None:
+    """The app's web login, through Keycloak's form, leaving the session cookie. `app` is
+    the base URL of the install (the deploy tests' own by default)."""
+    start = client.get(f"{app}/auth/login")
     assert start.status_code == 302, start.text
     page = client.get(start.headers["location"])
     assert page.status_code == 200, page.text
     sent = submit(client, page, "kc-form-login", {"username": username, "password": password})
-    landed = follow(client, sent, f"{APP}/auth/callback")
+    landed = follow(client, sent, f"{app}/auth/callback")
     assert landed.is_redirect, landed.text
     done = client.get(landed.headers["location"])
     assert done.status_code == 303, done.text
