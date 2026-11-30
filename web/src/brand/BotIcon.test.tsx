@@ -44,6 +44,13 @@ describe("favicon", () => {
     expect(indexHtml).toMatch(/<link rel="icon" type="image\/svg\+xml" href="\/src\/assets\/brand\/favicon\.svg" \/>/);
   });
 
+  // A browser draws nothing for an SVG file that is not well-formed XML (for one, "--" inside a comment).
+  it("is well-formed XML, so a browser can draw it", () => {
+    const doc = new DOMParser().parseFromString(favicon, "image/svg+xml");
+    expect(doc.getElementsByTagName("parsererror")).toHaveLength(0);
+    expect(doc.documentElement.localName).toBe("svg");
+  });
+
   // A file the browser fetches on its own cannot read the CSS variables: it repeats their values.
   it("draws in the accent colours of the tokens", () => {
     const colours = new Set([...favicon.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0].toLowerCase()));

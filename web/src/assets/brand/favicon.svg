@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 38 38">
-  <!-- BotIcon.tsx drawn in --color-accent and --color-accent-text (tokens.css): a favicon cannot read CSS. -->
+  <!-- BotIcon.tsx drawn in the accent and accent-text colour tokens (tokens.css): a favicon cannot read CSS. XML forbids a double hyphen inside a comment. -->
   <circle cx="12" cy="12" r="19" fill="#002878"/>
   <g fill="#ffffff">
     <circle cx="12" cy="2.2" r="1.2"/>
