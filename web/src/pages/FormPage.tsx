@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import { api, isNotFound } from "../api/client";
 import type { QuestionnairePage } from "../api/types";
 import { SessionGone } from "../chat/SessionGone";
-import { SessionStrip } from "../chat/SessionStrip";
+import { SessionStrip } from "../session/SessionStrip";
 import { PageTitle } from "../PageTitle";
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
 import { REVISIT_LINK_TEXT } from "../sessionStatus";

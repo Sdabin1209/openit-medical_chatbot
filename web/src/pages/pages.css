@@ -63,6 +63,7 @@
     font-size: var(--font-size-start-button-narrow);
   }
 }
+
 .rows {
   display: grid;
   gap: var(--space-3);

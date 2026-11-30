@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import brandCss from "../brand/brand.css?raw";
-import stripCss from "../chat/sessionStrip.css?raw";
+import stripCss from "../session/sessionStrip.css?raw";
 import baseCss from "../styles/base.css?raw";
 import pagesCss from "./pages.css?raw";
 

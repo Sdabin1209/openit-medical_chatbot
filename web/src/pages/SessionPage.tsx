@@ -4,7 +4,7 @@ import { useSession } from "../auth";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FormPanel } from "../chat/FormPanel";
 import { SessionGone } from "../chat/SessionGone";
-import { SessionStrip } from "../chat/SessionStrip";
+import { SessionStrip } from "../session/SessionStrip";
 import { SessionTabs } from "../chat/SessionTabs";
 import { useConversation } from "../chat/useConversation";
 import { PageTitle } from "../PageTitle";

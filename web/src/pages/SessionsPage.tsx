@@ -5,7 +5,7 @@ import type { SessionSummary } from "../api/types";
 import { useSession } from "../auth";
 import { BotIcon } from "../brand/BotIcon";
 import { NewSessionButton } from "../chat/NewSessionButton";
-import { SessionStrip } from "../chat/SessionStrip";
+import { SessionStrip } from "../session/SessionStrip";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { PageTitle } from "../PageTitle";
 import { CONVERSATION_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
