@@ -43,6 +43,7 @@ deploy/restore.sh <round> [--yes]                    # restore both databases fr
 deploy/release-check.sh <empty dir>                  # SBOMs and the HIGH/CRITICAL gate (Trivy); accepted findings go in deploy/trivyignore.yaml
 
 npm --prefix web ci                             # web app (React) dependencies, from the lockfile only
+npm --prefix web run dev:mock                   # every screen on a fake API (MSW), no server; see web/README.md
 npm --prefix web test                           # component tests (Vitest)
 npm --prefix web run lint && npm --prefix web run typecheck
 npm --prefix web run build                      # writes web/dist
