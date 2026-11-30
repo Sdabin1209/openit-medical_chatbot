@@ -2,6 +2,7 @@ from typing import TypedDict
 
 import pytest
 
+from openit.domain.progress import first_open_item
 from openit.domain.turn.apply_values import ApplyValuesIn, apply_values, apply_values_node
 from openit.domain.types import Action, AOutput, SessionState
 from tests.domain.turn.fakes import a_output, a_value, load_mini, make_ports, make_session, run_node
@@ -68,6 +69,7 @@ def test_hold_on_a_branch_answer_hides_the_branch_and_keeps_its_values() -> None
     assert new.saved == {"Q4_1.years": 10}
     assert new.blank_reasons == {"Q4.answer": "UNCERTAIN"}
     assert "Q4" in new.closed
+    assert first_open_item(new, MINI) != "Q4_1"
 
 
 def test_saved_value_clears_blank_reason() -> None:
