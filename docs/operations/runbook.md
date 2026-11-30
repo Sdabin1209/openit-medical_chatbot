@@ -264,7 +264,18 @@ Trivy 하나(고정 판, `docs/research/compose-bundle.md` §2)가 `uv.lock`, `w
 2. **받아들인다.** 이 설치에서 닿지 않거나 아직 고친 이미지가 없으면, 출시하는 사람이 `deploy/trivyignore.yaml`에 항목을 적고 커밋한다. 형식은 그 파일의 머리말에 있다.
    - `statement`: 받아들이는 이유, 누가, 언제. 실제 문장으로 쓴다. 점검은 빈 값과 여러 줄 값을 거절하지만, `null`이나 `~`, 공백만 있는 값은 거절하지 못한다.
    - `expired_at`: 처음 발견한 날부터 CRITICAL은 15일, HIGH는 30일 안. 그날(UTC 00:00)부터 Trivy가 그 항목을 쓰지 않고, 점검은 코드 5로 실패한다. 고치거나 다시 정할 때까지 그렇다.
+   - 기한이 지난 항목을 다시 받아들이는 것은 새 판정이다. `statement`를 새로 쓴다: 새 이유, 고칠 때까지 위험을 줄이는 방법, 누가 언제 정했는지. `expired_at`은 다시 정한 날부터 같은 한도(CRITICAL 15일, HIGH 30일) 안으로 둔다. 날짜만 늦추지 않는다(7단계 3부의 판단, 사용자 결정 아님).
+   - 고친 판으로 바꿔 그 취약점이 더 나오지 않으면 그 항목을 지운다. 남겨 두면, `paths`나 `purls`로 좁히지 않은 항목은 같은 ID가 다른 대상에서 새로 나와도 받아들인다.
 3. **출시하지 않는다.** 위 둘이 안 되면.
+
+**항목의 뼈대.** `<name>.fixable.txt`에서 받아들일 항목의 뼈대를 만든다. ID마다 항목 하나를 쓰고, 그 ID의 줄(심각도, 패키지, 판, 고친 판, 파일)을 그 위에 주석으로 남긴다. `statement`와 `expired_at`은 비어 있어서, 출시하는 사람이 채우기 전에는 점검이 그 파일을 거절한다(코드 4). 출력을 `deploy/trivyignore.yaml`의 `vulnerabilities:` 아래(`[]` 대신)에 붙이고, 받아들이지 않을 항목은 지우고, 남은 항목을 채운다. 좁히려면 주석의 파일을 `paths`로 적는다.
+
+```
+f=<output dir>/<name>.fixable.txt
+awk 'NR == FNR { c[$2] = c[$2] "  # " $0 "\n"; next } !seen[$2]++ { printf "%s  - id: %s\n    statement: \"\"\n    expired_at:\n", c[$2], $2 }' "$f" "$f"
+```
+
+이 명령은 `tests/deploy/test_release_check.py`가 가짜 Trivy의 출력으로 돌려 본다. 채우지 않은 뼈대는 점검이 거절하고, 채운 항목은 받아들인다.
 
 | 심각도 | 고칠 기한(처음 발견한 날부터) | 점검 |
 |---|---|---|
@@ -539,7 +550,7 @@ docker compose logs app | grep cleanup:
 - 두 번째 realm 적용에서 client secret이 바뀌는 것.
 - 복원 중 Ctrl-C. `COMPOSE_PROFILES`, `DOCKER_HOST`, `DOCKER_CONTEXT`가 있을 때의 복원.
 - 출시 점검 항목의 기한 날 경계, Trivy 이미지의 cosign 서명.
-- 한 달에 한 번 이상의 정기 점검(3.1절)을 실제로 돌리는 것.
+- 한 달에 한 번 이상의 정기 점검(3.1절)을 실제로 돌리는 것, 기한이 지난 항목을 다시 정하는 것(3.1절).
 - 두 사람이 동시에 실행한 `first-admin.sh`.
 
 요청과 화면:

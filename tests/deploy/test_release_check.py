@@ -565,6 +565,50 @@ def test_an_ignore_file_out_of_shape_is_refused_before_anything(
     assert not out.exists()
 
 
+RUNBOOK: Final = ROOT / "docs" / "operations" / "runbook.md"
+
+
+def _skeleton_command() -> str:
+    """The runbook's one-liner that turns `<name>.fixable.txt` ($f) into ignore entries."""
+    lines = RUNBOOK.read_text(encoding="utf-8").splitlines()
+    (command,) = [line for line in lines if line.startswith("awk ") and "statement" in line]
+    return command
+
+
+def test_the_runbooks_skeleton_is_refused_until_filled_in_and_then_accepts(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "first"
+    first.mkdir()
+    run = _run(first, str(first / "out"), fake={"FAKE_FIXABLE": "nginx"})
+    assert run.returncode == EXIT_FOUND, run.output
+    nginx = next(target for kind, target in _list() if "nginx" in target)
+    fixable = first / "out" / f"{_name('image', nginx)}.fixable.txt"
+    made = subprocess.run(
+        ["bash", "-c", f'f="$1"\n{_skeleton_command()}', "bash", str(fixable)],
+        capture_output=True, text=True, timeout=30, check=True,
+    )  # fmt: skip
+    skeleton = made.stdout
+    assert re.findall(r"^  - id: (\S+)$", skeleton, re.M) == ["CVE-0000-0001", "CVE-0000-0002"]
+    for line in fixable.read_text().splitlines():
+        assert f"  # {line}\n" in skeleton
+
+    unfilled = tmp_path / "unfilled"
+    unfilled.mkdir()
+    script = _repository(unfilled, "vulnerabilities:\n" + skeleton)
+    run = _run(unfilled, str(unfilled / "out"), fake={"FAKE_FIXABLE": "nginx"}, script=script)
+    assert run.returncode == EXIT_IGNORES_REFUSED, run.output
+
+    filled = tmp_path / "filled"
+    filled.mkdir()
+    entries = skeleton.replace('    statement: ""\n', _STATEMENT).replace(
+        "    expired_at:\n", "    expired_at: 2999-12-31\n"
+    )
+    script = _repository(filled, "vulnerabilities:\n" + entries)
+    run = _run(filled, str(filled / "out"), fake={"FAKE_FIXABLE": "nginx"}, script=script)
+    assert run.returncode == 0, run.output
+
+
 def test_a_missing_ignore_file_is_refused(tmp_path: Path) -> None:
     script = _repository(tmp_path, "")
     (script.parent / "trivyignore.yaml").unlink()

@@ -25,4 +25,11 @@
 #               fails (exit 5) until the finding is fixed or the entry is decided again.
 #   paths       optional: only the findings in these files, as Trivy reports them.
 #   purls       optional: only these packages.
+#
+# Accepting an expired entry again is a new decision, not a later date: write a new
+# statement with the new reason, what lessens the risk until the fix (the mitigation), and
+# who decided it and when, and a new expired_at within the same limits, counted from that
+# day. Remove an entry once its finding is fixed: an entry without paths or purls would
+# also accept the same ID found anywhere else. docs/operations/runbook.md (3.1) has a
+# command that turns <name>.fixable.txt into entries to fill in.
 vulnerabilities: []
