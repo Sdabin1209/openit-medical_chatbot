@@ -14,3 +14,5 @@ web/dist/
 # The install settings (deploy/openit.env.example) hold every secret.
 .env
 .env.*
+# This server's own compose changes (docs/operations/install.md, 11), never the repository's.
+compose.override.yaml

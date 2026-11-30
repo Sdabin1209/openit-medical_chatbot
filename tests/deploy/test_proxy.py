@@ -13,7 +13,7 @@ import socket
 import ssl
 import subprocess
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Final
@@ -30,17 +30,22 @@ from tests.deploy.proxy_support import (
     APP,
     AUTH,
     MASTER,
+    NGINX_PAGE,
+    PASSED,
     REALM_URL,
     Answer,
     Operator,
     Proxy,
+    Watch,
     account_token,
     browsers_on,
+    exchange,
     page_approve,
     page_open,
     page_open_user,
     page_sign_in,
     submit,
+    watching,
     web_login,
 )
 from tests.support.docker_probe import docker_unreachable
@@ -164,12 +169,7 @@ def test_a_host_of_no_server_gets_no_answer(proxy: Proxy) -> None:
     with pytest.raises(ConnectionError):
         proxy.raw("GET", "other.test", "/", port=80)
     # A good TLS name and then another `Host`.
-    with (
-        socket.create_connection(("127.0.0.1", proxy.ports[443]), timeout=10) as plain,
-        proxy.context().wrap_socket(plain, server_hostname=DOMAIN) as secured,
-    ):
-        secured.sendall(b"GET / HTTP/1.1\r\nHost: other.test\r\n\r\n")
-        assert secured.recv(1) == b""
+    assert exchange(proxy, DOMAIN, 443, b"GET / HTTP/1.1\r\nHost: other.test\r\n\r\n") == ([], True)
 
 
 # --- Headers -----------------------------------------------------------------------------
@@ -913,22 +913,335 @@ def test_a_request_nginx_cannot_read_leaves_nothing_in_the_log(
         request = template.replace(b"{marker}", marker.encode()).replace(
             b"{host}", AUTH_DOMAIN.encode()
         )
-        with (
-            socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
-            proxy.context().wrap_socket(plain, server_hostname=AUTH_DOMAIN) as secured,
-        ):
-            secured.sendall(request)
-            statuses.append(secured.recv(64).split(b"\r\n")[0])
-    assert statuses == [
-        b"HTTP/1.1 400 Bad Request",
-        b"HTTP/1.1 414 Request-URI Too Large",
-        b"HTTP/1.1 400 Bad Request",
-        b"HTTP/1.1 400 Bad Request",
-    ]
+        answers, closed = exchange(proxy, AUTH_DOMAIN, port, request)
+        statuses += [(answer.status, answer.from_proxy, closed) for answer in answers]
+    assert statuses == [(400, True, True), (414, True, True), (400, True, True), (400, True, True)]
 
     new = [line for line in running.logs(["proxy"], tail=5000).splitlines() if line not in before]
     assert not [line for line in new if "client:" in line or marker in line], new
     assert "uninitialized" not in "\n".join(new), new
+
+
+# --- Request smuggling (ASVS 4.2.1) --------------------------------------------------------
+
+# nginx is the only one that reads the client's framing: it takes the whole body first
+# (`proxy_request_buffering on`, forwarded.conf) and sends the service a request of its
+# own, HTTP/1.1 with a `Content-Length`, on a connection it keeps for later requests
+# (`keepalive` in each upstream). So what nginx cannot read must stop at nginx, and what
+# it reads must reach the service framed by nginx alone.
+
+# A request with a body that each host passes on.
+_POSTED: Final = {
+    DOMAIN: "/api/v1/sessions",
+    AUTH_DOMAIN: "/realms/openit/protocol/openid-connect/token",
+}
+_LISTENERS: Final = ((DOMAIN, 443), (AUTH_DOMAIN, 443), (AUTH_DOMAIN, 8443))
+
+
+def _request(
+    host: str, target: str, headers: Sequence[str], body: bytes, version: str = "1.1"
+) -> bytes:
+    lines = [f"POST {target} HTTP/{version}", f"Host: {host}", *headers, "Connection: close"]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode() + body
+
+
+def _inner(host: str, mark: str) -> bytes:
+    """A whole request, for a service to find in a body nginx did not read as nginx did."""
+    return f"GET {PASSED[host]}?m={mark} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode()
+
+
+def _chunk(data: bytes) -> bytes:
+    return f"{len(data):x}\r\n".encode() + data + b"\r\n0\r\n\r\n"
+
+
+def _length(body: bytes) -> str:
+    return f"Content-Length: {len(body)}"
+
+
+# Each refused request: its headers and body for a request `inner` hidden in it, and the
+# status. 400 for a framing nginx cannot read; 501 for a coding it does not know.
+_REFUSED: Final[dict[str, tuple[Callable[[bytes], tuple[list[str], bytes]], int]]] = {
+    # CL.TE: a service that takes the length would read the inner request as the next one.
+    "length then chunked": (
+        lambda inner: (
+            [_length(b"0\r\n\r\n" + inner), "Transfer-Encoding: chunked"],
+            b"0\r\n\r\n" + inner,
+        ),
+        400,
+    ),
+    # TE.CL: one that takes the length reads 4 bytes and then the rest as a request.
+    "chunked then length": (
+        lambda inner: (["Transfer-Encoding: chunked", "Content-Length: 4"], _chunk(inner)),
+        400,
+    ),
+    "two lengths": (lambda inner: (["Content-Length: 0", _length(inner)], inner), 400),
+    "the same length twice": (lambda inner: ([_length(inner), _length(inner)], inner), 400),
+    "a list of lengths": (
+        lambda inner: ([f"Content-Length: {len(inner)}, {len(inner)}"], inner),
+        400,
+    ),
+    "a signed length": (lambda inner: ([f"Content-Length: +{len(inner)}"], inner), 400),
+    "chunked twice": (
+        lambda inner: (["Transfer-Encoding: chunked"] * 2, _chunk(inner)),
+        400,
+    ),
+    "chunked behind identity": (
+        lambda inner: (["Transfer-Encoding: identity, chunked"], _chunk(inner)),
+        501,
+    ),
+    "identity behind chunked": (
+        lambda inner: (["Transfer-Encoding: chunked, identity"], _chunk(inner)),
+        501,
+    ),
+    "identity": (lambda inner: (["Transfer-Encoding: identity"], inner), 501),
+    "xchunked": (lambda inner: (["Transfer-Encoding: xchunked"], _chunk(inner)), 501),
+    "a tab before chunked": (lambda inner: (["Transfer-Encoding:\tchunked"], _chunk(inner)), 501),
+    "a space before the colon": (
+        lambda inner: (["Transfer-Encoding : chunked"], _chunk(inner)),
+        400,
+    ),
+    "chunked on a folded line": (
+        lambda inner: (["X-Folded: x", " Transfer-Encoding: chunked"], _chunk(inner)),
+        400,
+    ),
+    # Malformed chunk sizes and chunks.
+    "a size that is no number": (
+        lambda inner: (["Transfer-Encoding: chunked"], b"zz\r\n" + inner + b"\r\n0\r\n\r\n"),
+        400,
+    ),
+    "a negative size": (
+        lambda inner: (
+            ["Transfer-Encoding: chunked"],
+            f"-{len(inner):x}\r\n".encode() + inner + b"\r\n0\r\n\r\n",
+        ),
+        400,
+    ),
+    "a size with 0x": (
+        lambda inner: (
+            ["Transfer-Encoding: chunked"],
+            f"0x{len(inner):x}\r\n".encode() + inner + b"\r\n0\r\n\r\n",
+        ),
+        400,
+    ),
+    "a size past 64 bits": (
+        lambda inner: (
+            ["Transfer-Encoding: chunked"],
+            b"1" + b"0" * 16 + b"3\r\n" + inner + b"\r\n0\r\n\r\n",
+        ),
+        400,
+    ),
+    "a chunk longer than its size": (
+        lambda inner: (["Transfer-Encoding: chunked"], b"3\r\n" + inner + b"\r\n0\r\n\r\n"),
+        400,
+    ),
+    "lines ended by LF alone": (
+        lambda inner: (
+            ["Transfer-Encoding: chunked"],
+            f"{len(inner):x}\n".encode() + inner + b"\n0\n\n",
+        ),
+        400,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_REFUSED))
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_a_request_of_unclear_length_is_refused_by_the_proxy(
+    running: Bundle, proxy: Proxy, host: str, port: int, case: str
+) -> None:
+    """ASVS 4.2.1: conflicting `Content-Length` and `Transfer-Encoding`, two lengths, an
+    unknown or hidden coding and a malformed chunked body. nginx answers by itself, closes
+    the connection, and the service behind sees neither the request nor the one inside."""
+    build, status = _REFUSED[case]
+    with watching(running, proxy, host, port) as watch:
+        headers, body = build(_inner(host, f"{watch.marker}-inner"))
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        answers, closed = exchange(proxy, host, port, _request(host, target, headers, body))
+
+    assert [(a.status, a.from_proxy) for a in answers] == [(status, True)], answers
+    assert closed
+    assert f"{watch.marker}-outer" not in watch.sent, watch.sent
+    assert f"{watch.marker}-inner" not in watch.sent, watch.sent
+
+
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_transfer_encoding_in_an_http_1_0_request_is_refused(
+    running: Bundle, proxy: Proxy, host: str, port: int
+) -> None:
+    """HTTP/1.0 has no chunked coding: a service could take the length instead."""
+    with watching(running, proxy, host, port) as watch:
+        inner = _inner(host, f"{watch.marker}-inner")
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        headers = ["Transfer-Encoding: chunked"]
+        request = _request(host, target, headers, _chunk(inner), version="1.0")
+        answers, closed = exchange(proxy, host, port, request)
+
+    assert [(a.status, a.from_proxy) for a in answers] == [(400, True)], answers
+    assert closed
+    assert f"{watch.marker}-outer" not in watch.sent, watch.sent
+    assert f"{watch.marker}-inner" not in watch.sent, watch.sent
+
+
+# Chunked bodies nginx reads, as RFC 9112 has them or as nginx tolerates them: the
+# coding's header and the body; the decoded body is the inner request.
+_READ: Final[dict[str, Callable[[bytes], tuple[str, bytes]]]] = {
+    "chunked": lambda inner: ("chunked", _chunk(inner)),
+    "spaces around chunked": lambda inner: ("  chunked  ", _chunk(inner)),
+    "chunked in capitals": lambda inner: ("CHUNKED", _chunk(inner)),
+    "a chunk extension": lambda inner: (
+        "chunked",
+        f"{len(inner):x};x=y\r\n".encode() + inner + b"\r\n0\r\n\r\n",
+    ),
+    # Not in RFC 9112's grammar, which allows whitespace before a ";" only.
+    "a space after the size": lambda inner: (
+        "chunked",
+        f"{len(inner):x} \r\n".encode() + inner + b"\r\n0\r\n\r\n",
+    ),
+    "a trailer field": lambda inner: (
+        "chunked",
+        _chunk(inner)[:-2] + b"Content-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n",
+    ),
+    "two chunks": lambda inner: (
+        "chunked",
+        f"{len(inner[:5]):x}\r\n".encode() + inner[:5] + b"\r\n" + _chunk(inner[5:]),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_READ))
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_a_chunked_body_reaches_the_service_with_nginxs_own_length(
+    running: Bundle, proxy: Proxy, host: str, port: int, case: str
+) -> None:
+    """The service gets HTTP/1.1 with a `Content-Length` of the decoded body, no
+    `Transfer-Encoding` and no trailer: a request inside the body stays body."""
+    with watching(running, proxy, host, port) as watch:
+        inner = _inner(host, f"{watch.marker}-inner")
+        coding, body = _READ[case](inner)
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        headers = [f"Transfer-Encoding: {coding}"]
+        answers, closed = exchange(proxy, host, port, _request(host, target, headers, body))
+
+    assert [a.from_proxy for a in answers] == [False], answers
+    assert closed
+    _assert_framed_by_nginx(watch, inner)
+
+
+def _assert_framed_by_nginx(watch: Watch, inner: bytes) -> None:
+    """The service got the outer request as HTTP/1.1 with one `Content-Length`, of the
+    decoded body, no `Transfer-Encoding`, and that body, `inner`; `inner` came once, so as
+    that body and not as a request of its own."""
+    line, forwarded, received = watch.request(f"{watch.marker}-outer")
+    assert line.endswith(" HTTP/1.1")
+    names = [header.split(":", 1)[0].lower() for header in forwarded]
+    assert names.count("content-length") == 1 and "transfer-encoding" not in names, forwarded
+    assert f"Content-Length: {len(inner)}" in forwarded
+    assert received == inner.decode()
+    assert watch.sent.count(f"{watch.marker}-inner") == 1, watch.sent
+
+
+@pytest.mark.parametrize("behind", [False, True], ids=["alone", "a-request-behind"])
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_a_chunked_body_sent_after_the_headers_reaches_the_service_whole(
+    running: Bundle, proxy: Proxy, host: str, port: int, behind: bool
+) -> None:
+    """The headers first, each chunk half a second later: nginx still waits for the last
+    chunk and sends the service its own length (`proxy_request_buffering on`,
+    forwarded.conf). Without it, nginx would start the request at once and pass the
+    client's chunks on as they came. A request behind the last chunk is the client's
+    next, and a TRACE is refused by nginx."""
+    with watching(running, proxy, host, port) as watch:
+        inner = _inner(host, f"{watch.marker}-inner")
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        head = _request(host, target, ["Transfer-Encoding: chunked"], b"")
+        last = _chunk(inner[5:])
+        if behind:
+            head = head.replace(b"Connection: close\r\n", b"")
+            second = f"TRACE /?m={watch.marker}-second HTTP/1.1\r\nHost: {host}\r\n"
+            last += second.encode() + b"Connection: close\r\n\r\n"
+        first = b"5\r\n" + inner[:5] + b"\r\n"
+        answers, closed = exchange(proxy, host, port, head, first, last)
+
+    assert [a.from_proxy for a in answers] == ([False, True] if behind else [False]), answers
+    assert [a.status for a in answers][1:] == ([405] if behind else [])
+    assert closed
+    _assert_framed_by_nginx(watch, inner)
+    assert f"{watch.marker}-second" not in watch.sent, watch.sent
+
+
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_what_follows_a_body_is_a_request_of_the_clients_own(
+    running: Bundle, proxy: Proxy, host: str, port: int
+) -> None:
+    """Bytes past `Content-Length` are the next request on the connection, which nginx
+    reads and judges as any other: here a TRACE, which it refuses by itself. The service
+    gets the declared body alone."""
+    with watching(running, proxy, host, port) as watch:
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        second = f"TRACE /?m={watch.marker}-second HTTP/1.1\r\nHost: {host}\r\n"
+        request = _request(host, target, ["Content-Length: 3"], b"abc")
+        request = request.replace(b"Connection: close\r\n", b"") + second.encode()
+        request += b"Connection: close\r\n\r\n"
+        answers, closed = exchange(proxy, host, port, request)
+
+    assert [a.from_proxy for a in answers] == [False, True], answers
+    assert answers[1].status == 405
+    assert closed
+    _, forwarded, received = watch.request(f"{watch.marker}-outer")
+    assert "Content-Length: 3" in forwarded and received == "abc", forwarded
+    assert f"{watch.marker}-second" not in watch.sent, watch.sent
+
+
+def _http_2_post(
+    proxy: Proxy, host: str, port: int, target: str, declared: int, body: bytes, output: Path
+) -> str:
+    """POST `body` over HTTP/2 with curl, declaring `declared` bytes; the HTTP version and
+    status, the answer's body in `output`. curl sends the length as given."""
+    curl = shutil.which("curl")
+    assert curl is not None, "curl is needed to speak HTTP/2 (ASVS 4.2.1 is not checked without)"
+    published = proxy.ports[port]
+    command = [curl, "--silent", "--http2", "--max-time", "30", "--cacert", str(proxy.certificate)]
+    command += ["--resolve", f"{host}:{published}:127.0.0.1", "--output", str(output)]
+    command += ["--write-out", "%{http_version} %{http_code}"]
+    command += ["--header", f"Content-Length: {declared}", "--data-binary", "@-"]
+    result = subprocess.run(
+        [*command, f"https://{host}:{published}{target}"],
+        input=body,
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    return result.stdout.decode()
+
+
+@pytest.mark.parametrize(("declared", "sent"), [(10, 3), (2, 6)])
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_an_http_2_body_of_another_length_than_declared_is_refused(
+    running: Bundle, proxy: Proxy, tmp_path: Path, host: str, port: int, declared: int, sent: int
+) -> None:
+    """ASVS 4.2.1 over HTTP/2: DATA frames that do not add up to `content-length`."""
+    with watching(running, proxy, host, port) as watch:
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        got = _http_2_post(proxy, host, port, target, declared, b"x" * sent, tmp_path / "body")
+
+    assert got == "2 400"
+    assert NGINX_PAGE in (tmp_path / "body").read_bytes()
+    assert f"{watch.marker}-outer" not in watch.sent, watch.sent
+
+
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_an_http_2_body_reaches_the_service_as_http_1_1_with_its_length(
+    running: Bundle, proxy: Proxy, tmp_path: Path, host: str, port: int
+) -> None:
+    """The control of the test above: the length as declared goes on."""
+    with watching(running, proxy, host, port) as watch:
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        got = _http_2_post(proxy, host, port, target, 3, b"abc", tmp_path / "body")
+
+    assert got.startswith("2 "), got
+    assert NGINX_PAGE not in (tmp_path / "body").read_bytes()
+    line, forwarded, received = watch.request(f"{watch.marker}-outer")
+    assert line.endswith(" HTTP/1.1") and "Content-Length: 3" in forwarded and received == "abc"
 
 
 # --- The consoles in a browser -------------------------------------------------------------

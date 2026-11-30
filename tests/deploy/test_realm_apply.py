@@ -1,5 +1,5 @@
 """Applying the realm with keycloak-config-cli, the only way the install applies it, and
-the master realm's address and content policy after it.
+the master realm's address, content policy, events and lockout after it.
 
 Keycloak runs as the bundle runs it (phase 7 part 2 design §7): `start`, no
 `--import-realm`, a public hostname behind a proxy, and one master-realm service account
@@ -11,6 +11,7 @@ then does is pinned by test_keycloak_realm.py.
 import json
 import re
 import secrets
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,30 @@ _DEFAULTS_WRITTEN_OUT = {
     "oauth2DevicePollingInterval": "5",
     "scimApiEnabled": "false",
 }
+# Every brute-force setting of a realm representation in Keycloak 26.8.2.
+_LOCKOUT_SETTINGS = (
+    "bruteForceProtected",
+    "permanentLockout",
+    "maxTemporaryLockouts",
+    "bruteForceStrategy",
+    "failureFactor",
+    "waitIncrementSeconds",
+    "quickLoginCheckMilliSeconds",
+    "minimumQuickLoginWaitSeconds",
+    "maxFailureWaitSeconds",
+    "maxDeltaTimeSeconds",
+)
+
+
+def _file_lockout() -> dict[str, Any]:
+    """The lockout the openit realm's file sets, which master gets too (Q94)."""
+    realm = json.loads(REALM_FILE.read_text(encoding="utf-8"))
+    lockout = {name: realm[name] for name in _LOCKOUT_SETTINGS if name in realm}
+    assert lockout["bruteForceProtected"] is True
+    assert lockout["permanentLockout"] is False
+    # The settings the file has set since phase 5 (ASVS appendix B).
+    assert set(lockout) >= set(_LOCKOUT_SETTINGS) - {"maxTemporaryLockouts"}
+    return lockout
 
 
 def _as_sets(client: dict[str, Any]) -> dict[str, Any]:
@@ -180,7 +205,7 @@ def test_the_realm_needs_no_keycloak_import(keycloak: BundleKeycloak) -> None:
     assert {r["realm"] for r in admin.get_realms()} == {"master", REALM}
 
 
-def test_the_master_realm_gets_its_address_content_policy_and_events_and_nothing_else(
+def test_the_master_realm_gets_its_address_content_policy_events_lockout_and_nothing_else(
     installed: tuple[BundleKeycloak, dict[str, Any]],
 ) -> None:
     keycloak, before = installed
@@ -195,7 +220,9 @@ def test_the_master_realm_gets_its_address_content_policy_and_events_and_nothing
     # Keycloak's own master realm stores no events and logs them (requirements §9).
     assert before["realm"]["eventsEnabled"] is False
     assert before["realm"]["eventsListeners"] == ["jboss-logging"]
-    assert after["realm"] == before["realm"] | {
+    # Nor does it lock anyone out.
+    assert before["realm"]["bruteForceProtected"] is False
+    assert after["realm"] == before["realm"] | _file_lockout() | {
         "browserSecurityHeaders": headers | {"contentSecurityPolicy": SCREEN_POLICY},
         "eventsEnabled": True,
         "eventsExpiration": 180 * 24 * 60 * 60,
@@ -209,6 +236,75 @@ def test_the_master_realm_gets_its_address_content_policy_and_events_and_nothing
     again = _master_state(keycloak.admin("master"))
     for part in after:
         assert again[part] == after[part], part
+
+
+def _master_password_grant(keycloak: BundleKeycloak, username: str, password: str) -> None:
+    """A password grant on master's admin-cli, which has it on as Keycloak makes it.
+    Raises httpx.HTTPStatusError when Keycloak refuses."""
+    keycloak.token(
+        "master",
+        {
+            "grant_type": "password",
+            "client_id": "admin-cli",
+            "username": username,
+            "password": password,
+        },
+    )
+
+
+def test_a_master_user_is_locked_out_after_the_failures_the_file_allows(
+    keycloak: BundleKeycloak,
+) -> None:
+    """Q94, phase 7 part 2 final review M3: master has no human user by default, but one
+    made for a repair (`kc.sh bootstrap-admin user`) must not be open to guessing. A
+    throwaway one, made and removed through the service account."""
+    failures = _file_lockout()["failureFactor"]
+    # Failures closer together than this lock at once, for another reason.
+    spacing = _file_lockout()["quickLoginCheckMilliSeconds"] / 1000 + 0.5
+    admin = keycloak.admin("master")
+    username = f"repair-{uuid4().hex[:8]}"
+    user_id = admin.create_user(
+        {
+            "username": username,
+            "enabled": True,
+            "credentials": [{"type": "password", "value": PASSWORD, "temporary": False}],
+        }
+    )
+    status = f"admin/realms/master/attack-detection/brute-force/users/{user_id}"
+
+    def locked() -> bool:
+        found = admin.connection.raw_get(status)
+        assert found.status_code == 200, found.text
+        return bool(found.json()["disabled"])
+
+    try:
+        _master_password_grant(keycloak, username, PASSWORD)
+        for tried in range(1, failures + 1):
+            time.sleep(spacing)
+            with pytest.raises(httpx.HTTPStatusError):
+                _master_password_grant(keycloak, username, "a wrong passphrase " + str(tried))
+            assert locked() is (tried == failures), tried
+
+        # Locked: the right password is refused too.
+        with pytest.raises(httpx.HTTPStatusError):
+            _master_password_grant(keycloak, username, PASSWORD)
+    finally:
+        admin.delete_user(user_id)
+    assert username not in {u["username"] for u in admin.get_users()}
+
+
+def test_an_update_puts_master_lockout_back(keycloak: BundleKeycloak) -> None:
+    """The lockout is set on every install and update, as the file's values are on the
+    openit realm, over what was changed by hand."""
+    admin = keycloak.admin("master")
+    admin.update_realm(
+        "master", {"bruteForceProtected": False, "failureFactor": 30, "permanentLockout": True}
+    )
+
+    keycloak.apply()
+
+    realm = keycloak.admin("master").get_realm("master")
+    assert {name: realm[name] for name in _file_lockout()} == _file_lockout()
 
 
 def _failed_password_login(keycloak: BundleKeycloak, realm: str, client_id: str) -> str:

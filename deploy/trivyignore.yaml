@@ -1,0 +1,35 @@
+# Accepted findings of the release check (deploy/release-check.sh), in Trivy's YAML ignore
+# file format. Only the check's gate reads it: the whole report and the SBOM of each target
+# still list every finding, and each target's line counts what an entry accepted.
+#
+# An entry accepts a fixable HIGH or CRITICAL vulnerability that is not fixed yet. Accepting
+# one is a decision made at release time and recorded here by whoever releases; this file
+# starts with none.
+#
+# Write each entry under `vulnerabilities:` (in place of `[]`) in exactly this shape: two
+# spaces before `- id:`, four before each key, one key per line. The check refuses
+# anything else, and refuses an entry without `statement` or `expired_at`.
+#
+#   - id: CVE-2026-0000000
+#     statement: "<why it is accepted: not reachable here, no fixed image yet, ...>; accepted by <name> on <YYYY-MM-DD>"
+#     expired_at: YYYY-MM-DD
+#     paths:
+#       - "usr/local/bin/gosu"
+#     purls:
+#       - "pkg:deb/debian/zstd"
+#
+#   statement   the reason, and who accepted it and when. Required.
+#   expired_at  the remediation deadline, counted from the day the check first found the
+#               finding: at most 15 days for CRITICAL, 30 days for HIGH. Required. From
+#               that day (00:00 UTC) Trivy no longer applies the entry, and the check
+#               fails (exit 5) until the finding is fixed or the entry is decided again.
+#   paths       optional: only the findings in these files, as Trivy reports them.
+#   purls       optional: only these packages.
+#
+# Accepting an expired entry again is a new decision, not a later date: write a new
+# statement with the new reason, what lessens the risk until the fix (the mitigation), and
+# who decided it and when, and a new expired_at within the same limits, counted from that
+# day. Remove an entry once its finding is fixed: an entry without paths or purls would
+# also accept the same ID found anywhere else. docs/operations/runbook.md (3.1) has a
+# command that turns <name>.fixable.txt into entries to fill in.
+vulnerabilities: []

@@ -44,6 +44,8 @@ SECRETS_OF = {
         "OPENIT_APP_DB_PASSWORD",
         "OPENIT_KEYCLOAK_DB_PASSWORD",
     },
+    # pg_dump's PGPASSWORD.
+    "backup": {"OPENIT_POSTGRES_PASSWORD"},
     "db-upgrade": {"OPENIT_APP_DB_PASSWORD"},
     "keycloak": {"OPENIT_KEYCLOAK_DB_PASSWORD", "OPENIT_KEYCLOAK_CONFIG_SECRET"},
     "keycloak-config": {

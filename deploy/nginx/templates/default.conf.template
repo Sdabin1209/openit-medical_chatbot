@@ -101,13 +101,21 @@ map $request_method $openit_http_refuses {
     default 1;
 }
 
+# Connections to the services are kept for the next request (HTTP/1.1, forwarded.conf),
+# by these settings and not by the version's default (on since nginx 1.29.7): up to 16
+# idle ones per worker, the number of nginx's own example, plenty for one clinic's load.
+# The app's server (uvicorn) closes an idle connection after 5 s: nginx lets go first, so
+# it never sends a request on one being closed.
 upstream openit_app {
     zone openit_app 64k;
     server app:8000 resolve;
+    keepalive 16;
+    keepalive_timeout 4s;
 }
 upstream openit_keycloak {
     zone openit_keycloak 64k;
     server keycloak:8080 resolve;
+    keepalive 16;
 }
 
 # For the container's healthcheck only.
