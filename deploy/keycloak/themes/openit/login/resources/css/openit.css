@@ -1,0 +1,191 @@
+/* The openit realm's login pages in the web app's look (docs/superpowers/specs/
+   2026-11-30-login-theme-design.md): the app's top bar with the two logos and the title, a gray
+   ground, a white card, navy buttons and links, the app's fonts. Loaded after keycloak.v2's
+   styles.css (theme.properties); it changes PatternFly 5's variables and a few rules, never a
+   template. */
+
+/* Copies of web/src/styles/tokens.css, by the same names: tests/deploy/test_keycloak_theme.py
+   holds them equal, and no other colour is written in this file. */
+:root {
+  --color-text: #222222;
+  --color-text-muted: #595959;
+  --color-background: #ffffff;
+  --color-surface: #f2f2f2;
+  --color-line: #e5e7eb;
+  --color-border: #868c96;
+  --color-accent: #002878;
+  --color-accent-text: #ffffff;
+  --color-focus: #002878;
+
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2.5rem;
+
+  --font-body: "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --font-weight-strong: 700;
+  --font-size-small: 0.875rem;
+  --line-height-body: 1.6;
+
+  --radius: 0.5rem;
+  --radius-button-large: 0.875rem;
+  --radius-card: var(--radius-button-large);
+
+  --shell-bar-height: 4.5rem;
+  --brand-seal-size: 2.5rem;
+  --brand-seal-size-narrow: 2rem;
+  --brand-logo-height: 1.625rem;
+  --brand-logo-height-narrow: 1.3125rem;
+  --font-size-brand: 0.9375rem;
+}
+
+/* PatternFly's colours and fonts, from the copies above. A button or link keeps its colour on
+   hover, as in the app. */
+:root {
+  --pf-v5-global--primary-color--100: var(--color-accent);
+  --pf-v5-global--primary-color--200: var(--color-accent);
+  --pf-v5-global--active-color--100: var(--color-accent);
+  --pf-v5-global--link--Color: var(--color-accent);
+  --pf-v5-global--link--Color--hover: var(--color-accent);
+  --pf-v5-global--Color--100: var(--color-text);
+  --pf-v5-global--Color--200: var(--color-text-muted);
+  --pf-v5-global--BackgroundColor--100: var(--color-background);
+  /* Separators in the app's line colour; the edges of text boxes and of the button beside the
+     password, all round, in its control edge colour (3:1, WCAG 1.4.11), not PatternFly's pale
+     sides. */
+  --pf-v5-global--BorderColor--100: var(--color-line);
+  --pf-v5-global--BorderColor--200: var(--color-border);
+  --pf-v5-global--BorderColor--300: var(--color-border);
+  --pf-v5-global--FontFamily--text: var(--font-body);
+  --pf-v5-global--FontFamily--heading: var(--font-body);
+}
+
+/* The gray ground in place of Keycloak's picture. Korean lines break between words, as in the
+   app (base.css); only a word wider than its box breaks inside. */
+.login-pf body {
+  background: var(--color-surface);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* The page: the bar across the top, the card under it; nothing centred on the height. */
+.pf-v5-c-login {
+  align-items: flex-start;
+  padding-block: 0;
+}
+
+.pf-v5-c-login__container {
+  box-sizing: border-box;
+  max-width: none;
+  width: 100%;
+  padding-inline: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "header"
+    "main";
+}
+
+/* The top bar (the app's .shell-header and .shell-bar): white, a line under it. */
+#kc-header {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--shell-bar-height);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-background);
+}
+
+/* The brand (the app's .brand-bar): the seal, a line, the OpenIt logo, a line, the realm's
+   display name as the title. The logos are decoration, painted as backgrounds of a box before
+   the title, so a screen reader reads the title alone. The OpenIt logo is 220 x 63. */
+#kc-header-wrapper {
+  --brand-gap: var(--space-3);
+  --brand-seal: var(--brand-seal-size);
+  --brand-logo: var(--brand-logo-height);
+  --brand-logo-width: calc(var(--brand-logo) * 220 / 63);
+  display: flex;
+  align-items: center;
+  gap: var(--brand-gap);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text) !important;
+  font-size: var(--font-size-brand);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: normal;
+  line-height: var(--line-height-body);
+  text-align: start;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  content: "";
+  flex: none;
+  width: calc(var(--brand-seal) + 3 * var(--brand-gap) + var(--brand-logo-width) + 2px);
+  height: var(--brand-seal);
+  background:
+    url("../img/yonsei-seal.png") 0 50% / var(--brand-seal) var(--brand-seal) no-repeat,
+    linear-gradient(var(--color-line), var(--color-line))
+      calc(var(--brand-seal) + var(--brand-gap)) 50% / 1px var(--brand-logo) no-repeat,
+    url("../img/openit-logo.png")
+      calc(var(--brand-seal) + 2 * var(--brand-gap) + 1px) 50% / auto var(--brand-logo) no-repeat,
+    linear-gradient(var(--color-line), var(--color-line)) 100% 50% / 1px var(--brand-logo)
+      no-repeat;
+}
+
+/* The card (the app's .signed-out-card): white, a thin line, round corners, no shadow, no
+   coloured line on top. */
+.pf-v5-c-login__main {
+  box-sizing: border-box;
+  justify-self: center;
+  width: min(34rem, 100% - 2 * var(--space-3));
+  margin-block-end: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-background);
+  box-shadow: none;
+}
+
+.pf-v5-c-login__main-header {
+  border-top: 0;
+}
+
+/* Buttons as round as the app's; words on the accent in its text colour. */
+.pf-v5-c-button {
+  --pf-v5-c-button--BorderRadius: var(--radius);
+  --pf-v5-c-button--after--BorderRadius: var(--radius);
+  --pf-v5-c-button--m-primary--Color: var(--color-accent-text);
+  --pf-v5-c-button--m-primary--hover--Color: var(--color-accent-text);
+  --pf-v5-c-button--m-primary--focus--Color: var(--color-accent-text);
+  --pf-v5-c-button--m-primary--active--Color: var(--color-accent-text);
+}
+
+/* Text boxes: on focus the ring alone marks them, 2px off as in the app, without also turning
+   the bottom line navy. An error still turns the bottom line red. */
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--OutlineOffset: 2px;
+  --pf-v5-c-form-control--hover--after--BorderBottomColor: var(--color-border);
+  --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--color-border);
+  --pf-v5-c-form-control--focus--after--BorderBottomWidth: var(--pf-v5-global--BorderWidth--sm);
+}
+
+/* The app's focus ring (web/src/styles/base.css). */
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* 560px, as in the app: a phone's bar. */
+@media (width < 560px) {
+  #kc-header {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  #kc-header-wrapper {
+    --brand-gap: var(--space-2);
+    --brand-seal: var(--brand-seal-size-narrow);
+    --brand-logo: var(--brand-logo-height-narrow);
+    font-size: var(--font-size-small);
+  }
+}

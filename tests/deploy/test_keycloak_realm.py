@@ -227,6 +227,45 @@ def test_login_and_account_pages_are_korean(keycloak: KeycloakRealm) -> None:
     assert '"locale":"ko"' in account.text.replace(" ", ""), account.text[:500]
 
 
+# The look: the login theme (docs/superpowers/specs/2026-11-30-login-theme-design.md).
+
+
+def test_login_and_registration_pages_wear_the_openit_theme(keycloak: KeycloakRealm) -> None:
+    """A theme Keycloak cannot find falls back to its own without a word, so the pages are
+    read for the theme's sheet, and the sheet and its logos are fetched."""
+    _, challenge = pkce_pair()
+    with FormBrowser(keycloak.url) as browser:
+        pages = [
+            browser.get(f"{keycloak.realm_url}/protocol/openid-connect/{path}", params)
+            for path, params in (
+                ("auth", _authorize_params(challenge)),
+                ("registrations", _authorize_params(challenge)),
+            )
+        ]
+    for page in pages:
+        assert page.status_code == 200, page.text
+        sheets = re.findall(r'<link href="([^"]+\.css)" rel="stylesheet"', page.text)
+        ours = [s for s in sheets if re.fullmatch(r"/resources/[^/]+/login/openit/css/\w+\.css", s)]
+        # The parent's sheet, served through the theme, then ours last.
+        assert [s.rsplit("/", 1)[1] for s in ours] == ["styles.css", "openit.css"], sheets
+        assert sheets[-1] == ours[-1], sheets
+        # Light only (darkMode=false); the realm's display name above the card.
+        assert '<meta name="color-scheme" content="light">' in page.text
+        header = re.search(r'<div id="kc-header-wrapper"[^>]*>(.*?)</div>', page.text, re.S)
+        assert header is not None and header[1].strip() == "건강 문진 도우미", page.text[:2000]
+
+        sheet = httpx.get(keycloak.url + ours[-1], timeout=_TIMEOUT)
+        assert sheet.status_code == 200
+        assert sheet.headers["content-type"].startswith("text/css")
+        images = re.findall(r'url\("\.\./img/([\w.-]+)"\)', sheet.text)
+        assert sorted(images) == ["openit-logo.png", "yonsei-seal.png"]
+        for image in images:
+            url = keycloak.url + ours[-1].replace("/css/openit.css", f"/img/{image}")
+            fetched = httpx.get(url, timeout=_TIMEOUT)
+            assert fetched.status_code == 200, url
+            assert fetched.headers["content-type"] == "image/png"
+
+
 # Signup and approval: requirements §2, §3; design §4, §15.14.
 
 

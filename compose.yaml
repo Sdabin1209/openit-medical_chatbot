@@ -202,6 +202,8 @@ services:
       KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
     volumes:
       - ./deploy/keycloak/start-keycloak.sh:/opt/openit/start-keycloak.sh:ro
+      # The openit realm's login theme (its `loginTheme`): the folder's name is the theme's.
+      - ./deploy/keycloak/themes/openit:/opt/keycloak/themes/openit:ro
       # The realm's password policy reads it, so it must be there before the realm.
       - type: bind
         source: ${OPENIT_PASSWORD_LIST:?the file of refused passwords}
