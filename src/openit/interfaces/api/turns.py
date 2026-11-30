@@ -148,6 +148,26 @@ def turn_router(prefix: str, patient_dependency: Callable[..., Awaitable[Patient
     async def post_revisit(
         events: Annotated[AsyncGenerator[TurnEvent, None], Depends(revisit_events)],
     ) -> AsyncIterator[ServerSentEvent]:
+        """Answer a finished item again (Q97): the counselor asks the item `item_id` again.
+
+        Body: `item_id`, an item the questionnaire page marks `revisitable`, and `after_seq`
+        (required), the seq of the last message the page showed, 0 when there is none.
+        The reply streams as the same `token` and `done` or `error` events as a turn, and
+        counts against the same turn limit.
+
+        A revisit on an `ended` session turns it back to `active`; the session ends again
+        when the remaining items are done. A failed revisit on an `ended` session leaves it
+        `ended` and is not counted (`counted` false).
+
+        Refusals (problem details): 409 `/problems/item-not-revisitable` with the `item_id`
+        when the item cannot be answered again now (current, turned off, not reached yet,
+        or the session's questionnaire version is no longer active); 409
+        `/problems/turn-out-of-date` when the conversation has moved past `after_seq`; 409
+        `/problems/session-busy` while a turn runs; 409 `/problems/session-not-active` when
+        the session is neither active nor ended; 404 `/problems/session-not-found` when the
+        session is not the caller's; 422 `/problems/invalid-request` for a body without
+        `item_id` (1 to 100 characters) or `after_seq` (0 or more); 429 over the turn limit.
+        """
         async with contextlib.aclosing(events):
             async for event in events:
                 yield _sse(event)

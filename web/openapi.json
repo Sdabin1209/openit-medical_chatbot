@@ -1069,6 +1069,7 @@
     },
     "/account/sessions/{session_id}/revisit": {
       "post": {
+        "description": "Answer a finished item again (Q97): the counselor asks the item `item_id` again.\n\nBody: `item_id`, an item the questionnaire page marks `revisitable`, and `after_seq`\n(required), the seq of the last message the page showed, 0 when there is none.\nThe reply streams as the same `token` and `done` or `error` events as a turn, and\ncounts against the same turn limit.\n\nA revisit on an `ended` session turns it back to `active`; the session ends again\nwhen the remaining items are done. A failed revisit on an `ended` session leaves it\n`ended` and is not counted (`counted` false).\n\nRefusals (problem details): 409 `/problems/item-not-revisitable` with the `item_id`\nwhen the item cannot be answered again now (current, turned off, not reached yet,\nor the session's questionnaire version is no longer active); 409\n`/problems/turn-out-of-date` when the conversation has moved past `after_seq`; 409\n`/problems/session-busy` while a turn runs; 409 `/problems/session-not-active` when\nthe session is neither active nor ended; 404 `/problems/session-not-found` when the\nsession is not the caller's; 422 `/problems/invalid-request` for a body without\n`item_id` (1 to 100 characters) or `after_seq` (0 or more); 429 over the turn limit.",
         "operationId": "post_revisit_account_sessions__session_id__revisit_post",
         "parameters": [
           {
@@ -1392,6 +1393,7 @@
     },
     "/api/v1/sessions/{session_id}/revisit": {
       "post": {
+        "description": "Answer a finished item again (Q97): the counselor asks the item `item_id` again.\n\nBody: `item_id`, an item the questionnaire page marks `revisitable`, and `after_seq`\n(required), the seq of the last message the page showed, 0 when there is none.\nThe reply streams as the same `token` and `done` or `error` events as a turn, and\ncounts against the same turn limit.\n\nA revisit on an `ended` session turns it back to `active`; the session ends again\nwhen the remaining items are done. A failed revisit on an `ended` session leaves it\n`ended` and is not counted (`counted` false).\n\nRefusals (problem details): 409 `/problems/item-not-revisitable` with the `item_id`\nwhen the item cannot be answered again now (current, turned off, not reached yet,\nor the session's questionnaire version is no longer active); 409\n`/problems/turn-out-of-date` when the conversation has moved past `after_seq`; 409\n`/problems/session-busy` while a turn runs; 409 `/problems/session-not-active` when\nthe session is neither active nor ended; 404 `/problems/session-not-found` when the\nsession is not the caller's; 422 `/problems/invalid-request` for a body without\n`item_id` (1 to 100 characters) or `after_seq` (0 or more); 429 over the turn limit.",
         "operationId": "post_revisit_api_v1_sessions__session_id__revisit_post",
         "parameters": [
           {

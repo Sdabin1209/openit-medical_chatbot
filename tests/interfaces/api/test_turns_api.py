@@ -358,3 +358,21 @@ async def test_revisit_of_a_questionnaire_no_longer_active_is_409_naming_the_ite
     assert response.status_code == 409
     assert response.json()["type"] == "/problems/item-not-revisitable"
     assert response.json()["item_id"] == FIRST_ITEM
+
+
+async def test_the_revisit_route_documents_its_body_refusals_and_reactivation(
+    api: ApiSetup,
+) -> None:
+    paths = api.authenticating_app().openapi()["paths"]
+    for prefix in ("/api/v1/sessions", "/account/sessions"):
+        description = paths[f"{prefix}/{{session_id}}/revisit"]["post"]["description"]
+        for words in (
+            "item_id",
+            "after_seq",
+            "required",
+            "/problems/item-not-revisitable",
+            "409",
+            "`ended`",
+            "`active`",
+        ):
+            assert words in description, (prefix, words)
