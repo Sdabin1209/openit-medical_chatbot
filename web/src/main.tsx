@@ -6,6 +6,13 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import { router } from "./routes";
 
+// `npm run dev:mock` only: the fake API starts before the first request (MSW's documented pattern).
+// Vite replaces MODE, so a production build drops the block and never bundles the mock layer.
+if (import.meta.env.MODE === "mock") {
+  const { startMock } = await import("./mocks/browser");
+  await startMock();
+}
+
 const root = document.getElementById("root");
 if (root === null) throw new Error("index.html has no #root");
 

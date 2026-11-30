@@ -1,17 +1,12 @@
 /** A stand-in for the web app's session routes, with turn streams the test writes by hand. */
 import { vi } from "vitest";
 import type { DoneData, ErrorData, Message, QuestionnairePage } from "../api/types";
-import madeUp from "../questionnaire/fixtures/made-up.json";
 import type { SessionStatus } from "../sessionStatus";
+import { madeUpPage, message, SESSION } from "../testData";
 
-export const SESSION = "s1";
+export { madeUpPage, message, SESSION };
+
 const BASE = `/account/sessions/${SESSION}`;
-
-export const madeUpPage = (): QuestionnairePage => structuredClone(madeUp) as unknown as QuestionnairePage;
-
-export function message(seq: number, utterance: string | null, reply: string): Message {
-  return { seq, utterance, reply, created_at: "2026-11-29T00:00:00Z" };
-}
 
 /** One POST to the turn route, or to the revisit route (`itemId` set). */
 export interface SentTurn {
