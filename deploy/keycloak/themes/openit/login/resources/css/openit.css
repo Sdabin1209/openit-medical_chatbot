@@ -110,6 +110,8 @@
   gap: var(--brand-gap);
   min-width: 0;
   margin: 0;
+  /* keycloak.v2 styles.css sets this colour on #kc-header-wrapper with !important (light text
+     for its dark background); only another !important, loaded after it, replaces it. */
   color: var(--color-text) !important;
   font-size: var(--font-size-brand);
   font-weight: var(--font-weight-strong);

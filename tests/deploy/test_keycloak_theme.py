@@ -110,6 +110,15 @@ def test_the_logos_are_the_web_apps_files() -> None:
         assert (IMAGES / name).read_bytes() == (WEB_BRAND / name).read_bytes(), name
 
 
+def test_the_openit_logo_has_the_size_the_sheet_scales_it_by() -> None:
+    # openit.css draws the logo's box as height * 220 / 63; a redrawn logo must change both.
+    header = (IMAGES / "openit-logo.png").read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+    assert (width, height) == (220, 63)
+    assert "* 220 / 63" in SHEET.read_text(encoding="utf-8")
+
+
 def test_git_keeps_the_logos_byte_for_byte() -> None:
     """`deploy/** text eol=lf` (.gitattributes) would turn a CR LF inside a picture into LF in
     the repository, so a fresh clone would serve broken logos while this checkout looks fine."""
