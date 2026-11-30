@@ -34,7 +34,7 @@ uv run pytest -q -m integration tests/browser/<file>  # browser tests (browsers 
 uv run pytest -q -m integration tests/deploy/<file>   # install-bundle tests: whole compose project with a fake model server; OPENIT_TEST_*_IMAGE override images
 OPENIT_TEST_MODELS_DIR=<weights dir> uv run pytest -q -m integration tests/deploy/test_models.py -k this_gpu  # optional vLLM smoke on this PC's GPU
 
-deploy/new-env.sh test|prod [options]                # writes .env (random secrets; test: openit.test, self-signed cert, 127.0.0.1 only); refuses an existing .env
+deploy/new-env.sh test|prod [options]                # writes .env (random secrets; test: openit.localhost names, self-signed cert, 127.0.0.1 only); refuses an existing .env
 cp deploy/openit.env.example .env && chmod 600 .env   # or fill the settings by hand; never commit .env
 docker compose up -d --build --force-recreate        # first start and every update (Q49); plain `up -d` misses changed code, nginx files and certificates
 docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>  # first admin, password shown once (Q59); --no-deps or the realm is applied again

@@ -29,7 +29,8 @@
 #     --tls-cert FILE --tls-key FILE             OPENIT_TLS_CERT_FILE, OPENIT_TLS_KEY_FILE
 #     --password-list FILE                       OPENIT_PASSWORD_LIST (world-readable)
 #
-# test mode names openit.test and auth.openit.test, makes a self-signed certificate for
+# test mode names openit.localhost and auth.openit.localhost (RFC 6761: a browser on the
+# server takes both to 127.0.0.1 with no hosts file), makes a self-signed certificate for
 # both in test-tls/ (git ignores it), uses the repository's test password list, and adds a
 # COMPOSE_FILE line: every docker compose command run in the repository (the update
 # command, deploy/restore.sh, the backup and first-admin commands) then also reads
@@ -60,7 +61,7 @@ readonly TARGET=$ROOT/.env
 readonly LOOPBACK=$ROOT/deploy/compose.loopback.yaml
 readonly TEST_PASSWORDS=$ROOT/deploy/keycloak/openit-common-passwords.txt
 readonly TLS_DIR=$ROOT/test-tls
-readonly TEST_DOMAIN=openit.test TEST_AUTH_DOMAIN=auth.openit.test
+readonly TEST_DOMAIN=openit.localhost TEST_AUTH_DOMAIN=auth.openit.localhost
 readonly SECRETS=(
     OPENIT_POSTGRES_PASSWORD OPENIT_APP_DB_PASSWORD OPENIT_KEYCLOAK_DB_PASSWORD
     OPENIT_WEB_CLIENT_SECRET OPENIT_BACKEND_CLIENT_SECRET OPENIT_SESSION_SECRET
@@ -467,11 +468,13 @@ next_steps() {
     echo "  docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>"
     if [[ $mode == test ]]; then
         echo
-        echo "The proxy answers on this server's 127.0.0.1 only. From your own computer:"
-        echo "  ssh -N -L 443:127.0.0.1:443 -L 8443:127.0.0.1:8443 <user>@<this server>"
-        echo "  (port 443 there needs administrator rights), and in its hosts file the line"
-        echo "  127.0.0.1 $TEST_DOMAIN $TEST_AUTH_DOMAIN"
-        echo "then open https://$TEST_DOMAIN/ and accept the self-signed certificate."
+        echo "Then, in a browser on this server (accept the self-signed certificate; the admin in"
+        echo "a private window, a patient in an ordinary one or another browser: private windows"
+        echo "share their logins):"
+        echo "  https://$TEST_AUTH_DOMAIN/admin/openit/console/    the first admin, made above"
+        echo "  https://$TEST_DOMAIN/                              the patients' screens"
+        echo "The proxy listens on 127.0.0.1:443 and 127.0.0.1:8443 of this server only;"
+        echo "reaching them from another computer is up to the operator."
     fi
 }
 

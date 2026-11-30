@@ -3,7 +3,8 @@
 `deploy/new-env.sh test|prod [options]` writes the install's `.env` at the repository root,
 mode 0600, from deploy/openit.env.example: every setting the sample requires, the secrets
 new and random, the rest from the options or, on a terminal, from questions. Test mode
-names the two `.test` domains, makes a self-signed certificate for them in the git-ignored
+names the two `.localhost` names (RFC 6761: a browser on the server takes them to
+127.0.0.1 with no hosts file), makes a self-signed certificate for them in the git-ignored
 test-tls/, uses the repository's test password list and adds deploy/compose.loopback.yaml
 through a COMPOSE_FILE line, so every compose command on the install (the update command,
 deploy/restore.sh) publishes on 127.0.0.1 only.
@@ -27,14 +28,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
 from cryptography import x509
 
 from tests.deploy.compose_support import (
-    AUTH_DOMAIN,
-    DOMAIN,
     LONG_RUNNING,
     ONE_SHOT,
     ROOT,
@@ -44,9 +44,15 @@ from tests.deploy.compose_support import (
     _model_folders,
     clean_environment,
 )
+from tests.deploy.proxy_support import Proxy
 from tests.support.docker_probe import docker_unreachable
+from tests.support.keycloak import page_forms
 
 SCRIPT: Final = ROOT / "deploy" / "new-env.sh"
+# Test mode's names. Not the suite's own `.test` names (compose_support): a browser on
+# the server, the test install's only client, resolves `.localhost` names to itself.
+TEST_DOMAIN: Final = "openit.localhost"
+TEST_AUTH_DOMAIN: Final = "auth.openit.localhost"
 LOOPBACK: Final = ROOT / "deploy" / "compose.loopback.yaml"
 REVISION: Final = "0123456789abcdef0123456789abcdef01234567"
 REPO: Final = "Sdabin1209/OpenitModel"
@@ -299,8 +305,8 @@ def test_test_mode_fills_every_required_setting(tmp_path: Path) -> None:
     assert made.returncode == 0, made.output
     values = made.values()
     assert {name for name in _required() if values.get(name)} == set(_required())
-    assert values["OPENIT_DOMAIN"] == DOMAIN
-    assert values["OPENIT_AUTH_DOMAIN"] == AUTH_DOMAIN
+    assert values["OPENIT_DOMAIN"] == TEST_DOMAIN
+    assert values["OPENIT_AUTH_DOMAIN"] == TEST_AUTH_DOMAIN
     assert values["OPENIT_ADDRESS_LIMITS"] == "on"
     assert values["OPENIT_BACKUP_DIR"] == "/srv/openit-backups"
     repo = made.repo.resolve()
@@ -322,7 +328,8 @@ def test_test_mode_makes_a_certificate_for_both_names(tmp_path: Path) -> None:
     assert cert_file.parent == made.repo.resolve() / "test-tls"
     certificate = x509.load_pem_x509_certificate(cert_file.read_bytes())
     names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    assert set(names.get_values_for_type(x509.DNSName)) == {DOMAIN, AUTH_DOMAIN}
+    assert set(names.get_values_for_type(x509.DNSName)) == {TEST_DOMAIN, TEST_AUTH_DOMAIN}
+    assert certificate.subject.rfc4514_string() == f"CN={TEST_DOMAIN}"
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     assert b"PRIVATE KEY" in key_file.read_bytes()
 
@@ -409,8 +416,22 @@ def test_it_says_what_to_do_next(tmp_path: Path) -> None:
     assert f"sudo install -d -m 700 {missing}" in made.output
     assert "/opt/openit/backup.sh now" in made.output
     assert "run --rm --no-deps keycloak-master /opt/openit/first-admin.sh" in made.output
-    assert "ssh" in made.output
-    assert f"127.0.0.1 {DOMAIN} {AUTH_DOMAIN}" in made.output
+    # A browser on the server opens the two names; reaching the server from elsewhere is
+    # the operator's own business, so no tunnel or hosts file is described.
+    assert f"https://{TEST_DOMAIN}/" in made.output
+    assert f"https://{TEST_AUTH_DOMAIN}/admin/openit/console/" in made.output
+    assert "127.0.0.1:443" in made.output
+    assert "127.0.0.1:8443" in made.output
+    assert "private window" in made.output
+    assert "ssh" not in made.output
+    assert "hosts" not in made.output
+
+
+def test_prod_mode_names_no_test_address(tmp_path: Path) -> None:
+    made = _make(tmp_path, *_prod_args(_prod_files(tmp_path / "files")))
+
+    assert made.returncode == 0, made.output
+    assert "localhost" not in made.output
 
 
 def test_special_characters_in_a_path_are_written_safely(tmp_path: Path) -> None:
@@ -923,4 +944,29 @@ def test_a_test_mode_settings_file_brings_the_bundle_up(tmp_path: Path) -> None:
             assert health == "healthy", (service, install.logs([service]))
         for service in ONE_SHOT:
             assert containers[service]["State"]["ExitCode"] == 0, service
-        install.published("proxy", 443)
+        _the_localhost_names_lead_through_the_proxy(install, values)
+
+
+def _the_localhost_names_lead_through_the_proxy(install: Bundle, values: Mapping[str, str]) -> None:
+    """Requests for the `.localhost` names (sent to the published loopback ports, the names
+    in TLS and `Host`, like curl's --resolve) are checked against the written certificate,
+    and the login redirect, Keycloak's acceptance of it and both issuers carry the names."""
+    proxy = Proxy(install)
+    proxy.certificate = Path(values["OPENIT_TLS_CERT_FILE"])
+    app, auth = f"https://{TEST_DOMAIN}", f"https://{TEST_AUTH_DOMAIN}"
+    with proxy.client() as client:
+        start = client.get(f"{app}/auth/login")
+        assert start.status_code == 302, start.text
+        location = start.headers["location"]
+        assert location.startswith(f"{auth}/realms/openit/protocol/openid-connect/auth?")
+        query = parse_qs(urlsplit(location).query)
+        assert query["redirect_uri"] == [f"{app}/auth/callback"]
+        page = client.get(location)
+        assert page.status_code == 200, page.text
+        assert "kc-form-login" in page_forms(page.text).actions
+        for base, realm in ((auth, "openit"), (f"{auth}:8443", "master")):
+            found = client.get(f"{base}/realms/{realm}/.well-known/openid-configuration")
+            assert found.status_code == 200, (realm, found.text)
+            assert found.json()["issuer"] == f"{base}/realms/{realm}"
+        console = client.get(f"{auth}/admin/openit/console/")
+        assert console.status_code == 200, console.text
