@@ -795,6 +795,9 @@ def test_a_restore_brings_both_databases_back_to_the_round(running: Bundle, stor
     """The story of design "시험 / 복원": back up, change, restore, and all is as it was."""
     catalog = _catalog(running)
     name = _backup_now(running)
+    # With the round the backup service made when it started.
+    rounds = _in_backups(running, 'ls -A "/backups"').split()
+    assert name in rounds
 
     # After the round: one more answer, and the key revoked (its client and its row).
     story.patient.turn(_ANSWERS[1])
@@ -819,7 +822,7 @@ def test_a_restore_brings_both_databases_back_to_the_round(running: Bundle, stor
     assert "{openit=CTc/openit}" in catalog["cluster"]
     assert "{keycloak=CTc/keycloak}" in catalog["cluster"]
     # Nothing of the restore is left behind.
-    assert _in_backups(running, 'ls -A "/backups"').split() == [name]
+    assert _in_backups(running, 'ls -A "/backups"').split() == rounds
 
 
 # A function and an event trigger, which only a superuser may make: the trigger is near the
