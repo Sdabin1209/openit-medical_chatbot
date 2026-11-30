@@ -7,6 +7,7 @@ and run with a fake `docker` first on PATH that records its arguments and workin
 
 import os
 import shutil
+import shlex
 import stat
 import subprocess
 from dataclasses import dataclass
@@ -23,6 +24,10 @@ KEY: Final = "-----BEGIN PRIVATE KEY-----\nnew-secret-key\n-----END PRIVATE KEY-
 FAKE_DOCKER: Final = """#!/bin/bash
 echo "$PWD :: $*" >> "$FAKE_DOCKER_LOG"
 if [[ "$1 $2" == "compose ps" ]]; then
+    if [[ ${FAKE_DOCKER_PS_STATUS:-0} != 0 ]]; then
+        echo "ps-broke: cannot reach the daemon" >&2
+        exit "$FAKE_DOCKER_PS_STATUS"
+    fi
     [[ ${FAKE_DOCKER_RUNNING:-yes} == yes ]] && echo "abc123"
     exit 0
 fi
@@ -184,3 +189,61 @@ def test_value_with_spaces_and_quotes_is_a_literal_path(setup: Setup, tmp_path: 
     assert (odd / "tls.crt").read_text() == CERT
     assert not list(tmp_path.glob("**/pwned"))
     assert not (Path.cwd() / "pwned").exists()
+
+
+def _rerun(setup: Setup) -> str:
+    script = shlex.quote(str(setup.repo / "deploy" / "tls-renewed.sh"))
+    return f"sudo RENEWED_LINEAGE={shlex.quote(str(setup.lineage))} {script}"
+
+
+def test_failing_compose_ps_is_not_taken_for_a_stopped_proxy(setup: Setup) -> None:
+    result = setup.run(FAKE_DOCKER_PS_STATUS="1")
+    out = result.stdout + result.stderr
+    assert result.returncode == 4
+    assert (setup.tls / "tls.crt").read_text() == CERT
+    assert "docker compose exec -T proxy nginx -s reload" in out
+    assert "ps-broke" in out
+    assert _rerun(setup) in out
+
+
+def test_failed_reload_prints_the_rerun_line(setup: Setup) -> None:
+    result = setup.run(FAKE_DOCKER_EXEC_STATUS="1")
+    assert _rerun(setup) in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("text", ["OPENIT_DOMAIN=x\n", "OPENIT_TLS_DIR=relative/tls\n"])
+def test_env_refusal_prints_the_rerun_line(setup: Setup, text: str) -> None:
+    setup.write_env(text)
+    assert _rerun(setup) in setup.run().stdout + setup.run().stderr
+
+
+def test_lineage_file_refusal_prints_the_rerun_line(setup: Setup) -> None:
+    (setup.lineage / "privkey.pem").unlink()
+    result = setup.run()
+    assert _rerun(setup) in result.stdout + result.stderr
+
+
+def test_unset_lineage_refusal_says_to_set_it(setup: Setup) -> None:
+    env = {k: v for k, v in setup.env.items() if k != "RENEWED_LINEAGE"}
+    result = subprocess.run(
+        [str(setup.repo / "deploy" / "tls-renewed.sh")],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    out = result.stdout + result.stderr
+    assert "/etc/letsencrypt/live/" in out
+    assert "RENEWED_LINEAGE=" in out
+
+
+def test_copy_failure_prints_the_rerun_line(setup: Setup) -> None:
+    setup.tls.chmod(0o500)
+    try:
+        result = setup.run()
+    finally:
+        setup.tls.chmod(0o700)
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    assert result.returncode != 0
+    assert _rerun(setup) in result.stdout + result.stderr

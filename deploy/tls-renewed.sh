@@ -19,7 +19,9 @@
 #      command that starts it: it reads the new files when it starts)
 #   2  OPENIT_TLS_DIR or RENEWED_LINEAGE is missing or unusable: nothing was changed
 #   3  the files could not be installed: the old ones stay
-#   4  installed, but nginx did not reload: run the command in the message
+#   4  installed, but nginx did not reload, or docker compose could not say whether the
+#      proxy runs: run the command in the message
+#   Every failure also prints the line that runs this hook again by hand (certbot does not).
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -28,8 +30,21 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 readonly ROOT
 readonly RELOAD="docker compose exec -T proxy nginx -s reload"
 
+# certbot runs a deploy hook once per renewal and never again, so every failure says how to
+# run it again by hand.
+rerun_line() {
+    local lineage
+    if [[ -n ${RENEWED_LINEAGE:-} ]]; then
+        printf -v lineage '%q' "$RENEWED_LINEAGE"
+    else
+        lineage='<the certificate folder under /etc/letsencrypt/live/>'
+    fi
+    printf 'then run: sudo RENEWED_LINEAGE=%s %q\n' "$lineage" "$ROOT/deploy/tls-renewed.sh"
+}
+
 refuse() {
     echo "tls-renewed.sh: $1" >&2
+    rerun_line >&2
     exit "${2:-2}"
 }
 
@@ -72,7 +87,17 @@ tmp_key=
 echo "tls-renewed.sh: installed the renewed certificate in $dir"
 
 cd "$ROOT"
-running=$(docker compose ps --status running -q proxy 2>/dev/null) || running=
+ps_error=$(mktemp) || ps_error=/dev/null
+if ! running=$(docker compose ps --status running -q proxy 2>"$ps_error"); then
+    {
+        echo "tls-renewed.sh: could not ask docker compose whether the proxy runs: $(cat "$ps_error")"
+        echo "tls-renewed.sh: nginx was not told; run: cd $ROOT && $RELOAD"
+        rerun_line
+    } >&2
+    [[ $ps_error == /dev/null ]] || rm -f -- "$ps_error"
+    exit 4
+fi
+[[ $ps_error == /dev/null ]] || rm -f -- "$ps_error"
 if [[ -z $running ]]; then
     echo "tls-renewed.sh: the proxy is not running; it reads the new certificate when it starts (docker compose up -d), or run: cd $ROOT && $RELOAD"
     exit 0
@@ -81,5 +106,6 @@ if $RELOAD >/dev/null; then
     echo "tls-renewed.sh: nginx reloaded"
 else
     echo "tls-renewed.sh: nginx did not reload; run: cd $ROOT && $RELOAD" >&2
+    rerun_line >&2
     exit 4
 fi
