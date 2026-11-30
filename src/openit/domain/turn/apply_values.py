@@ -41,8 +41,9 @@ def apply_values(
 ) -> SessionState:
     """The state after A's output is applied (design 6.3, 10.5, 10.6, 10.7).
 
-    Saved values replace older ones and clear their blank reasons. HOLD and SKIP give
-    their unsaved targets A's reason code as the blank reason. An item these values
+    Saved values replace older ones and clear their blank reasons. HOLD and SKIP leave
+    their targets blank: a target A does not save in this output loses an older value and
+    gets A's reason code as the blank reason (Q100). An item these values
     make applicable again is reopened, so a correction asks it again (requirements §4).
     The current item is closed by NEXT, HOLD and SKIP, and by CORRECT when a value of
     it was saved. Last, every applicable item whose fields are all saved is closed,
@@ -61,8 +62,10 @@ def apply_values(
         saved[value.key] = cast(SavedValue, value.value)  # values_to_save drops nulls
         blank_reasons.pop(value.key, None)
     if output.action in _BLANKING:
+        kept = {value.key for value in to_save}
         for key in output.targets or ():
-            if key not in saved:
+            if key not in kept:
+                saved.pop(key, None)
                 blank_reasons[key] = output.reason or ""
 
     # Blank reasons of a reopened item stay until a later answer replaces them.

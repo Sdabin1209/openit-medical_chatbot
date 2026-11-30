@@ -101,7 +101,7 @@ run_turn(state, utterance | None, ports)
 
 **6.3 `apply_values`: 값 반영** [R §4, Q64]
 - `save=true`인 값을 `saved`에 넣는다. 고친 값(CORRECT)도 같다.
-- HOLD·SKIP의 대상 칸 가운데 저장 값이 없는 칸에는 빈칸 사유를 둔다. HOLD는 UNKNOWN, SKIP은 REFUSED다 [R §16, 부록 A의 HOLD "모름", SKIP "거절·나중에"]. 이미 저장된 칸은 값을 유지하고 빈칸 사유를 두지 않는다 [R Q64].
+- HOLD·SKIP의 대상 칸 가운데 저장 값이 없는 칸에는 빈칸 사유를 둔다. HOLD는 UNKNOWN, SKIP은 REFUSED다 [R §16, 부록 A의 HOLD "모름", SKIP "거절·나중에"]. 이미 저장된 칸은 값을 유지하고 빈칸 사유를 두지 않는다 [R Q64]. (2026-11-30에 바뀌었다: 같은 출력에서 저장하지 않은 대상 칸은 전 값을 지우고 빈칸 사유를 둔다 [R Q100].)
 - 값이 저장된 칸의 빈칸 사유는 지운다. [D] 값이 생기면 비어 있지 않기 때문이다.
 - **끝난 문항** [R Q79]:
   - NEXT, HOLD, SKIP은 `current_item`을 끝낸다.
