@@ -8,13 +8,15 @@ const APP = "http://127.0.0.1:8000";
 
 /**
  * `next` when it is a path of this site, without a fragment; else `/` (no redirect elsewhere). Read
- * as a browser reads it: "/\t/evil.example" is "//evil.example" once the tab is dropped.
+ * as a browser reads it: "/\t/evil.example" is "//evil.example" once the tab is dropped, and so is
+ * "/..//evil.example" once its dot-segments are resolved.
  */
 function inside(next: string | null): string {
   if (next === null || !next.startsWith("/")) return "/";
   try {
     const url = new URL(next, "http://x");
-    return url.origin === "http://x" ? url.pathname + url.search : "/";
+    // Dot-segments are resolved: "/.//evil.example" is "//evil.example" now, another site again.
+    return url.origin === "http://x" && !url.pathname.startsWith("//") ? url.pathname + url.search : "/";
   } catch {
     return "/";
   }

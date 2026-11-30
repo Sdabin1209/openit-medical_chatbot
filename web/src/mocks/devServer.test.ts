@@ -89,7 +89,7 @@ describe("the login page navigation in mode mock", () => {
   });
 
   // "/\t/evil.example": browsers drop the tab and read "//evil.example", another site.
-  it.each(["//evil.example/x", "//evil.example", "/\t/evil.example", "/\\evil.example", "//[", "https://evil.example/", "sessions", ""])("lands on / for a `next` that is not a path here: %s", (next) => {
+  it.each(["//evil.example/x", "//evil.example", "/\t/evil.example", "/\\evil.example", "//[", "/.//evil.example", "/..//evil.example", "/a/..//evil.example", "https://evil.example/", "sessions", ""])("lands on / for a `next` that is not a path here: %s", (next) => {
     const answer = ask("GET", `/auth/login?next=${encodeURIComponent(next)}`);
     expect(answer.status).toBe(302);
     // The header itself: a browser reading "/\t/…" as a URL would already have left the site.
