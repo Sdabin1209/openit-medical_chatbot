@@ -6,12 +6,15 @@
 
 ## 1. 갱신(Q49)
 
-새 판의 저장소를 받은 뒤 명령 하나로 갱신한다. 처음 띄울 때와 같은 명령이다.
+새 판의 저장소를 받은 뒤 명령 하나로 갱신한다. 처음 띄울 때와 같은 명령이다. 그 전에 백업 회차를 하나 만들어 둔다(2.1절). 갱신이 데이터베이스 구조를 바꾸면 되돌릴 길은 그 회차의 복원뿐이다.
 
 ```
+docker compose exec backup /opt/openit/backup.sh now
 git pull
 docker compose up -d --build --force-recreate
 ```
+
+견본 `deploy/openit.env.example`에 새 설정이 생겼으면 `.env`에 손으로 더한다(설치 문서 4.1절).
 
 이 명령이 하는 일:
 
@@ -23,11 +26,13 @@ docker compose up -d --build --force-recreate
 대가:
 
 - 모델 서버가 다시 뜨는 동안(GPU 서버 시험에서 컴파일 캐시가 있을 때 서버마다 약 30초, B는 A를 기다린다) 문진 턴이 실패한다. 진행 중인 문진이 없을 때 한다.
-- 컨테이너를 새로 만들므로 갱신 전의 컨테이너 로그가 없어진다. 필요하면 먼저 서버 밖으로 복사한다(9절).
-- `--build`마다 옛 앱 이미지가 이름 없이 남는다. 갱신 뒤에 지운다.
+- 컨테이너를 새로 만들므로 갱신 전의 컨테이너 로그가 없어진다. 필요하면 먼저 서버 밖으로 복사한다(10절).
+- `--build`마다 옛 앱 이미지가 이름 없이 남는다. 갱신 뒤에 지운다. `docker image prune`은 이 서버의 다른 프로젝트가 남긴 이름 없는 이미지도 함께 지운다. 다른 프로젝트가 있는 서버에서는 목록을 먼저 보고, 지울 것만 지운다.
 
   ```
-  docker image prune
+  docker images --filter dangling=true
+  docker image rm <이미지 ID>
+  docker image prune       # 이 서버에 다른 프로젝트가 없을 때
   ```
 
 갱신 뒤에 확인할 것:
@@ -49,12 +54,12 @@ realm 파일에서 뺀 것이 설치된 realm에서 빠지지 않는 경우가 �
 
 - 회차는 두 덤프를 끝까지 쓰고 `pg_restore`가 읽는 것을 확인한 뒤에야 그 이름을 얻는다. 실패하거나 중간에 끊긴 회차는 회차 이름을 갖지 않는다.
 - 성공한 회차 뒤에 14일 넘은 회차를 지운다. 가장 새 회차는 시계와 상관없이 남긴다. 디렉터리의 다른 것은 건드리지 않는다.
-- 실패한 회차는 아무것도 남기지 않고, 이유를 `docker compose logs backup`에 남긴다. 다음 회차가 성공할 때까지 서비스가 unhealthy로 보인다. 회차 도중에 멈춰도 같다.
+- 실패한 회차는 아무것도 남기지 않고, 이유를 `docker compose logs backup`에 남긴다. 다음 회차가 성공할 때까지 서비스가 unhealthy로 보인다. 회차 도중에 멈추라는 신호를 받아 끝나도 같다(시험하지 않음).
 - 덤프 하나가 `OPENIT_BACKUP_DUMP_TIMEOUT`(기본 1h)보다 오래 걸리면 그 회차는 실패한다. 연결은 30초, 표 잠금은 10분까지 기다린다.
-- 서버가 꺼져 있어 놓친 회차는 나중에 따라잡지 않는다. 켠 뒤에 바로 한 회차를 만든다.
-- 다른 회차가 돌고 있으면 정해진 시각의 회차는 아무것도 하지 않고 끝난다. 이것은 로그에만 보이고 unhealthy가 되지 않는다.
+- 서버가 꺼져 있어 놓친 회차는 나중에 따라잡지 않는다(스크립트가 그렇게 짜여 있다. 시험하지 않음). 켠 뒤에 바로 한 회차를 만든다.
+- 다른 회차가 돌고 있으면 새 회차는 10초 기다린 뒤 아무것도 하지 않고 끝난다. 이것은 로그에만 보이고 unhealthy가 되지 않는다.
 
-지금 한 회차를 만든다(회차 이름을 출력한다).
+지금 한 회차를 만든다(회차 이름을 출력한다). 설치를 마친 뒤 한 번 실행해, 회차가 생기고 서비스가 healthy인지 본다. 서버를 켠 뒤와 갱신 전에도 실행한다.
 
 ```
 docker compose exec backup /opt/openit/backup.sh now
@@ -67,7 +72,7 @@ docker compose ps backup
 sudo ls -l /srv/openit-backups
 ```
 
-위 동작은 모두 묶음 시험으로 확인했다(`tests/deploy/test_backup.py`). 다만 서비스를 멈추면 Docker가 덤프를 강제로 끝낼 때까지 기다린다.
+묶음 시험으로 확인한 것(`tests/deploy/test_backup.py`): 두 덤프가 한 회차에 생김, 폴더와 파일의 권한, 14일 넘은 회차만 지움과 가장 새 회차를 남김, 틀린 비밀번호로 실패한 회차가 아무것도 남기지 않고 unhealthy가 되었다가 다음 성공으로 돌아옴, 컨테이너를 강제로 죽인 회차가 회차 이름을 남기지 않음, 덤프 시간 한도, `now` 두 개가 겹칠 때, 정해진 시각의 회차, 틀린 시각 설정의 거절. 놓친 회차와 신호로 멈춘 회차의 unhealthy는 시험하지 않았다. 서비스를 멈추면 Docker가 덤프를 강제로 끝낼 때까지 기다린다.
 
 **서버 밖 사본은 운영자의 일이다.** 백업에는 모든 환자의 답, 모든 계정, 세션 토큰(평문)이 들어 있다. root 권한으로, 같은 수준으로 보호된 저장소에 회차 폴더를 통째로 복사한다. 복사한 곳의 권한도 root만 읽게 둔다. 백업 파일은 암호화하지 않는다.
 
@@ -80,7 +85,7 @@ deploy/restore.sh <round>          # 회차와 두 DB를 보여 주고 묻는다
 deploy/restore.sh <round> --yes    # 묻지 않는다
 ```
 
-`<round>`는 `YYYYMMDD-HHMMSS` 꼴의 회차 이름이다. 서버 밖 사본에서 되살릴 때는 회차 폴더를 `OPENIT_BACKUP_DIR` 아래 같은 이름으로 되돌려 놓고(폴더 0700, 파일 0600, root) 실행한다.
+`<round>`는 `YYYYMMDD-HHMMSS` 꼴의 회차 이름이다. 서버 밖 사본에서 되살릴 때는 회차 폴더를 `OPENIT_BACKUP_DIR` 아래 같은 이름으로 되돌려 놓고(폴더 0700, 파일 0600, root) 실행한다. 서버 밖에서 되돌려 놓은 회차로 복원하는 것은 시험하지 않았다. 시험은 백업 서비스가 그 자리에서 만든 회차만 썼다.
 
 실행하기 전에 셸에 `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES`가 없어야 한다(있으면 스크립트가 거절한다). `COMPOSE_PROFILES`, `DOCKER_HOST`, `DOCKER_CONTEXT`는 스크립트가 확인하지 않으므로 직접 지운다(`unset`). 이들이 있으면 다른 설치를 가리킬 수 있다.
 
@@ -102,7 +107,7 @@ deploy/restore.sh <round> --yes    # 묻지 않는다
 | 2 | 인자가 틀렸거나, 회차 이름이 아니거나, `COMPOSE_` 설정이 있다. 바뀐 것 없음 | 고쳐서 다시 |
 | 3 | 그런 회차가 없거나, 완전하지 않거나, 확인하지 못했다. 바뀐 것 없음 | 다른 회차 |
 | 4 | 확인하지 않았다(`yes`가 아닌 답, 또는 터미널도 `--yes`도 없음). 바뀐 것 없음 | |
-| 5 | DB를 지우기 전에 멈췄다(다른 복원이나 백업 회차가 돎, 클라이언트가 붙어 있음, PostgreSQL이 답하지 않음, 멈추기 실패). 돌고 있던 서비스만 그대로 다시 띄운다 | 메시지의 이유를 없애고 다시 |
+| 5 | 이번 실행은 DB를 지우기 전에 멈췄다(다른 복원이나 백업 회차가 돎, 클라이언트가 붙어 있음, PostgreSQL이 답하지 않음, 멈추기 실패). 돌고 있던 서비스만 그대로 다시 띄운다. 앞선 복원이 실패해(코드 6) 넷 다 멈춰 있었으면 그대로 멈춘 채 두고, DB도 그 복원이 남긴 상태다 | 메시지의 이유를 없애고 다시 |
 | 6 | 복원을 시작한 뒤 실패했다. 두 DB가 비었거나 일부만 있을 수 있다. 프록시, 앱, Keycloak, 백업 서비스는 멈춘 채 둔다 | 아래 |
 | 7 | 두 DB는 되살렸지만 묶음을 띄우거나 key client를 나열하지 못했다 | 메시지가 주는 명령을 실행한다 |
 
@@ -139,7 +144,7 @@ docker compose run --rm --no-deps --entrypoint /bin/bash keycloak-master
 # 컨테이너 안에서
 kc=/opt/keycloak/bin/kcadm.sh
 $kc config credentials --server http://keycloak:8080 --realm master --client openit-config
-$kc get clients -r openit -q clientId=key- -q search=true --fields clientId --format csv --noquotes
+$kc get clients -r openit -q clientId=key- -q search=true -q max=-1 --fields clientId --format csv --noquotes
 exit
 ```
 
@@ -155,7 +160,7 @@ exit
 
 키 행이 없는 key client로는 앱에 들어오지 못한다. 앱은 그런 client를 스스로 지우지 않고 `cleanup:rowless_clients`만 남긴다. client가 없는 행은 해롭지 않다. realm 하나가 앱 DB 둘을 섬기게 하지 않는다. 각자 상대의 `key-` client를 행 없는 것으로 본다.
 
-`keys sweep`의 종료 코드: 0 끝남, 3 데이터베이스나 Keycloak 실패(아무것도 바꾸지 않았거나, `--delete` 도중이면 남은 수를 알림), 4 거절.
+`keys sweep`의 종료 코드: 0 끝남, 2 설정 오류, 3 데이터베이스나 Keycloak 실패(아무것도 바꾸지 않았거나, `--delete` 도중이면 남은 수를 알림), 4 거절.
 
 ## 3. 출시 점검(ASVS 15.1.1, 15.1.2, 15.2.1)
 
@@ -197,7 +202,10 @@ Trivy 하나(고정 판, `docs/research/compose-bundle.md` §2)가 `uv.lock`, `w
 |---|---|---|
 | CRITICAL | 15일 | 고친 판이 있으면 실패 |
 | HIGH | 30일 | 고친 판이 있으면 실패 |
-| MEDIUM, LOW | 정하지 않았다 | 실패하지 않는다. 전체 보고(`<name>.json`)에만 있다 |
+| MEDIUM | 90일 | 실패하지 않는다. 전체 보고(`<name>.json`)에서 본다 |
+| LOW | 180일, 또는 그 전에 오는 정기 갱신 | 실패하지 않는다. 전체 보고에서 본다 |
+
+MEDIUM과 LOW는 점검이 막지 않으므로, 출시하는 사람이 전체 보고에서 기한을 넘긴 것이 없는지 본다. `deploy/trivyignore.yaml`은 점검이 막는 HIGH와 CRITICAL만 받아들이므로, 그 머리말에는 두 기한만 있다.
 
 고친 판이 없는 취약점(`affected`, `fix_deferred` 등)은 점검이 세지 않는다. 전체 보고에는 있다.
 
@@ -245,6 +253,8 @@ Trivy의 YAML 무시 파일 형식은 Trivy 문서에서 실험 기능이다. Tr
   exit
   ```
 
+  새 비밀은 화면과 이 `run --rm` 컨테이너의 로그에 나온다. 기본 로그 드라이버(`local`)에서는 컨테이너가 끝날 때 그 로그도 지워진다. 그래서 `keycloak-master`의 로그 드라이버는 바꾸지 않는다(설치 문서 11절).
+
   틀린 비밀로 갱신하면 config-cli가 2분쯤 다시 시도한 뒤 실패하고, 앱이 시작하지 않는다. 프록시도 앱을 기다리므로 8443이 함께 닫힌다. 그때는 7절의 명령으로 프록시만 띄운다.
 
 **갱신 명령으로 들어가는 것.** `.env`를 고치고 갱신 명령을 실행한다.
@@ -283,7 +293,7 @@ exit
    ```
 
    종료 코드: 0 폐기함, 1 그 주인의 키 없음, 2 설정 오류, 3 Keycloak 실패(남은 키 수를 알린다. 다시 실행한다).
-3. 그 사용자의 Sessions에서 "Logout all sessions"를 한다.
+3. 그 사용자의 Sessions에서 "Logout all sessions"를 한다. 관리 API로는 `POST /admin/realms/openit/users/{id}/logout`이고, kcadm으로는 `$kc create users/<사용자 ID>/logout -r openit`이다(4절의 kcadm 셸에서, 시험하지 않음).
 4. 비밀번호를 다시 설정한다(아래 임시 비밀번호).
 5. 다시 승인한다(`patient` 역할).
 
@@ -304,10 +314,18 @@ exit
 
 키는 환자가 웹의 키 화면에서 만든다. 웹 로그인 뒤 `OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`(기본 10분) 안에만 만들 수 있고, 환자당 다섯 개까지다. 키의 client ID와 secret으로 접근 토큰을 받고, 그 토큰으로 `/api/v1`을 부른다. 토큰은 5분짜리라 길게 쓰면 다시 받는다.
 
+secret과 토큰은 명령줄에 쓰지 않는다. 명령줄은 셸 기록과 프로세스 목록에 남는다. 아래처럼 secret은 curl이 묻게 하고, 토큰은 주인만 읽는 파일에 둔다(이대로 돌려 보지는 않았다).
+
 ```
-curl -s -u '<client ID>:<secret>' -d grant_type=client_credentials \
-  https://<OPENIT_AUTH_DOMAIN>/realms/openit/protocol/openid-connect/token
-curl -s -H 'Authorization: Bearer <access_token>' https://<OPENIT_DOMAIN>/api/v1/sessions
+umask 077
+# secret은 curl이 묻는다. 묻지 않고 쓰려면 주인만 읽는 netrc 파일
+# (machine <OPENIT_AUTH_DOMAIN> login <client ID> password <secret>)을 두고 -u 대신 --netrc-file <파일>
+curl -s -u '<client ID>' -d grant_type=client_credentials \
+  https://<OPENIT_AUTH_DOMAIN>/realms/openit/protocol/openid-connect/token > token.json
+python3 -I -c 'import json,sys; print("Authorization: Bearer " + json.load(sys.stdin)["access_token"])' \
+  < token.json > bearer.header
+curl -s -H @bearer.header https://<OPENIT_DOMAIN>/api/v1/sessions
+rm -f token.json bearer.header
 ```
 
 API의 모양은 `web/openapi.json`에 있다. 토큰 주소는 `on`일 때 주소별 제한을 받는다.
@@ -370,6 +388,8 @@ exit
 docker compose up -d --no-deps proxy
 ```
 
+이 명령으로 앱 없이 프록시가 뜨는 것은 시험하지 않았다. 프록시가 앱의 주소를 찾지 못해 시작하지 못하면, 앱 컨테이너가 있는지(`docker compose ps --all app`) 먼저 본다.
+
 이유는 `docker compose logs <서비스>`로 본다. 고친 뒤 갱신 명령을 실행한다.
 
 앱이 멈췄거나 다시 만들어지는 동안, 프록시를 지나는 요청은 nginx의 연결 대기 60초를 기다린 뒤 504를 받는다.
@@ -410,13 +430,15 @@ docker compose stop
   docker compose exec app openit-admin errors purge
   ```
 
+  `errors delete <id>`는 기록 하나를, `errors delete --session <세션 ID>`는 한 문진의 기록을 모두 지운다. `errors purge`는 보존 기한(`OPENIT_MODEL_ERROR_RETENTION_DAYS`)이 지난 기록을 지운다. 지운 기록은 되살릴 수 없다(백업 회차에는 남아 있다).
+
 **지켜볼 정리 작업 사건.** 앱은 시작할 때와 매일 정리 작업을 돌린다.
 
 ```
 docker compose logs app | grep cleanup:
 ```
 
-- `cleanup:rowless_clients`: 행 없는 key client를 지우지 않고 남겼다. `openit-admin keys sweep`으로 보고 2.3절대로 판단한다.
+- `cleanup:rowless_clients`: 행 없는 key client를 지우지 않고 남겼다. `openit-admin keys sweep`으로 보고 2.3절의 방법대로 판단한다.
 - `cleanup:idp_unavailable`, `cleanup:all_owners_missing`: 그 회차는 행도 client도 아무것도 지우지 않았다. 주인 확인이 늘 실패하면 정리 전체가 멈춘다. 지워진 환자의 행만 둘 이상 남은 경우도 그렇다. client가 이미 없는 지워진 환자의 행은 정리 작업이 지우지 않는다.
 
 ## 11. 시험하지 않은 것
@@ -429,10 +451,13 @@ docker compose logs app | grep cleanup:
 - Compose 2.40.3, v5.7.1과 Engine 28.5.1, 29.9.3 밖의 판.
 - 실제 서버의 80, 443, 8443(시험은 loopback의 빈 포트에 게시했다)과, 실제 리눅스 서버에서 바깥 기기들로 본 주소별 제한 `on`.
 - 갱신한 TLS 인증서를 갱신 명령이나 `up -d --no-deps --force-recreate proxy`가 쓰게 하는지.
+- 앱이 실패한 채로 `up -d --no-deps proxy`로 프록시만 띄우는 것(7절).
+- 놓친 백업 회차와, 신호로 멈춘 회차 뒤의 unhealthy(2.1절). 서버 밖에서 되돌려 놓은 회차로 하는 복원(2.2절).
+- API 키 사용자용 curl 명령(5.4절)을 적힌 그대로 돌리는 것. 토큰을 받는 흐름 자체는 실모델 문진에서 썼다.
 - `keycloak-master` 일회성 서비스가 실패하는 경우.
 - 비밀값 교체(4절), 사람 master 관리자(6.3절), 관리 이벤트 확인, kcadm으로 하는 key client 목록.
 - 운영 비밀번호 목록 만들기와 거짓 거절 확인(설치 문서 9절), 바꾼 목록을 Keycloak이 시작 없이 다시 읽는지.
-- NTP(설치 문서 8절), Prometheus 붙이기(10절), 로그 드라이버 바꾸기(11절).
+- NTP(설치 문서 8절), Prometheus 붙이기(설치 문서 10절), 로그 드라이버 바꾸기(설치 문서 11절).
 - 프록시를 먼저 멈춰 턴을 끝내는 순서(9절).
 - 갱신 뒤에 SSO 세션이 살아 있는 상태로 관리 화면을 여는 것.
 - 두 번째 realm 적용에서 client secret이 바뀌는 것.

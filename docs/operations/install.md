@@ -55,6 +55,8 @@ GPU가 없는 서버에서 묶음이 어떻게 시작하는지는 시험하지 �
 
 GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9분이 걸렸고 대부분이 vLLM 이미지다. 가중치는 두 폴더가 각각 약 5.7GB다. 가중치의 새 판으로 바꿀 때는 받는 동안 옛 판과 새 판이 함께 있어야 한다(`deploy/openit.env.example`의 가중치 절). 백업 디렉터리(4.6절)도 같은 서버에 있다.
 
+합계는 재지 않았다. 아는 값으로 어림하면 다음과 같다. 고정한 vLLM 이미지는 압축해 10.0GB이고, 이 PC의 다른 판 vLLM 이미지는 풀어서 약 35GB였다. 나머지 이미지는 합쳐 몇 GB다. 가중치는 한 판이 약 11.4GB, 판을 바꾸는 동안 약 23GB다. 이 서버에서 출시 점검을 돌리면 그 캐시가 약 3.3GB다. 그래서 백업을 빼고 약 60GB이고, 여기에 14일치 백업과 여유를 더한다. GPU 서버 시험은 251GB 디스크에서 모자람 없이 돌았다.
+
 ## 2. 이름과 인증서
 
 ### 2.1 두 이름
@@ -82,15 +84,17 @@ GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9
 - ACME 클라이언트의 standalone 방식. 클라이언트가 직접 80을 받으므로, 갱신 전에 프록시를 멈추고 갱신 뒤에 다시 띄우는 hook을 둔다. 그동안 서비스가 몇 초 끊긴다.
 
 ```
-# 갱신 전(hook)
-docker compose stop proxy
+# 갱신 전(hook). hook은 다른 디렉터리에서 돌므로 먼저 저장소 루트로 간다.
+cd /srv/openit && docker compose stop proxy
 # 갱신 뒤(hook): 새 인증서로 프록시를 다시 만든다. 모델 서버는 다시 띄우지 않는다.
-docker compose up -d --no-deps --force-recreate proxy
+cd /srv/openit && docker compose up -d --no-deps --force-recreate proxy
 ```
+
+`/srv/openit`는 저장소를 받은 곳의 예다. `cd` 대신 `docker compose --project-directory /srv/openit …`를 써도 된다.
 
 새 인증서는 프록시 컨테이너를 다시 만들어야 쓰인다. 마운트한 파일을 컨테이너가 만들어질 때 잡기 때문이다. 갱신 명령(운영 절차서 1절)도 프록시를 다시 만들지만 모델 서버까지 다시 띄운다. 위의 `--no-deps --force-recreate proxy` 명령과 갱신 명령이 새 인증서를 쓰게 하는지는 시험하지 않았다. 갱신 뒤에 브라우저에서 인증서의 만료일을 확인한다.
 
-`docker compose` 명령은 모두 저장소 루트(`compose.yaml`과 `.env`가 있는 곳)에서 실행한다.
+`docker compose` 명령은 모두 저장소 루트(`compose.yaml`과 `.env`가 있는 곳)에서 실행한다. 다른 곳에서 실행하면 compose가 다른 프로젝트로 보거나 설정을 찾지 못한다.
 
 ## 3. 저장소 받기와 파일 권한
 
@@ -117,6 +121,8 @@ Docker를 쓸 수 있는 사람(root, `docker` 그룹)은 서버의 root와 같�
 install -m 600 deploy/openit.env.example .env
 ```
 
+이 명령은 처음 설치할 때만 쓴다. 이미 있는 `.env`를 견본으로 덮어써, 모든 비밀값을 잃는다. 갱신 뒤에 견본에 새 설정이 생겼으면 `git diff`로 견본의 바뀐 줄을 보고 `.env`에 손으로 더한다.
+
 `.env`는 커밋하지 않는다(`.gitignore`에 있다). 모든 비밀값이 들어 있다.
 
 `#` 없는 줄은 모두 채운다. 하나라도 비어 있으면 compose가 아무것도 만들지 않고 멈추며, 빠진 이름을 말한다. `# OPENIT_`로 시작하는 줄은 선택이고, 주석인 동안 보이는 값이 쓰인다. 주석을 풀고 비워 두지 않는다.
@@ -139,7 +145,7 @@ DB 비밀번호 셋과 `OPENIT_KEYCLOAK_CONFIG_SECRET`은 첫 시작 때 데이�
 
 `OPENIT_PASSWORD_LIST`는 Keycloak이 거절할 비밀번호 목록 파일의 경로다. 파일이 없거나 읽을 수 없거나 비어 있으면 Keycloak이 시작하지 않는다. 모든 사용자가 읽을 수 있어야 한다(`chmod 644`).
 
-저장소의 `deploy/keycloak/openit-common-passwords.txt`는 시험용 다섯 줄이다. 그것으로도 묶음은 시작하지만 운영에 쓰는 목록이 아니다. 운영 목록은 9절대로 만든다.
+저장소의 `deploy/keycloak/openit-common-passwords.txt`는 시험용 다섯 줄이다. 그것으로도 묶음은 시작하지만 운영에 쓰는 목록이 아니다. 운영 목록은 9절의 방법대로 만든다.
 
 ### 4.5 주소별 제한(Q92, ADR 0014)
 
@@ -229,7 +235,7 @@ docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <us
 - `--no-deps`를 빼지 않는다. 빼면 compose가 먼저 `keycloak-config`를 다시 돌려 realm 파일을 다시 적용하고, 그동안 관리자가 손으로 바꾼 것을 되돌린다.
 - `<username>`은 3~64자의 `a-z`, `0-9`, `.`, `_`, `-`이고 영문 소문자나 숫자로 시작한다. 대문자는 바꾸지 않고 거절한다.
 - openit realm에 새 계정을 만들어 `openit-admins` 그룹에 넣고, 임시 비밀번호(영문자와 숫자 24자)와 필수 동작 "비밀번호 변경", "OTP 설정"을 건다. 계정, 그룹, 비밀번호, 필수 동작은 요청 하나로 함께 만들어지거나 하나도 만들어지지 않는다.
-- 성공하면 표준 출력에 한 번만 이렇게 나온다. 비밀번호는 명령줄, 컨테이너 환경, 셸 기록에 없고, `run --rm`이 끝나면 컨테이너와 그 로그가 지워진다. 터미널 화면에는 남으므로, 받아 적은 뒤 화면 기록을 지운다.
+- 성공하면 표준 출력에 한 번만 이렇게 나온다. 비밀번호는 명령줄, 컨테이너 환경, 셸 기록에 없다. 기본 로그 드라이버(`local`)에서는 `run --rm`이 끝나면 컨테이너와 그 로그가 함께 지워진다. `keycloak-master`의 로그 드라이버를 journald나 syslog로 바꾸면 이 출력이 그쪽에 남거나 서버 밖으로 나간다. 그래서 바꾸지 않는다(11절). 터미널 화면에는 남으므로, 받아 적은 뒤 화면 기록을 지운다.
 
   ```
   username: <username>
@@ -255,7 +261,7 @@ docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <us
 2. 출력의 주소(`https://<OPENIT_AUTH_DOMAIN>/admin/openit/console/`)에서 아이디와 임시 비밀번호로 로그인한다.
 3. Keycloak이 새 비밀번호와 OTP 설정(인증 앱)을 요구한다. 둘을 마치면 관리 화면이 열린다.
 
-이 흐름은 묶음 시험으로 확인했다(`tests/deploy/test_first_admin.py`: 첫 로그인의 두 요구, 그 뒤 환자 승인, 로그와 컨테이너 목록에 비밀번호 없음, 두 번째 실행의 거절).
+이 흐름은 기본 로그 드라이버로 묶음 시험에서 확인했다(`tests/deploy/test_first_admin.py`: 첫 로그인의 두 요구, 그 뒤 환자 승인, 로그와 컨테이너 목록에 비밀번호 없음, 두 번째 실행의 거절).
 
 관리자 화면은 열 때와 새로 고칠 때마다 비밀번호와 OTP를 다시 묻는다(ADR 0010). 그다음 관리자는 이 관리 화면에서 관리자가 만든다. 관리자는 언제나 새 전용 계정이다(운영 절차서 6절).
 
@@ -393,7 +399,11 @@ scrape_configs:
 
 모든 서비스가 Docker `local` 드라이버를 쓴다(컨테이너마다 10MB × 5개). 컨테이너를 지우면 그 로그도 지워지고, 갱신 명령은 모든 컨테이너를 새로 만든다. 서버 밖에 사본을 두는 것은 운영자의 일이다(ASVS 16.4.3). 외부 SaaS로 보내지 않는다.
 
-드라이버를 바꾸려면 저장소 루트에 `compose.override.yaml`을 둔다. `docker compose`는 이 파일을 `compose.yaml`과 자동으로 합친다. 갱신 명령과 `deploy/restore.sh`도 저장소 루트에서 compose를 부르므로 같이 읽는다. `compose.yaml`의 `x-logging` 블록은 그 파일 안에서만 쓰이므로, 서비스마다 바꾼다. journald 예(시험하지 않음):
+드라이버를 바꾸려면 저장소 루트에 `compose.override.yaml`을 둔다. `docker compose`는 이 파일을 `compose.yaml`과 자동으로 합친다. 갱신 명령과 `deploy/restore.sh`도 저장소 루트에서 compose를 부르므로 같이 읽는다. `compose.yaml`의 `x-logging` 블록은 그 파일 안에서만 쓰이므로, 서비스마다 바꾼다.
+
+**`keycloak-master`는 `local`에 둔다.** 운영자가 `docker compose run --rm`으로 돌리는 이 서비스의 출력에는 첫 관리자의 임시 비밀번호(6절)와, 다시 만든 Keycloak 서비스 계정 비밀(운영 절차서 4절)이 나온다. `local`에서는 `run --rm`이 끝나면 그 로그가 지워진다. journald나 syslog로 보내면 그 값이 서버의 로그 저장소에 남거나 서버 밖으로 나간다. 비밀을 출력하는 `run --rm` 일회성 서비스를 새로 두면 그것도 `local`에 둔다.
+
+journald 예(시험하지 않음):
 
 ```yaml
 services:
@@ -402,12 +412,12 @@ services:
   db-upgrade:      {logging: !override {driver: journald}}
   keycloak:        {logging: !override {driver: journald}}
   keycloak-config: {logging: !override {driver: journald}}
-  keycloak-master: {logging: !override {driver: journald}}
   app:             {logging: !override {driver: journald}}
   models-fetch:    {logging: !override {driver: journald}}
   vllm-a:          {logging: !override {driver: journald}}
   vllm-b:          {logging: !override {driver: journald}}
   proxy:           {logging: !override {driver: journald}}
+  # keycloak-master는 넣지 않는다: local 그대로
 ```
 
 - `!override`는 Compose 2.24.4 이상이 읽는다. 이 묶음은 2.40.3 이상을 요구한다.

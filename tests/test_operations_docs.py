@@ -1,8 +1,9 @@
 """The install and operations documents (docs/operations/) name only what exists: every
-setting is in the settings sample or compose.yaml, every `deploy/` path is in the
-repository, every `openit-admin` command and option is in the command's help, every
-`/opt/openit/` script is a file under deploy/ that compose.yaml mounts, and the first-admin
-command carries `--no-deps` (without it the run applies the realm again).
+setting is one the operator sets (the settings sample, or what compose.yaml reads), every
+`deploy/` path is in the repository, every `openit-admin` command and option is in the
+command's help (with its required options), every `/opt/openit/` script is a file under
+deploy/ that compose.yaml mounts, and the first-admin command carries `--no-deps`
+(without it the run applies the realm again).
 """
 
 import contextlib
@@ -49,9 +50,14 @@ def test_the_documents_name_settings_paths_commands_and_scripts() -> None:
         assert re.search(pattern, both), pattern
 
 
-def test_every_setting_named_is_in_the_sample_or_compose(text: str) -> None:
-    known = ENV_EXAMPLE.read_text(encoding="utf-8") + COMPOSE_FILE.read_text(encoding="utf-8")
-    defined = set(re.findall(r"OPENIT_[A-Z0-9_]*[A-Z0-9]", known))
+def _unknown_settings(text: str) -> list[str]:
+    """The `OPENIT_` names in `text` that are not settings the operator can set: those are
+    the sample's lines (filled in or commented) and what compose.yaml reads as `${OPENIT_…`,
+    not the names compose gives a container (such as OPENIT_PUBLIC_BASE_URL)."""
+    sample = ENV_EXAMPLE.read_text(encoding="utf-8")
+    compose = COMPOSE_FILE.read_text(encoding="utf-8")
+    defined = set(re.findall(r"^(?:# )?(OPENIT_[A-Z0-9_]+)=", sample, re.MULTILINE))
+    defined |= set(re.findall(r"\$\{(OPENIT_[A-Z0-9_]+)", compose))
     named = set(re.findall(r"OPENIT_[A-Z0-9_]+", text))
     unknown = []
     for name in sorted(named):
@@ -66,7 +72,18 @@ def test_every_setting_named_is_in_the_sample_or_compose(text: str) -> None:
                 unknown.append(f"{name} (not read by {HOST_SCRIPT_SETTINGS[name]})")
         elif name not in defined:
             unknown.append(name)
-    assert unknown == []
+    return unknown
+
+
+def test_every_setting_named_is_one_the_operator_sets(text: str) -> None:
+    assert _unknown_settings(text) == []
+
+
+def test_a_name_compose_gives_a_container_is_not_a_setting() -> None:
+    """compose.yaml sets OPENIT_PUBLIC_BASE_URL in the app from OPENIT_DOMAIN: not .env's."""
+    assert _unknown_settings("`OPENIT_PUBLIC_BASE_URL`, `OPENIT_DOMAIN`") == [
+        "OPENIT_PUBLIC_BASE_URL"
+    ]
 
 
 def test_every_deploy_path_named_exists(text: str) -> None:
@@ -84,7 +101,9 @@ def _admin_help(*words: str) -> tuple[int, str]:
     return code, out.getvalue()
 
 
-def test_every_openit_admin_command_named_exists(text: str) -> None:
+def _wrong_admin_uses(text: str) -> list[str]:
+    """The `openit-admin` commands in `text` that its help does not have, or that lack an
+    option the help shows as required."""
     uses = re.findall(r"openit-admin ([a-z]+) ([a-z]+)([^`\n]*)", text)
     wrong = []
     for group, action, rest in uses:
@@ -92,10 +111,24 @@ def test_every_openit_admin_command_named_exists(text: str) -> None:
         if code != 0 or not help_text.startswith(f"usage: openit-admin {group} {action}"):
             wrong.append(f"openit-admin {group} {action}")
             continue
+        usage = help_text.split("\n\n", 1)[0]
+        required = re.findall(r"(?<![\w-])--[a-z][a-z-]*", re.sub(r"\[[^\]]*\]", "", usage))
+        for option in required:
+            if not re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", rest):
+                wrong.append(f"openit-admin {group} {action} without {option}")
         for option in re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest):
             if not re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", help_text):
                 wrong.append(f"openit-admin {group} {action} {option}")
-    assert wrong == []
+    return wrong
+
+
+def test_every_openit_admin_command_named_exists(text: str) -> None:
+    assert _wrong_admin_uses(text) == []
+
+
+def test_an_openit_admin_command_without_a_required_option_is_wrong() -> None:
+    assert _wrong_admin_uses("`openit-admin keys revoke`") != []
+    assert _wrong_admin_uses("`openit-admin keys revoke --owner <ID>`") == []
 
 
 def test_every_script_in_a_container_is_a_mounted_deploy_file(text: str) -> None:
@@ -114,16 +147,28 @@ def test_every_script_in_a_container_is_a_mounted_deploy_file(text: str) -> None
     assert wrong == []
 
 
-def test_the_first_admin_command_never_runs_the_realm_apply() -> None:
-    lines = [
+def _first_admin_without_no_deps(text: str) -> tuple[int, list[str]]:
+    """How many commands in `text` run first-admin.sh through compose, and those of them
+    without `--no-deps`."""
+    joined = re.sub(r"\\\n[ \t]*", " ", text)  # a command continued with a backslash
+    commands = [
         line
-        for doc in DOCS
-        for line in _text(doc).splitlines()
+        for line in joined.splitlines()
         if "first-admin.sh" in line and "docker compose" in line
     ]
-    assert lines, "the first-admin command is not given"
-    without = [line for line in lines if "run --rm --no-deps keycloak-master " not in line]
+    without = [line for line in commands if "run --rm --no-deps keycloak-master " not in line]
+    return len(commands), without
+
+
+def test_the_first_admin_command_never_runs_the_realm_apply() -> None:
+    count, without = _first_admin_without_no_deps("\n".join(_text(doc) for doc in DOCS))
+    assert count > 0, "the first-admin command is not given"
     assert without == []
+
+
+def test_a_first_admin_command_on_two_lines_is_checked_too() -> None:
+    text = "docker compose run --rm \\\n  keycloak-master /opt/openit/first-admin.sh x\n"
+    assert _first_admin_without_no_deps(text)[1] != []
 
 
 def test_no_path_outside_the_repository(text: str) -> None:
