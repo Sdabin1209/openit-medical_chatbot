@@ -242,17 +242,21 @@ services:
         condition: service_healthy
     networks: [internal]
 
-  # The master realm's public address, which config-cli cannot set, its content policy
-  # and its events (see the script).
+  # The master realm's public address, which config-cli cannot set, its content policy,
+  # its events and its lockout (see the script). Also the operator's command for the first
+  # openit admin, right after the first `up -d` (deploy/keycloak/first-admin.sh):
+  #   docker compose run --rm keycloak-master /opt/openit/first-admin.sh <username>
   keycloak-master:
     <<: *one-shot
     image: *keycloak-image
-    entrypoint: ["/bin/sh", "/opt/openit/set-master-url.sh"]
+    entrypoint: ["/bin/sh"]
+    command: ["/opt/openit/set-master-url.sh"]
     environment:
       OPENIT_AUTH_DOMAIN: ${OPENIT_AUTH_DOMAIN:?the login server's domain name}
       KC_CLI_CLIENT_SECRET: ${OPENIT_KEYCLOAK_CONFIG_SECRET:?the secret keycloak-config logs in with}
     volumes:
       - ./deploy/keycloak/set-master-url.sh:/opt/openit/set-master-url.sh:ro
+      - ./deploy/keycloak/first-admin.sh:/opt/openit/first-admin.sh:ro
     depends_on:
       keycloak-config:
         condition: service_completed_successfully
