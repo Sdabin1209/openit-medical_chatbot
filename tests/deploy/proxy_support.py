@@ -27,6 +27,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final, cast
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
@@ -105,7 +106,7 @@ class Proxy:
 
     def __init__(self, install: Bundle) -> None:
         self.ports = {port: install.published("proxy", port) for port in (80, 443, 8443)}
-        self.certificate = install.directory / "tls.crt"
+        self.certificate = Path(install.values["OPENIT_TLS_DIR"]) / "tls.crt"
 
     def context(self) -> ssl.SSLContext:
         """Verifies the install's self-signed certificate."""

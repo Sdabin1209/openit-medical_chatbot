@@ -52,7 +52,9 @@ def _sh(image: str, script: str) -> str:
 
 
 def test_the_build_context_leaves_out_env_files_and_node_modules(tmp_path: Path) -> None:
-    """The web stage copies all of web/, and Vite reads a `.env` there into web/dist."""
+    """The web stage copies all of web/, and Vite reads a `.env` there into web/dist. The
+    certificate folders new-env makes in the repository (tls/, tls-acme/, test-tls/) stay
+    out too, as `.env` does."""
     unreachable = docker_unreachable()
     if unreachable is not None:
         pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
@@ -69,6 +71,9 @@ def test_the_build_context_leaves_out_env_files_and_node_modules(tmp_path: Path)
         "node_modules/a.js",
         "web/node_modules/a.js",
         "web/src/node_modules/a.js",
+        "tls/tls.key",
+        "tls-acme/.well-known/acme-challenge/x",
+        "test-tls/tls.key",
     )
     kept = ("web/src/main.ts", "web/src/env.ts", "src/openit/__init__.py")
     for name in (*left_out, *kept):

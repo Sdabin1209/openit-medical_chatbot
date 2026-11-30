@@ -17,8 +17,6 @@ What single parts of the install do is pinned by the other files of tests/deploy
 """
 
 import asyncio
-import shutil
-import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -38,6 +36,7 @@ from tests.deploy.compose_support import (
     ROOT,
     Bundle,
     bundle,
+    copy_repository,
 )
 from tests.deploy.fake_vllm import REPLY_PIECES
 from tests.deploy.proxy_support import (
@@ -89,32 +88,12 @@ _RECORD_REPLIES: Final = """
 # --- The install ------------------------------------------------------------------------------
 
 
-def _copy_repository(destination: Path) -> Path:
-    """The working tree's files, without what git ignores: what an operator has."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    for name in filter(None, listed.stdout.split("\0")):
-        source = ROOT / name
-        if not source.is_file():  # Deleted, not committed yet.
-            continue
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)  # With its mode: mounted files must stay readable.
-    return destination
-
-
 @pytest.fixture(scope="module")
 def running(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Bundle]:
     unreachable = docker_unreachable()
     if unreachable is not None:
         pytest.skip(f"the Docker daemon is unreachable: {unreachable}")
-    repository = _copy_repository(tmp_path_factory.mktemp("repository"))
+    repository = copy_repository(tmp_path_factory.mktemp("repository"))
     with bundle(tmp_path_factory.mktemp("flow"), root=repository) as install:
         install.up()
         yield install

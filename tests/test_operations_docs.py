@@ -173,3 +173,35 @@ def test_a_first_admin_command_on_two_lines_is_checked_too() -> None:
 
 def test_no_path_outside_the_repository(text: str) -> None:
     assert re.findall(r"/home/[^\s`]*", text) == []
+
+
+def _hook_reload() -> str:
+    """The command deploy/tls-renewed.sh runs to have the proxy read a new certificate."""
+    script = (ROOT / "deploy" / "tls-renewed.sh").read_text(encoding="utf-8")
+    found = re.search(r'^readonly RELOAD="([^"]+)"$', script, re.MULTILINE)
+    assert found is not None, "deploy/tls-renewed.sh names no RELOAD command"
+    return found.group(1)
+
+
+# The line deploy/new-env.sh prod prints (with the folder, the names and the hook filled in).
+_CERTBOT_LINE = re.compile(
+    r"sudo certbot certonly --webroot -w \S+ -d \S+ -d \S+ --deploy-hook \S*/deploy/tls-renewed\.sh"
+)
+
+
+def test_the_certificate_steps_are_the_ones_the_scripts_run() -> None:
+    """The install document gives the certbot line deploy/new-env.sh prints; a certificate
+    reaches the proxy by the reload the renewal hook runs, never by stopping or making the
+    proxy again; the runbook checks the renewal without changing anything (ADR 0019)."""
+    install, runbook = (_text(doc) for doc in DOCS)
+    new_env = (ROOT / "deploy" / "new-env.sh").read_text(encoding="utf-8")
+    assert "printf '  sudo certbot certonly --webroot -w %q -d %s -d %s --deploy-hook %q" in (
+        new_env
+    )
+    assert _CERTBOT_LINE.search(install), "install.md gives no certbot line"
+    reload = _hook_reload()
+    assert reload in install and reload in runbook
+    # The old renewal: a hook stopping the proxy for certbot --standalone, then making it again.
+    for stale in ("standalone", "&& docker compose stop proxy", "--force-recreate proxy"):
+        assert stale not in install + runbook, stale
+    assert "sudo certbot renew --dry-run" in runbook
