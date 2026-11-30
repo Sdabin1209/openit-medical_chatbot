@@ -13,7 +13,7 @@ describe("SessionStrip", () => {
     expect(bar()).toHaveAttribute("value", "12");
     expect(bar()).toHaveAttribute("max", "31");
     expect(bar()).toHaveAttribute("aria-valuetext", "12 / 31 항목");
-    expect(screen.getByText("생활 습관을 함께 확인하고 있어요")).toBeVisible();
+    expect(screen.getByText("문진을 함께 작성하고 있어요")).toBeVisible();
   });
 
   it("says 완료 with a full bar for a session that ended", () => {
@@ -60,7 +60,7 @@ describe("SessionStrip", () => {
 
   it("leaves the bar out while the form has not been read", () => {
     render(<SessionStrip status="active" progress={null} />);
-    expect(screen.getByText("생활 습관을 함께 확인하고 있어요")).toBeVisible();
+    expect(screen.getByText("문진을 함께 작성하고 있어요")).toBeVisible();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 

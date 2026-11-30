@@ -13,9 +13,10 @@ export const STATUS_TEXT: Record<SessionStatus, string> = {
 /**
  * The line under the brand bar on the session screens and the start screen (the mockup's way of
  * saying it). Only an ended session has finished its answers; the others say what stopped them.
+ * None names a topic of the questionnaire: that is the questionnaire data's to say (ADR 0018).
  */
 export const STATUS_LINE: Record<SessionStatus, string> = {
-  active: "생활 습관을 함께 확인하고 있어요",
+  active: "문진을 함께 작성하고 있어요",
   ended: "답변 정리를 마쳤어요",
   aborted: "문진이 중단되었어요",
   closed: "문진이 닫혔어요",

@@ -168,13 +168,22 @@
   margin-top: var(--space-3);
 }
 
+/* As wide as its dots, not as the words under it. */
 .typing {
   display: flex;
+  align-self: flex-start;
   gap: var(--space-1);
   padding: var(--bubble-padding-block) var(--bubble-padding-inline);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-bubble);
   background: var(--color-surface);
+}
+
+/* The waiting words under the dots: small and quiet, but there for everyone. */
+.typing-words {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
 }
 
 /* Mockup .dots: each dot fades in and out, one after the other. */

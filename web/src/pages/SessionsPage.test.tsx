@@ -88,7 +88,9 @@ describe("SessionsPage", () => {
     const start = title.closest(".start")!;
     expect(start).not.toBeNull();
     expect(start.querySelector("svg.bot-icon")).toHaveAttribute("aria-hidden", "true");
-    expect(within(start as HTMLElement).getByText(/AI와 대화하며 생활 습관 문진을 작성해요/)).toBeVisible();
+    expect(within(start as HTMLElement).getByText(/AI와 대화하며 건강 문진을 작성해요/)).toBeVisible();
+    // Which topics a questionnaire asks about is the questionnaire data's to say, not the screen's.
+    expect(document.body).not.toHaveTextContent("생활 습관");
     expect(within(start as HTMLElement).getByRole("button", { name: "새 문진 시작" })).toBeVisible();
     expect(screen.getByText("문진을 시작할 준비가 되었어요")).toBeVisible();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();

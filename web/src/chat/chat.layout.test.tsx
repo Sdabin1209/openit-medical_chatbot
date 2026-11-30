@@ -28,6 +28,14 @@ describe("chat layout", () => {
     expect(reduced).toMatch(/\.typing-dot\s*\{[^}]*animation:\s*none/);
   });
 
+  // The words under the waiting dots: small and muted, but shown.
+  it("shows the waiting words in small muted text", () => {
+    expect(declarations(".typing-words")).toMatch(/color:\s*var\(--color-text-muted\)/);
+    expect(declarations(".typing-words")).toMatch(/font-size:\s*var\(--font-size-small\)/);
+    // The dots' bubble keeps its own width above the wider words.
+    expect(declarations(".typing")).toMatch(/align-self:\s*flex-start/);
+  });
+
   // One focus indicator: the ring from base.css. A too-long box shows the warning colour instead.
   it("draws one focus ring on the box, and a too-long box in the warning colour", () => {
     expect(rules).not.toMatch(/\.composer-box:focus/);

@@ -1112,7 +1112,7 @@ describe("SessionPage: the progress strip", () => {
     expect(screen.getByText("3 / 14 항목")).toBeVisible();
     expect(bar()).toHaveAttribute("value", "3");
     expect(bar()).toHaveAttribute("max", "14");
-    expect(screen.getByText("생활 습관을 함께 확인하고 있어요")).toBeVisible();
+    expect(screen.getByText("문진을 함께 작성하고 있어요")).toBeVisible();
     expect(bar().compareDocumentPosition(log())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 

@@ -61,7 +61,7 @@ describe("FormPage", () => {
   it.each([
     ["aborted", "문진이 중단되었어요"],
     ["closed", "문진이 닫혔어요"],
-    ["active", "생활 습관을 함께 확인하고 있어요"],
+    ["active", "문진을 함께 작성하고 있어요"],
   ])("shows only the count for a %s session", async (status, line) => {
     const body = { ...madeUp, status, progress: { done: 12, total: 31 } };
     renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));

@@ -43,16 +43,20 @@ function Bubble({ who, text }: { who: "patient" | "counselor"; text: string }) {
   );
 }
 
-/** Three dots in the counselor's place until its words come. The status lines below say it in words. */
-function Typing() {
+/**
+ * Three dots in the counselor's place until its words come, and under them the same in words, shown
+ * and read where they stand (no live region). In the queue the status line says 대기 중 instead.
+ */
+function Typing({ words }: { words: boolean }) {
   return (
-    <div className="speaker speaker--typing" aria-hidden="true">
+    <div className="speaker speaker--typing">
       <FromCounselor>
-        <div className="typing">
+        <div className="typing" aria-hidden="true">
           <span className="typing-dot" />
           <span className="typing-dot" />
           <span className="typing-dot" />
         </div>
+        {words && <p className="typing-words">답을 기다리는 중입니다.</p>}
       </FromCounselor>
     </div>
   );
@@ -116,13 +120,10 @@ export function ChatLog({ turns, pending, visible, logRef }: Props) {
           {pending !== null && pending.utterance !== null && <Bubble who="patient" text={pending.utterance} />}
           {pending !== null && pending.reply !== "" && <Bubble who="counselor" text={pending.reply} />}
         </ol>
-        {pending !== null && pending.reply === "" && <Typing />}
+        {pending !== null && pending.reply === "" && <Typing words={!pending.waiting} />}
         <p className="chat-status" role="status">
           {pending?.waiting === true ? "대기 중" : ""}
         </p>
-        {pending !== null && !pending.waiting && pending.reply === "" && (
-          <p className="visually-hidden">답을 기다리는 중입니다.</p>
-        )}
       </div>
       {left !== null && said > left && (
         <button

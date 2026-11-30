@@ -63,18 +63,27 @@ describe("ChatLog", () => {
     expect(container.querySelector(".bubble--patient")).toHaveTextContent("나: 내 말");
   });
 
-  it("shows three dots while the reply is on its way, outside the list, and keeps the words for screen readers", () => {
+  it("shows three dots while the reply is on its way, outside the list, and the words under them", () => {
     const { container, rerender } = render(<ChatLog turns={turns} pending={pending("")} visible />);
     expect(dots(container)).not.toBeNull();
     expect(dots(container)!.closest("[aria-hidden='true']")).not.toBeNull();
     expect(dots(container)!.closest("ol")).toBeNull();
-    expect(screen.getByText("답을 기다리는 중입니다.")).toBeInTheDocument();
+    // The words show for the eye too (small, muted), under the dots, and are read where they stand:
+    // not hidden, not a live region, so nothing announces them a second time.
+    const words = screen.getByText("답을 기다리는 중입니다.");
+    expect(words).toBeVisible();
+    expect(words.closest(".visually-hidden, [aria-hidden='true']")).toBeNull();
+    expect(words.closest("[aria-live], [role=status], [role=alert], [role=log]")).toBeNull();
+    expect(words).toHaveClass("typing-words");
+    expect(dots(container)!.compareDocumentPosition(words)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getAllByText("답을 기다리는 중입니다.")).toHaveLength(1);
     expect(screen.getAllByRole("listitem").map(heard)).toEqual(["상담원: 첫 인사", "나: 내 말", "상담원: 둘째 답", "나: 셋째 말"]);
 
     // Waiting in the queue: the dots stay and the status says so.
     rerender(<ChatLog turns={turns} pending={{ ...pending(""), waiting: true }} visible />);
     expect(dots(container)).not.toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("대기 중");
+    expect(screen.queryByText("답을 기다리는 중입니다.")).not.toBeInTheDocument();
 
     rerender(<ChatLog turns={turns} pending={pending("답")} visible />);
     expect(dots(container)).toBeNull();

@@ -353,7 +353,8 @@ describe("QuestionnaireForm: revisiting a finished item", () => {
   });
 
   it("says why the buttons wait, and nothing once they work again", async () => {
-    const reason = "진행 중인 대화가 끝나면 누를 수 있습니다.";
+    // Neutral: the buttons also wait after an abort and while the outcome is read, not only during a turn.
+    const reason = "지금은 누를 수 없습니다.";
     const onRevisit = vi.fn(() => true);
     const { rerender } = render(form(revisitable("a1", "c1"), true, onRevisit));
     await userEvent.click(toggle("1번 Apple"));

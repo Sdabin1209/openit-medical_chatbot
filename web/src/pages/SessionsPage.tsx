@@ -73,7 +73,7 @@ export function SessionsPage() {
         <BotIcon className="start-icon" />
         <h1 className="start-title">건강 문진 도우미</h1>
         <p className="start-text">
-          AI와 대화하며 생활 습관 문진을 작성해요.
+          AI와 대화하며 건강 문진을 작성해요.
           <br />
           말하듯 편하게 답해 주세요.
         </p>

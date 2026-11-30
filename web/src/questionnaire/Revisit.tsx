@@ -14,8 +14,12 @@ const NOTHING = new Set<string>();
 /** The item as the paper shows it: its number and its text. */
 const nameOf = (item: ItemView): string => `${item.prefix}번 ${item.text}`;
 
-/** Why the buttons wait: a turn or a revisit runs, or its outcome is still being read. */
-const WAIT_REASON = "진행 중인 대화가 끝나면 누를 수 있습니다.";
+/**
+ * Why the buttons wait. They wait while a turn or a revisit runs, while its outcome is read, after
+ * an abort and on a session that no longer takes answers; the form knows only that they wait, so
+ * the words say no more than that.
+ */
+const WAIT_REASON = "지금은 누를 수 없습니다.";
 
 interface ButtonProps {
   item: ItemView;
