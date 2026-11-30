@@ -2,6 +2,7 @@ from typing import TypedDict
 
 import pytest
 
+from openit.domain.progress import first_open_item
 from openit.domain.turn.apply_values import ApplyValuesIn, apply_values, apply_values_node
 from openit.domain.types import Action, AOutput, SessionState
 from tests.domain.turn.fakes import a_output, a_value, load_mini, make_ports, make_session, run_node
@@ -37,15 +38,38 @@ def test_corrected_value_replaces_the_saved_one() -> None:
         (Action.SKIP, None, ""),
     ],
 )
-def test_hold_sets_reason_on_unsaved_targets_only(
-    action: Action, reason: str | None, expected_reason: str
-) -> None:
+def test_hold_blanks_its_targets(action: Action, reason: str | None, expected_reason: str) -> None:
     session = make_session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10})
     output = a_output(action, targets=("Q4_1.years", "Q4_1.period"), reason=reason)
     new = apply_values(session, output, MINI)
-    # The saved target keeps its value and gets no blank reason (Q64).
-    assert new.saved == session.saved
-    assert new.blank_reasons == {"Q4_1.period": expected_reason}
+    # HOLD and SKIP leave their targets blank: an older value of a target goes (Q100, which
+    # replaces Q64's "keep it"), so the form says what the counselor says.
+    assert new.saved == {"Q4.answer": True}
+    assert new.blank_reasons == {"Q4_1.years": expected_reason, "Q4_1.period": expected_reason}
+
+
+def test_hold_keeps_a_target_it_saves_in_the_same_output() -> None:
+    session = make_session(MINI, "Q4_1", {"Q4.answer": True, "Q4_1.years": 10})
+    output = a_output(
+        Action.HOLD,
+        a_value("Q4_1.years", 12),
+        targets=("Q4_1.years", "Q4_1.period"),
+        reason="UNCERTAIN",
+    )
+    new = apply_values(session, output, MINI)
+    assert new.saved == {"Q4.answer": True, "Q4_1.years": 12}
+    assert new.blank_reasons == {"Q4_1.period": "UNCERTAIN"}
+
+
+def test_hold_on_a_branch_answer_hides_the_branch_and_keeps_its_values() -> None:
+    session = make_session(MINI, "Q4", {"Q4.answer": True, "Q4_1.years": 10})
+    output = a_output(Action.HOLD, targets=("Q4.answer",), reason="UNCERTAIN")
+    new = apply_values(session, output, MINI)
+    # Q4_1 no longer applies; its own values stay stored and hidden, as for any branch (Q79).
+    assert new.saved == {"Q4_1.years": 10}
+    assert new.blank_reasons == {"Q4.answer": "UNCERTAIN"}
+    assert "Q4" in new.closed
+    assert first_open_item(new, MINI) != "Q4_1"
 
 
 def test_saved_value_clears_blank_reason() -> None:

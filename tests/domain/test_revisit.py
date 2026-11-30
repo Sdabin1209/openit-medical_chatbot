@@ -8,8 +8,9 @@ from openit.domain.revisit import (
     reopen,
     revisitable_items,
 )
-from openit.domain.types import REASK_LIMIT, PendingReask, SessionState, SessionStatus
-from tests.domain.turn.fakes import load_mini, make_session
+from openit.domain.turn.apply_values import apply_values
+from openit.domain.types import REASK_LIMIT, Action, PendingReask, SessionState, SessionStatus
+from tests.domain.turn.fakes import a_output, load_mini, make_session
 
 MINI = load_mini().questionnaire
 
@@ -152,3 +153,16 @@ def test_reopen_refuses_an_item_that_is_not_revisitable_by_name(
 
     assert caught.value.item_id == item_id
     assert item_id in str(caught.value)
+
+
+def test_a_revisited_answer_held_on_the_next_turn_is_left_blank() -> None:
+    # GPU run 3: "잘 모르겠어요" on a revisited item came back as HOLD; the old answer stayed
+    # while the counselor said it would leave it blank. HOLD now blanks its targets (Q100).
+    reopened = reopen(_ended(), MINI, "Q4")
+    held = apply_values(
+        reopened, a_output(Action.HOLD, targets=("Q4.answer",), reason="UNCERTAIN"), MINI
+    )
+
+    assert "Q4.answer" not in held.saved
+    assert held.blank_reasons["Q4.answer"] == "UNCERTAIN"
+    assert "Q4" in held.closed
