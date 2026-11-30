@@ -29,6 +29,7 @@ docker compose up -d --build --force-recreate
 - 앱 이미지를 새로 빌드하고, 모든 컨테이너를 새로 만든다.
 - `db-upgrade`가 데이터베이스를 최신 구조로 옮긴다(`openit-admin db upgrade`). 기록은 그대로 남는다.
 - `keycloak-config`가 `deploy/keycloak/openit-realm.json`을 다시 적용하고, `keycloak-master`가 master realm의 값(주소, 화면 CSP, 이벤트, 로그인 잠금)을 다시 건다. 관리자가 관리 화면에서 realm 파일에 있는 값을 바꿨다면 파일의 값으로 돌아간다.
+- Keycloak 컨테이너가 새로 만들어지며 로그인 화면 테마(`deploy/keycloak/themes/openit/`)를 새로 읽는다. 컨테이너를 다시 시작(`restart`)만 하면 자원 주소가 그대로여서, 전에 로그인 화면을 연 브라우저는 옛 모양을 30일까지 보일 수 있다.
 - `models-fetch`가 가중치를 확인하고, 두 모델 서버가 다시 뜬다.
 
 대가:

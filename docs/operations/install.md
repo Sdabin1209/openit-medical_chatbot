@@ -100,7 +100,7 @@ cd /srv/openit && docker compose up -d --no-deps --force-recreate proxy
 
 ## 3. 저장소 받기와 파일 권한
 
-`deploy/`에서 마운트하는 파일은 모든 사용자가 읽을 수 있어야 한다. 컨테이너가 각자 다른 사용자로 돌기 때문이다. umask가 027이나 077인 셸에서 받으면 Keycloak(비밀번호 목록), keycloak-config(realm 파일), PostgreSQL 초기화 스크립트가 파일을 읽지 못해 설치가 멈춘다.
+`deploy/`에서 마운트하는 파일은 모든 사용자가 읽을 수 있어야 한다. 컨테이너가 각자 다른 사용자로 돌기 때문이다. umask가 027이나 077인 셸에서 받으면 Keycloak(비밀번호 목록), keycloak-config(realm 파일), PostgreSQL 초기화 스크립트가 파일을 읽지 못해 설치가 멈춘다. 로그인 화면 테마(`deploy/keycloak/themes/openit/`)를 읽지 못하면 Keycloak은 멈추지 않고 기본 모양의 로그인 화면을 보인다.
 
 ```
 umask 022

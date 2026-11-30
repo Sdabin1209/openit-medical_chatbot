@@ -4,7 +4,8 @@
 The realm is applied the way the install applies it: keycloak-config-cli, with
 deploy/keycloak/config-cli.settings, over deploy/keycloak/openit-realm.json, then
 deploy/keycloak/set-master-url.sh, with their install-time values set to test values. The
-common-password list is mounted where `passwordBlacklist` reads it. Tests get user tokens
+common-password list is mounted where `passwordBlacklist` reads it, and the login theme
+where Keycloak finds themes, as compose.yaml mounts both. Tests get user tokens
 through a test-only client that this fixture adds over the Admin API with direct access
 grants on; the realm file never has such a client.
 
@@ -58,6 +59,9 @@ MASTER_URL_SCRIPT_IN_CONTAINER = "/opt/openit/" + MASTER_URL_SCRIPT.name
 PASSWORD_LIST = DEPLOY_DIR / "openit-common-passwords.txt"
 # passwordBlacklist(<name>) reads <data dir>/password-blacklists/<name>.
 PASSWORD_LIST_IN_CONTAINER = "/opt/keycloak/data/password-blacklists/" + PASSWORD_LIST.name
+# The realm's login theme (`loginTheme`), mounted as compose.yaml mounts it.
+THEME = DEPLOY_DIR / "themes" / "openit"
+THEME_IN_CONTAINER = "/opt/keycloak/themes/" + THEME.name
 
 REALM = "openit"
 WEB_CLIENT_ID = "openit-web"
@@ -324,6 +328,7 @@ def _keycloak_container(
     """What every test Keycloak has, as the bundle's does: the password list, the
     config-cli service account and its name on the network."""
     container.with_volume_mapping(PASSWORD_LIST, PASSWORD_LIST_IN_CONTAINER, "ro")
+    container.with_volume_mapping(THEME, THEME_IN_CONTAINER, "ro")
     container.with_network(network)
     container.with_network_aliases(KEYCLOAK_HOST)
     container.with_env("KC_BOOTSTRAP_ADMIN_CLIENT_ID", CONFIG_CLIENT_ID)

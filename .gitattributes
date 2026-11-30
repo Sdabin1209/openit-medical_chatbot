@@ -2,3 +2,5 @@ model-prompts/** text eol=lf
 # Read by programs inside Linux containers.
 compose.yaml text eol=lf
 deploy/** text eol=lf
+# Pictures under deploy/ (the login theme's logos) are bytes, not text.
+deploy/**/*.png binary

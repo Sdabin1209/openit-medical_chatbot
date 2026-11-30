@@ -12,7 +12,8 @@ on a mapped port: all three engines keep its Secure cookies on localhost, so it 
 https of its own here.
 
 With `OPENIT_SCREENSHOT_DIR` set, the Chromium runs (desktop, phone and 320 px) save
-full-page screenshots there for a person to look at: the start screen, the conversation
+full-page screenshots there for a person to look at: the welcome page, Keycloak's login (also
+with a wrong password) and registration in the openit theme, the start screen, the conversation
 (and on a narrow screen each tab), a failed turn, the list, a delete question, the result
 page, the API keys and a revisit confirmation. Nothing compares them. Only Chromium takes
 them: WebKit's screenshot adds a style element, which the page's policy refuses, and that
@@ -333,12 +334,15 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await expect(page.locator("html")).to_have_attribute("lang", "ko")
     await expect(page.locator("#kc-login")).to_contain_text("로그인")
     await watch.screen("keycloak-login")
+    await watch.shot(f"keycloak-login-{label}")
     await _log_in(page, username, password)  # No such user yet.
     await expect(page.get_by_text("잘못된 사용자 이름 또는 비밀번호")).to_be_visible()
     await watch.screen("keycloak-login-wrong")
+    await watch.shot(f"keycloak-login-wrong-{label}")
     await page.locator("#kc-registration a").click()
     await expect(page.locator("#password-confirm")).to_be_visible()
     await watch.screen("keycloak-register")
+    await watch.shot(f"keycloak-register-{label}")
     await _register(page, username, password)
 
     # Waiting for approval.
