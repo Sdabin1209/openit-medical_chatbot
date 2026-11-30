@@ -62,6 +62,12 @@ describe("the frame at 320 px", () => {
     expect(declarations(phone, ".brand-logo")).toMatch(/var\(--brand-logo-height-narrow\)/);
   });
 
+  // The logos are links (Q99). The narrow OpenIt logo is 21 px tall: its link keeps WCAG 2.5.8's
+  // 24 px minimum without the 44 px of the menu, so the brand row does not grow on a phone.
+  it("gives each logo link at least the minimum target height", () => {
+    expect(declarations(brandCss, ".brand-link")).toMatch(/min-height:\s*var\(--target-size-minimum\)/);
+  });
+
   it("wraps the strip and, on a phone, gives the bar the rest of its own row", () => {
     expect(declarations(stripCss, ".session-strip")).toMatch(/flex-wrap:\s*wrap/);
     const phone = block(strip(stripCss), PHONE);
