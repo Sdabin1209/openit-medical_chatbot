@@ -4,14 +4,15 @@
 web/package-lock.json and every image pinned in compose.yaml and the Dockerfile. It writes
 a CycloneDX SBOM, Trivy's whole report and the list of fixable HIGH or CRITICAL
 vulnerabilities for each target, prints a summary line per target, and exits 1 when any
-target has such a vulnerability. `--list` prints the targets without running anything.
+target has such a vulnerability that deploy/trivyignore.yaml does not accept (that file
+is read by the gate only; an entry needs a reason and an expiry, and an expired one fails
+the check). `--list` prints the targets without running anything.
 
 The first part reads the files and runs the script against a stand-in `docker` that
 records what it is asked to do. The second (`integration`) runs the real scanner: it
 downloads Trivy's databases and reads the pinned images from their registries.
 """
 
-import itertools
 import json
 import os
 import re
@@ -139,10 +140,12 @@ def test_trivy_is_pinned_by_tag_and_digest_and_recorded_in_the_notes() -> None:
 # --- The script against a stand-in docker -----------------------------------------------------
 
 # Records each call as a JSON line and answers like Trivy's image would, as told by FAKE_*:
-# FAKE_FIXABLE names targets with a fixable HIGH or CRITICAL vulnerability, FAKE_FAIL
-# targets whose scan fails.
+# FAKE_FIXABLE names targets with two fixable HIGH or CRITICAL vulnerabilities
+# (CVE-0000-0001 and CVE-0000-0002), FAKE_FAIL targets whose scan fails, FAKE_DB_FAIL a
+# failed database download. The gate leaves out, as ignored, what the ignore file it is
+# given names (by id).
 _FAKE_DOCKER: Final = r"""#!/usr/bin/python3 -I
-import json, os, sys
+import json, os, re, sys
 
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
@@ -157,6 +160,11 @@ for flag, value in zip(args, args[1:]):
 image = next(i for i, arg in enumerate(args) if "aquasecurity/trivy" in arg)
 trivy = args[image + 1:]
 target = trivy[-1]
+def host_path(inside):
+    for mount, host in mounts.items():
+        if inside == mount or inside.startswith(mount + "/"):
+            return host + inside[len(mount):]
+    raise SystemExit("not mounted: " + inside)
 if os.environ.get("FAKE_DB_FAIL") and "--download-db-only" in trivy:
     sys.exit(1)
 if trivy[:1] == ["version"]:
@@ -169,22 +177,34 @@ if trivy[:1] in (["image"], ["fs"]) and "--download-db-only" not in trivy \
     print("FATAL scan failed", file=sys.stderr)
     sys.exit(1)
 if "--output" in trivy:
-    out = trivy[trivy.index("--output") + 1]
-    inside, rest = "/" + out.split("/")[1], out.split("/", 2)[2]
-    path = os.path.join(mounts[inside], rest)
+    path = host_path(trivy[trivy.index("--output") + 1])
     fmt = trivy[trivy.index("--format") + 1]
-    found = fmt == "template" and matches("FAKE_FIXABLE")
+    lines, found = [], False
+    if fmt == "template" and matches("FAKE_FIXABLE"):
+        ignored = set()
+        ignorefile = trivy[trivy.index("--ignorefile") + 1]
+        if ignorefile:
+            with open(host_path(ignorefile)) as file:
+                ignored = set(re.findall(r"^  - id: (\S+)$", file.read(), re.M))
+        for severity, vuln in (("HIGH", "CVE-0000-0001"), ("CRITICAL", "CVE-0000-0002")):
+            line = f"{severity} {vuln} somepkg 1.0 fixed in 1.1 (x)"
+            if vuln not in ignored:
+                lines.append(line)
+                found = True
+            elif "--show-suppressed" in trivy:
+                lines.append(f"ignored {line}: as the ignore file says")
     with open(path, "w") as file:
         if fmt == "cyclonedx":
             file.write('{"bomFormat": "CycloneDX"}')
         elif fmt == "json":
             file.write("{}")
-        elif found:
-            file.write("HIGH CVE-0000-0001 somepkg 1.0 fixed in 1.1 (x)\n")
-            file.write("CRITICAL CVE-0000-0002 otherpkg 2.0 fixed in 2.1 (x)\n")
+        else:
+            file.write("".join(line + "\n" for line in lines))
     if found:
         sys.exit(10)
 """
+
+IGNORES: Final = ROOT / "deploy" / "trivyignore.yaml"
 
 
 @dataclass(frozen=True)
@@ -194,15 +214,18 @@ class Run:
     calls: list[list[str]]
 
 
-def _run(directory: Path, *args: str, fake: Mapping[str, str] | None = None) -> Run:
+def _run(
+    directory: Path, *args: str, fake: Mapping[str, str] | None = None, script: Path = SCRIPT
+) -> Run:
     bin_dir = directory / "bin"
     bin_dir.mkdir(exist_ok=True)
     docker = bin_dir / "docker"
     docker.write_text(_FAKE_DOCKER, encoding="utf-8")
     docker.chmod(0o755)
     log = directory / "calls"
+    log.unlink(missing_ok=True)
     result = subprocess.run(
-        [str(SCRIPT), *args],
+        [str(script), *args],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -222,6 +245,18 @@ def _run(directory: Path, *args: str, fake: Mapping[str, str] | None = None) -> 
     return Run(result.returncode, result.stdout, calls)
 
 
+def _repository(directory: Path, ignores: str) -> Path:
+    """A copy of what the script reads, with `ignores` as deploy/trivyignore.yaml."""
+    repository = directory / "repository"
+    (repository / "deploy").mkdir(parents=True)
+    script = repository / "deploy" / SCRIPT.name
+    shutil.copy2(SCRIPT, script)
+    shutil.copy2(COMPOSE_FILE, repository / "compose.yaml")
+    shutil.copy2(DOCKERFILE, repository / "Dockerfile")
+    (repository / "deploy" / "trivyignore.yaml").write_text(ignores, encoding="utf-8")
+    return script
+
+
 def _name(kind: str, target: str) -> str:
     """The file name the script gives a target's reports (see the script)."""
     return f"{kind}-" + re.sub(r"[^A-Za-z0-9._-]", "_", target.split("@")[0])
@@ -234,6 +269,9 @@ def _summary(output: str) -> dict[str, str]:
         for line in lines
         if line.count(": ") >= 2
     }
+
+
+CLEAN: Final = "0 fixable HIGH or CRITICAL, 0 ignored"
 
 
 @pytest.mark.parametrize("args", [[], ["a", "b"], ["--nonsense"]])
@@ -260,13 +298,15 @@ def test_a_clean_run_writes_an_sbom_and_reports_for_every_target(tmp_path: Path)
     targets = _list()
     summary = _summary(run.output)
     assert set(summary) == {f"{kind} {target}" for kind, target in targets}
-    assert set(summary.values()) == {"0 fixable HIGH or CRITICAL"}
+    assert set(summary.values()) == {CLEAN}
     for kind, target in targets:
         name = _name(kind, target)
         sbom = json.loads((out / f"{name}.cdx.json").read_text())
         assert sbom["bomFormat"] == "CycloneDX"
         assert (out / f"{name}.json").is_file()
         assert (out / f"{name}.fixable.txt").read_text() == ""
+        assert (out / f"{name}.ignored.txt").read_text() == ""
+    assert not list(out.glob("*.gate.txt"))
     assert (out / "summary.txt").read_text().splitlines() == [
         line for line in run.output.splitlines() if line.startswith("release-check: ")
     ]
@@ -277,38 +317,76 @@ def _runs(run: Run) -> list[list[str]]:
     return [call for call in run.calls if call[:1] == ["run"]]
 
 
+@dataclass(frozen=True)
+class DockerRun:
+    """One `docker run`, read with the only options the script may give it."""
+
+    user: str
+    security: list[str]
+    env: set[str]
+    mounts: list[str]
+    image: str
+    trivy: list[str]
+
+
+def _docker_run(call: list[str]) -> DockerRun:
+    assert call[:2] == ["run", "--rm"], call
+    user, security, env, mounts = "", [], set(), []
+    rest = call[2:]
+    while rest and rest[0].startswith("-"):
+        flag, value, rest = rest[0], rest[1], rest[2:]
+        if flag == "--user":
+            user = value
+        elif flag == "--security-opt":
+            security.append(value)
+        elif flag == "-e":
+            env.add(value)
+        elif flag == "-v":
+            mounts.append(value)
+        else:
+            pytest.fail(f"an option the scanner is not given: {flag} in {call}")
+    return DockerRun(user, security, env, mounts, rest[0], rest[1:])
+
+
 def _trivy_args(call: list[str]) -> list[str]:
-    return call[call.index(_trivy_image()) + 1 :]
+    return _docker_run(call).trivy
 
 
-def _docker_options(call: list[str]) -> list[str]:
-    return call[: call.index(_trivy_image())]
+def test_every_docker_call_runs_the_pinned_trivy_as_this_user(tmp_path: Path) -> None:
+    """No pull, no other image, no other docker command: only the pinned reference."""
+    run = _run(tmp_path, str(tmp_path / "out"), fake={"FAKE_FIXABLE": "nginx"})
+    assert run.calls
+    assert run.calls == _runs(run), "only `docker run`"
+    for call in run.calls:
+        docker = _docker_run(call)
+        assert docker.image == _trivy_image()
+        assert docker.user == f"{os.getuid()}:{os.getgid()}"
+        assert docker.security == ["no-new-privileges"]
 
 
-def _mounts(call: list[str]) -> list[str]:
-    options = _docker_options(call)
-    return [value for flag, value in itertools.pairwise(options) if flag == "-v"]
-
-
-def test_only_the_lockfiles_are_given_to_the_scanner_and_no_docker_socket(tmp_path: Path) -> None:
+def test_only_the_lockfiles_and_ignore_file_reach_the_scanner_and_no_docker_socket(
+    tmp_path: Path,
+) -> None:
     run = _run(tmp_path, str(tmp_path / "out"))
     assert run.returncode == 0, run.output
     calls = _runs(run)
     assert calls
     for call in calls:
+        docker = _docker_run(call)
         assert all("docker.sock" not in arg for arg in call)
-        assert _docker_options(call)[:2] == ["run", "--rm"]
-        for mount in _mounts(call):
+        gate = "--exit-code" in docker.trivy
+        for mount in docker.mounts:
             host, inside, *mode = mount.split(":")
             if Path(host).resolve().is_relative_to(ROOT):
-                assert host in {str(ROOT / name) for name in LOCKFILES}, mount
+                allowed = {str(ROOT / name) for name in LOCKFILES}
+                if gate:
+                    allowed.add(str(IGNORES))
+                assert host in allowed, mount
                 assert mode == ["ro"], mount
             else:
                 assert inside in {"/cache", "/out"}, mount
         # No call home, and no registry login of this machine: Trivy reads no settings.
-        options = _docker_options(call)
-        env = {value for flag, value in itertools.pairwise(options) if flag == "-e"}
-        assert {"TRIVY_DISABLE_TELEMETRY=true", "TRIVY_SKIP_VERSION_CHECK=true"} <= env
+        assert {"TRIVY_DISABLE_TELEMETRY=true", "TRIVY_SKIP_VERSION_CHECK=true"} <= docker.env
         assert not any(".docker" in arg for arg in call)
 
 
@@ -330,14 +408,27 @@ def test_each_scan_reads_the_databases_downloaded_once_at_the_start(tmp_path: Pa
             assert "--include-dev-deps" in args
 
 
-def test_the_gate_is_trivys_own_fixable_high_or_critical(tmp_path: Path) -> None:
+def test_the_gate_is_trivys_own_fixable_high_or_critical_with_the_ignore_file(
+    tmp_path: Path,
+) -> None:
     run = _run(tmp_path, str(tmp_path / "out"))
-    gates = [args for args in map(_trivy_args, _runs(run)) if "--exit-code" in args]
+    scans = [args for args in map(_trivy_args, _runs(run)) if args[0] in ("image", "fs")]
+    scans = [args for args in scans if "--download-db-only" not in args]
+    scans = [args for args in scans if "--download-java-db-only" not in args]
+    gates = [args for args in scans if "--exit-code" in args]
     assert len(gates) == len(_list())
     for args in gates:
         assert args[args.index("--severity") + 1] == "HIGH,CRITICAL"
         assert "--ignore-unfixed" in args
         assert args[args.index("--exit-code") + 1] == "10"
+        assert args[args.index("--ignorefile") + 1] == "/config/trivyignore.yaml"
+        assert "--show-suppressed" in args
+    # The whole report, and the SBOM made from it, are never filtered.
+    for args in scans:
+        if "--exit-code" not in args:
+            assert args[args.index("--ignorefile") + 1] == ""
+            assert "--severity" not in args
+            assert "--ignore-unfixed" not in args
 
 
 def test_a_fixable_high_or_critical_vulnerability_fails_the_check(tmp_path: Path) -> None:
@@ -347,9 +438,11 @@ def test_a_fixable_high_or_critical_vulnerability_fails_the_check(tmp_path: Path
     summary = _summary(run.output)
     postgres = next(target for kind, target in _list() if "postgres:18.7" in target)
     name = _name("image", postgres)
-    assert summary[f"image {postgres}"] == (f"2 fixable HIGH or CRITICAL (see {name}.fixable.txt)")
+    assert summary[f"image {postgres}"] == (
+        f"2 fixable HIGH or CRITICAL, 0 ignored (see {name}.fixable.txt)"
+    )
     others = {line for key, line in summary.items() if "postgres:18.7" not in key}
-    assert others == {"0 fixable HIGH or CRITICAL"}
+    assert others == {CLEAN}
     assert len((out / f"{name}.fixable.txt").read_text().splitlines()) == 2
     assert "1 of " in run.output.splitlines()[-1]
 
@@ -362,7 +455,7 @@ def test_a_target_that_cannot_be_scanned_fails_the_check_and_the_others_still_ru
     summary = _summary(run.output)
     assert summary["lockfile uv.lock"] == "not scanned (see the messages above)"
     assert len(summary) == len(_list())
-    assert list(summary.values()).count("0 fixable HIGH or CRITICAL") == len(summary) - 1
+    assert list(summary.values()).count(CLEAN) == len(summary) - 1
 
 
 def test_not_scanned_wins_over_found(tmp_path: Path) -> None:
@@ -376,6 +469,120 @@ def test_a_failed_database_download_scans_nothing(tmp_path: Path) -> None:
     assert run.returncode == EXIT_NOT_SCANNED, run.output
     assert len(_runs(run)) == 1
     assert "release-check: the vulnerability databases could not be downloaded" in run.output
+
+
+# --- Accepted findings: deploy/trivyignore.yaml ------------------------------------------------
+
+EXIT_IGNORES_REFUSED: Final = 4
+EXIT_IGNORE_EXPIRED: Final = 5
+_STATEMENT: Final = '    statement: "not reachable here; accepted by A. Releaser on 2026-11-30"\n'
+
+
+def test_the_committed_ignore_file_accepts_nothing_and_says_how_to_accept() -> None:
+    text = IGNORES.read_text(encoding="utf-8")
+    assert yaml.safe_load(text) == {"vulnerabilities": []}
+    header = " ".join(line.lstrip("# ") for line in text.splitlines() if line.startswith("#"))
+    for needed in ("statement", "expired_at", "accepted by", "15 days for CRITICAL", "30 days"):
+        assert needed in header, needed
+
+
+def test_an_entry_accepts_a_finding_in_the_gate_only(tmp_path: Path) -> None:
+    script = _repository(
+        tmp_path,
+        f"vulnerabilities:\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2999-12-31\n",
+    )
+    out = tmp_path / "out"
+    run = _run(tmp_path, str(out), fake={"FAKE_FIXABLE": "nginx"}, script=script)
+    assert run.returncode == EXIT_FOUND, run.output
+    nginx = next(target for kind, target in _list() if "nginx" in target)
+    name = _name("image", nginx)
+    assert _summary(run.output)[f"image {nginx}"] == (
+        f"1 fixable HIGH or CRITICAL, 1 ignored (see {name}.fixable.txt, {name}.ignored.txt)"
+    )
+    assert (out / f"{name}.fixable.txt").read_text().startswith("CRITICAL CVE-0000-0002 ")
+    ignored = (out / f"{name}.ignored.txt").read_text().splitlines()
+    assert len(ignored) == 1
+    assert ignored[0].startswith("ignored HIGH CVE-0000-0001 ")
+    # Only the gate was given the file; the whole report and the SBOM were not.
+    for call in _runs(run):
+        docker = _docker_run(call)
+        given = any(m.endswith(":/config/trivyignore.yaml:ro") for m in docker.mounts)
+        assert given == ("--exit-code" in docker.trivy)
+        assert given == ("/config/trivyignore.yaml" in docker.trivy)
+
+
+def test_findings_all_accepted_pass_the_check_and_are_counted(tmp_path: Path) -> None:
+    entries = "".join(
+        f"  - id: {vuln}\n{_STATEMENT}    expired_at: 2999-12-31\n    purls:\n"
+        '      - "pkg:generic/somepkg"\n'
+        for vuln in ("CVE-0000-0001", "CVE-0000-0002")
+    )
+    script = _repository(tmp_path, "# accepted\nvulnerabilities:\n" + entries)
+    run = _run(tmp_path, str(tmp_path / "out"), fake={"FAKE_FIXABLE": "nginx"}, script=script)
+    assert run.returncode == 0, run.output
+    nginx = next(target for kind, target in _list() if "nginx" in target)
+    name = _name("image", nginx)
+    assert _summary(run.output)[f"image {nginx}"] == (
+        f"0 fixable HIGH or CRITICAL, 2 ignored (see {name}.ignored.txt)"
+    )
+
+
+@pytest.mark.parametrize(
+    "ignores",
+    [
+        "vulnerabilities:\n  - id: CVE-0000-0001\n    expired_at: 2999-12-31\n",
+        f"vulnerabilities:\n  - id: CVE-0000-0001\n{_STATEMENT}",
+        'vulnerabilities:\n  - id: CVE-0000-0001\n    statement: ""\n    expired_at: 2999-12-31\n',
+        "vulnerabilities:\n  - id: CVE-0000-0001\n    statement: >\n      folded\n"
+        "    expired_at: 2999-12-31\n",
+        f"vulnerabilities:\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2999-02-30\n",
+        f"vulnerabilities:\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: soon\n",
+        f"vulnerabilities: []\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2999-12-31\n",
+        f"secrets:\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2999-12-31\n",
+        f"vulnerabilities:\n- id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2999-12-31\n",
+    ],
+    ids=[
+        "no statement",
+        "no expiry",
+        "empty statement",
+        "statement on other lines",
+        "no such day",
+        "not a date",
+        "entry after an empty list",
+        "not vulnerabilities",
+        "another indentation",
+    ],
+)
+def test_an_ignore_file_out_of_shape_is_refused_before_anything(
+    tmp_path: Path, ignores: str
+) -> None:
+    script = _repository(tmp_path, ignores)
+    out = tmp_path / "out"
+    run = _run(tmp_path, str(out), script=script)
+    assert run.returncode == EXIT_IGNORES_REFUSED, run.output
+    assert run.calls == []
+    assert "trivyignore.yaml" in run.output
+    assert not out.exists()
+
+
+def test_a_missing_ignore_file_is_refused(tmp_path: Path) -> None:
+    script = _repository(tmp_path, "")
+    (script.parent / "trivyignore.yaml").unlink()
+    run = _run(tmp_path, str(tmp_path / "out"), script=script)
+    assert run.returncode == EXIT_IGNORES_REFUSED, run.output
+    assert run.calls == []
+
+
+def test_an_expired_entry_fails_the_check_before_anything(tmp_path: Path) -> None:
+    script = _repository(
+        tmp_path,
+        f"vulnerabilities:\n  - id: CVE-0000-0001\n{_STATEMENT}    expired_at: 2026-01-01\n"
+        f"  - id: CVE-0000-0002\n{_STATEMENT}    expired_at: 2999-12-31\n",
+    )
+    run = _run(tmp_path, str(tmp_path / "out"), script=script)
+    assert run.returncode == EXIT_IGNORE_EXPIRED, run.output
+    assert run.calls == []
+    assert "entry CVE-0000-0001 expired on 2026-01-01" in run.output
 
 
 # --- The real scanner -------------------------------------------------------------------------
