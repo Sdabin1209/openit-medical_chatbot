@@ -2,7 +2,7 @@
 # The first openit admin (Q59, Q83, Q87 item 16), made once, right after the first
 # `docker compose up -d`:
 #
-#   docker compose run --rm keycloak-master /opt/openit/first-admin.sh <username>
+#   docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>
 #
 # It makes a new account <username> in the openit realm, in the group openit-admins, with
 # a temporary password and the required actions "update password" and "configure OTP":
@@ -14,8 +14,9 @@
 # command line (the request that sets it reads it from a pipe) and no container's
 # environment, and `run --rm` removes the container, and with it its log, at the end.
 #
-# Compose first runs the service's dependency keycloak-config again, which applies the
-# realm file as every update does; Keycloak must be up.
+# `--no-deps`: without it Compose first runs the service's dependency keycloak-config
+# again, which applies the realm file and takes back what an admin changed by hand since
+# the last update. Keycloak must be up; when it does not answer, the exit code is 1.
 #
 # <username>: 3 to 64 of a-z, 0-9, `.`, `_` and `-`, starting with a letter or digit.
 #
@@ -31,13 +32,15 @@
 set -eu
 
 usage() {
-  echo "usage: docker compose run --rm keycloak-master $0 <username>" >&2
+  echo "usage: docker compose run --rm --no-deps keycloak-master $0 <username>" >&2
   echo "  <username>: 3 to 64 of a-z, 0-9, '.', '_' and '-', starting with a letter or digit" >&2
   exit 2
 }
 [ "$#" -eq 1 ] || usage
 username=$1
 # Keycloak would store an upper-case name in lower case: refused rather than changed.
+# In the C locale a-z is the 26 ASCII letters only, here and for tr below.
+export LC_ALL=C
 case $username in
   *[!a-z0-9._-]* | [!a-z0-9]*) usage ;;
 esac

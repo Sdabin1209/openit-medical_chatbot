@@ -245,7 +245,8 @@ services:
   # The master realm's public address, which config-cli cannot set, its content policy,
   # its events and its lockout (see the script). Also the operator's command for the first
   # openit admin, right after the first `up -d` (deploy/keycloak/first-admin.sh):
-  #   docker compose run --rm keycloak-master /opt/openit/first-admin.sh <username>
+  #   docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>
+  # (--no-deps: no keycloak-config run, which would undo an admin's changes by hand).
   keycloak-master:
     <<: *one-shot
     image: *keycloak-image

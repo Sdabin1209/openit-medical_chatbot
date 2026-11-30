@@ -3,11 +3,11 @@ part 3 design "첫 관리자", plan review focus 4 and 5).
 
 One install. The operator runs, right after the first `up`,
 
-    docker compose run --rm keycloak-master /opt/openit/first-admin.sh <username>
+    docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>
 
 which makes a new account in `openit-admins` with a temporary password printed once, on
-its own standard output only. The tests run in the file's order: the refusals that need an
-empty `openit-admins` first, the second run last.
+its own standard output only. Each test first empties `openit-admins` (deleting the
+accounts in it, which are the tests' own) and so runs alone as well as in any order.
 """
 
 import asyncio
@@ -72,13 +72,41 @@ def operator(running: Bundle, proxy: Proxy) -> Iterator[Operator]:
 
 def _first_admin(install: Bundle, *args: str) -> subprocess.CompletedProcess[str]:
     """The operator's command, as documented."""
-    return install.compose("run", "--rm", "keycloak-master", SCRIPT, *args, check=False)
+    return install.compose(
+        "run", "--rm", "--no-deps", "keycloak-master", SCRIPT, *args, check=False
+    )
+
+
+def _group_id(operator: Operator) -> str:
+    group_id: str = operator.get(f"{REALM}/group-by-path/{ADMIN_GROUP}")["id"]
+    return group_id
 
 
 def _admins(operator: Operator) -> list[str]:
     """The usernames in openit-admins, enabled or not."""
-    group = operator.get(f"{REALM}/group-by-path/{ADMIN_GROUP}")
-    return sorted(u["username"] for u in operator.get(f"{REALM}/groups/{group['id']}/members"))
+    members = operator.get(f"{REALM}/groups/{_group_id(operator)}/members")
+    return sorted(u["username"] for u in members)
+
+
+def _empty_admins(operator: Operator) -> None:
+    """openit-admins as an install leaves it: no member and no subgroup."""
+    group_id = _group_id(operator)
+    for user in operator.get(f"{REALM}/groups/{group_id}/members"):
+        operator.request("DELETE", f"{REALM}/users/{user['id']}")
+    for child in operator.get(f"{REALM}/groups/{group_id}/children"):
+        operator.request("DELETE", f"{REALM}/groups/{child['id']}")
+    assert _admins(operator) == []
+
+
+@pytest.fixture
+def no_admins(operator: Operator) -> None:
+    _empty_admins(operator)
+
+
+def _config_runs(install: Bundle) -> tuple[str, str, str]:
+    """When keycloak-config, which applies the realm file, last started and ended."""
+    found = install.containers()["keycloak-config"]
+    return found["Id"], found["State"]["StartedAt"], found["State"]["FinishedAt"]
 
 
 def _user(operator: Operator, username: str) -> dict[str, Any] | None:
@@ -95,8 +123,8 @@ class Made:
     run: subprocess.CompletedProcess[str]
 
 
-@pytest.fixture(scope="module")
-def made(running: Bundle) -> Made:
+@pytest.fixture
+def made(running: Bundle, no_admins: None) -> Made:
     username = _name("first-admin")
     run = _first_admin(running, username)
     assert run.returncode == MADE, (run.stdout, run.stderr)
@@ -110,11 +138,20 @@ def made(running: Bundle) -> Made:
 
 @pytest.mark.parametrize(
     "args",
-    [(), ("two", "names"), ("Upper-Case",), ("ab",), ('quote"d',), ("name@example.test",)],
-    ids=["none", "two", "upper", "short", "quote", "email"],
+    [
+        (),
+        ("two", "names"),
+        ("Upper-Case",),
+        ("ab",),
+        ('quote"d',),
+        ("name@example.test",),
+        ("josé",),
+        ("line\nbreak",),
+    ],
+    ids=["none", "two", "upper", "short", "quote", "email", "accent", "newline"],
 )
 def test_a_missing_or_bad_username_is_refused(
-    running: Bundle, operator: Operator, args: tuple[str, ...]
+    running: Bundle, operator: Operator, no_admins: None, args: tuple[str, ...]
 ) -> None:
     run = _first_admin(running, *args)
 
@@ -124,7 +161,9 @@ def test_a_missing_or_bad_username_is_refused(
     assert _admins(operator) == []
 
 
-def test_a_username_that_is_taken_is_refused(running: Bundle, operator: Operator) -> None:
+def test_a_username_that_is_taken_is_refused(
+    running: Bundle, operator: Operator, no_admins: None
+) -> None:
     """Q87 item 16: an admin is a new account. A patient is never made one this way."""
     patient = _name("patient")
     patient_id = operator.patient(patient)
@@ -136,6 +175,47 @@ def test_a_username_that_is_taken_is_refused(running: Bundle, operator: Operator
     assert run.stdout == ""
     assert _admins(operator) == []
     assert operator.get(f"{REALM}/users/{patient_id}").get("requiredActions") == []
+
+
+def test_a_subgroup_of_the_admins_group_is_refused(
+    running: Bundle, operator: Operator, no_admins: None
+) -> None:
+    """A subgroup's members hold openit-admins' roles too."""
+    group_id = _group_id(operator)
+    operator.request("POST", f"{REALM}/groups/{group_id}/children", json={"name": _name("sub")})
+    username = _name("first-admin")
+    try:
+        run = _first_admin(running, username)
+
+        assert run.returncode == ADMIN_EXISTS, (run.stdout, run.stderr)
+        assert "subgroup" in run.stderr, run.stderr
+        assert run.stdout == ""
+        assert _user(operator, username) is None
+    finally:
+        _empty_admins(operator)
+
+
+def test_no_run_applies_the_realm_again(
+    running: Bundle, operator: Operator, no_admins: None
+) -> None:
+    """A run, made or refused, must not start keycloak-config: applying the realm file
+    would take back what an admin changed by hand since the last update."""
+    before = _config_runs(running)
+    original = operator.get(REALM)["displayName"]
+    by_hand = f"changed by hand {uuid4().hex[:8]}"
+    operator.request("PUT", REALM, json={"displayName": by_hand})
+    patient = _name("patient")
+    operator.patient(patient)
+    try:
+        runs = [_first_admin(running, name) for name in (patient, _name("first"), _name("next"))]
+
+        codes = [run.returncode for run in runs]
+        assert codes == [NAME_TAKEN, MADE, ADMIN_EXISTS], [run.stderr for run in runs]
+        assert "keycloak-config" not in "".join(run.stderr for run in runs)
+        assert _config_runs(running) == before
+        assert operator.get(REALM)["displayName"] == by_hand
+    finally:
+        operator.request("PUT", REALM, json={"displayName": original})
 
 
 # --- The first admin ------------------------------------------------------------------------
@@ -251,7 +331,7 @@ def test_the_first_login_sets_a_password_and_otp_and_the_console_works(
     assert PATIENT_ROLE in {role["name"] for role in roles}
 
 
-# --- A second run (last: it disables the first admin) ----------------------------------------
+# --- A second run ---------------------------------------------------------------------------
 
 
 def test_a_second_run_is_refused_also_when_the_admin_is_disabled(
