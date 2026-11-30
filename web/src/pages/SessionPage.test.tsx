@@ -969,6 +969,23 @@ describe("SessionPage: revisiting an item", () => {
     expect(screen.queryByText("문진이 끝났습니다")).not.toBeInTheDocument();
   });
 
+  it("moves the focus to the box once an ended session is active again", async () => {
+    const server = fakeServer({ status: "ended", page: revisitPage("a1") });
+    await open(server);
+    const turn = await revisit(server);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await emit(() => turn.done("다시 여쭐게요.", "active"));
+    expect(box()).toHaveFocus();
+  });
+
+  it("leaves the focus where it is when the session was active all along", async () => {
+    const { server } = await open(fakeServer({ page: revisitPage("a1") }));
+    const turn = await revisit(server);
+    toggle().focus();
+    await emit(() => turn.done("다시 여쭐게요."));
+    expect(box()).not.toHaveFocus();
+  });
+
   it("says a failed revisit on an ended session can be tried again, and it stays ended", async () => {
     const server = fakeServer({ status: "ended", page: revisitPage("a1") });
     await open(server);
