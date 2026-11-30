@@ -8,6 +8,7 @@ test_keycloak_realm.py; how it looks, the screenshots of tests/browser/test_web_
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,21 @@ def test_the_bundle_mounts_the_theme_read_only_under_its_name() -> None:
 def test_the_logos_are_the_web_apps_files() -> None:
     for name in ("yonsei-seal.png", "openit-logo.png"):
         assert (IMAGES / name).read_bytes() == (WEB_BRAND / name).read_bytes(), name
+
+
+def test_git_keeps_the_logos_byte_for_byte() -> None:
+    """`deploy/** text eol=lf` (.gitattributes) would turn a CR LF inside a picture into LF in
+    the repository, so a fresh clone would serve broken logos while this checkout looks fine."""
+    paths = [str(path.relative_to(ROOT)) for path in sorted(IMAGES.iterdir())]
+    shown = subprocess.run(
+        ["git", "check-attr", "text", "--", *paths],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.splitlines()
+    assert shown == [f"{path}: text: unset" for path in paths]
 
 
 def test_the_sheet_takes_its_values_from_the_web_tokens() -> None:
