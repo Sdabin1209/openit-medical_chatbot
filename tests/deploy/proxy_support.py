@@ -10,16 +10,26 @@ service account. The logins drive Keycloak's own forms.
 
 `browsers_on` starts browsers that reach the proxy by its real names and ports; the
 `page_*` helpers drive the login and registration forms and the admin console in them.
+
+`exchange` sends bytes exactly as written on one TLS connection and reads every answer.
+`watching` reads, from inside the network namespace of the service behind a host, what
+nginx sends that service.
 """
 
 import http.client
+import io
+import json
+import re
 import socket
 import ssl
+import subprocess
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
 import httpx
 from playwright.async_api import Page, expect
@@ -332,3 +342,143 @@ async def page_approve(page: Page, user_id: str) -> None:
     async with page.expect_response(lambda r: r.request.method == "POST") as assigned:
         await page.get_by_test_id("assign").click()
     assert (await assigned.value).status == 204
+
+
+# --- What reaches the services behind the proxy -------------------------------------------
+
+# The service behind each host and the port it listens on.
+UPSTREAMS: Final = {DOMAIN: ("app", 8000), AUTH_DOMAIN: ("keycloak", 8080)}
+# A request without a body that each host passes on.
+PASSED: Final = {
+    DOMAIN: "/healthz",
+    AUTH_DOMAIN: "/realms/openit/.well-known/openid-configuration",
+}
+
+# Run as root in the service's network namespace: every TCP payload that arrives for the
+# service's port, by connection, from "ready" until the stop marker has been seen (or a
+# minute); prints the connections that carried the marker.
+_WATCH = """
+import json, select, socket, struct, sys, time
+marker, stop, port = sys.argv[1].encode(), sys.argv[2].encode(), int(sys.argv[3])
+watch = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
+print('ready', flush=True)
+connections = {}
+until = time.monotonic() + 60
+stopping = False
+while time.monotonic() < until:
+    if not select.select([watch], [], [], 0.2)[0]:
+        continue
+    packet, address = watch.recvfrom(65535)
+    if address[2] == socket.PACKET_OUTGOING or packet[9] != 6:
+        continue
+    ip = (packet[0] & 0x0F) * 4
+    source, destination = struct.unpack('!HH', packet[ip:ip + 4])
+    if destination != port:
+        continue
+    payload = packet[ip + (packet[ip + 12] >> 4) * 4:]
+    connections.setdefault((packet[12:16], source), bytearray()).extend(payload)
+    if not stopping and any(stop in sent for sent in connections.values()):
+        stopping, until = True, time.monotonic() + 0.5
+print(json.dumps([sent.decode('latin-1') for sent in connections.values() if marker in sent]))
+"""
+
+
+@dataclass
+class Watch:
+    """What nginx sent the service behind a host while the watch ran."""
+
+    marker: str
+    # Every connection's bytes that carried the marker, one after the other.
+    sent: str = ""
+
+    def request(self, mark: str) -> tuple[str, list[str], str]:
+        """The request line, header lines and body of the request whose target has
+        `mark`. Asserts there is one."""
+        found = re.search(
+            rf"([A-Z]+ [^ \r\n]*{re.escape(mark)}[^ \r\n]* HTTP/[0-9.]+)\r\n(.*?)\r\n\r\n",
+            self.sent,
+            re.DOTALL,
+        )
+        assert found is not None, (mark, self.sent)
+        headers = found[2].split("\r\n")
+        lengths = [
+            line.split(":", 1)[1] for line in headers if line.lower().startswith("content-length:")
+        ]
+        length = int(lengths[0]) if lengths else 0
+        return found[1], headers, self.sent[found.end() : found.end() + length]
+
+
+@contextmanager
+def watching(running: Bundle, proxy: Proxy, host: str, port: int) -> Iterator[Watch]:
+    """Watch the network interface of the service behind `host` from a container in its
+    network namespace. At the end a request with the stop marker goes through the proxy
+    and must be seen: the watch saw what arrived."""
+    service, service_port = UPSTREAMS[host]
+    watch = Watch(f"openit-smuggle-{uuid4().hex[:12]}")
+    stop = f"{watch.marker}-stop"
+    name = f"{running.project}-watch-{uuid4().hex[:8]}"
+    command = ["docker", "run", "--rm", "--name", name, "--user", "0", "--cap-add", "NET_RAW"]
+    command += ["--network", f"container:{running.containers()[service]['Id']}"]
+    command += [running.app_image, "python3", "-I", "-u", "-c", _WATCH]
+    command += [watch.marker, stop, str(service_port)]
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as watcher:
+        try:
+            assert watcher.stdout is not None
+            assert watcher.stdout.readline().strip() == "ready", watcher.communicate()
+            yield watch
+            proxy.raw("GET", host, f"{PASSED[host]}?m={stop}", port=port)
+            printed, errors = watcher.communicate(timeout=90)
+        finally:
+            subprocess.run(
+                ["docker", "rm", "--force", name], capture_output=True, timeout=60, check=False
+            )
+    assert watcher.returncode == 0, errors
+    watch.sent = "\n\n".join(json.loads(printed))
+    assert stop in watch.sent, watch.sent
+
+
+class _Replay:
+    """Bytes received, for http.client to read answers from one after the other."""
+
+    class _Kept(io.BytesIO):
+        def close(self) -> None:  # http.client closes it after each answer.
+            pass
+
+    def __init__(self, data: bytes) -> None:
+        self.file = self._Kept(data)
+
+    def makefile(self, mode: str) -> io.BytesIO:
+        return self.file
+
+
+def exchange(
+    proxy: Proxy, host: str, port: int, *parts: bytes, pause: float = 0.5
+) -> tuple[list[Answer], bool]:
+    """Send `parts` as they are on one TLS connection, `pause` seconds apart: the answers
+    in the order they came, and whether the proxy closed the connection after them."""
+    received, closed = bytearray(), False
+    with (
+        socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
+        proxy.context().wrap_socket(plain, server_hostname=host) as secured,
+    ):
+        for number, part in enumerate(parts):
+            if number:
+                time.sleep(pause)
+            secured.sendall(part)
+        try:
+            while chunk := secured.recv(65536):
+                received += chunk
+            closed = True
+        except (ConnectionResetError, ssl.SSLEOFError):  # closed without a TLS goodbye
+            closed = True
+        except TimeoutError:
+            pass
+    replay = _Replay(bytes(received))
+    answers = []
+    while replay.file.tell() < len(received):
+        response = http.client.HTTPResponse(cast(socket.socket, replay))
+        response.begin()
+        answers.append(Answer(response.status, tuple(response.getheaders()), response.read()))
+    return answers, closed

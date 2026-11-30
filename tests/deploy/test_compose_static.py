@@ -8,6 +8,8 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -173,3 +175,138 @@ def test_every_service_that_publishes_is_on_a_network_that_is_not_internal(
         if service.get("ports"):
             attached = set(service.get("networks", {}))
             assert attached - internal, f"{name} publishes ports but only has internal networks"
+
+
+# --- The proxy's configuration, as the image renders it -----------------------------------
+
+NGINX = ROOT / "deploy" / "nginx"
+# Where compose mounts deploy/nginx in the proxy (compose.yaml).
+_MOUNTED = "/etc/nginx/openit/"
+_NGINX_TOKEN = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|#[^\n]*|[{};]|[^\s{};\"'#]+")
+
+
+@dataclass
+class _Directive:
+    name: str
+    args: list[str]
+    block: list["_Directive"] | None = None
+
+
+# A directive's values at a level: each time it is given there, its arguments. A level
+# that gives a directive replaces what it inherits of it (nginx's rule, for
+# `proxy_set_header` too).
+_Settings = dict[str, list[list[str]]]
+
+
+def _rendered(text: str, values: dict[str, str]) -> str:
+    """What the image's envsubst makes of a template: `${OPENIT_*}` only
+    (`NGINX_ENVSUBST_FILTER`); nginx's own variables stay."""
+    return re.sub(r"\$\{(OPENIT_[A-Z0-9_]+)\}", lambda found: values[found[1]], text)
+
+
+def _parsed(text: str, values: dict[str, str]) -> list[_Directive]:
+    """The directives of an nginx file, with every include of deploy/nginx put in place."""
+    stack: list[list[_Directive]] = [[]]
+    words: list[str] = []
+    for token in _NGINX_TOKEN.findall(text):
+        if token.startswith("#"):
+            continue
+        if token in (";", "{"):
+            name, *args = words
+            words = []
+            if token == "{":
+                block: list[_Directive] = []
+                stack[-1].append(_Directive(name, args, block))
+                stack.append(block)
+            elif name == "include" and args[0].startswith(_MOUNTED):
+                included = (NGINX / args[0].removeprefix(_MOUNTED)).read_text("utf-8")
+                stack[-1].extend(_parsed(_rendered(included, values), values))
+            else:
+                stack[-1].append(_Directive(name, args))
+        elif token == "}":
+            assert not words, words
+            stack.pop()
+        else:
+            words.append(token)
+    assert len(stack) == 1 and not words
+    return stack[0]
+
+
+def _proxy_config(limits: str) -> list[_Directive]:
+    """The http context of the proxy's configuration as rendered at start (conf.d, where
+    the template goes, is included there)."""
+    values = {
+        "OPENIT_DOMAIN": "openit.test",
+        "OPENIT_AUTH_DOMAIN": "auth.openit.test",
+        "OPENIT_ADDRESS_LIMITS": limits,
+        "OPENIT_PROXY_LIMIT_PER_MINUTE": "30",
+        "OPENIT_PROXY_LIMIT_BURST": "10",
+    }
+    template = (NGINX / "templates" / "default.conf.template").read_text("utf-8")
+    return _parsed(_rendered(template, values), values)
+
+
+def _settings(directives: list[_Directive], inherited: _Settings) -> _Settings:
+    own: _Settings = {}
+    for directive in directives:
+        if directive.block is None:
+            own.setdefault(directive.name, []).append(directive.args)
+    return {**inherited, **own}
+
+
+def _blocks(
+    directives: list[_Directive], inherited: _Settings
+) -> Iterator[tuple[_Directive, _Settings]]:
+    """Every block, with the settings in force in it."""
+    here = _settings(directives, inherited)
+    for directive in directives:
+        if directive.block is not None:
+            yield directive, _settings(directive.block, here)
+            yield from _blocks(directive.block, here)
+
+
+def _proxied(config: list[_Directive]) -> list[tuple[_Directive, _Settings]]:
+    found = [
+        (block, settings)
+        for block, settings in _blocks(config, {})
+        if any(d.name == "proxy_pass" for d in block.block or [])
+    ]
+    # The app's one, the login host's fourteen and the server's own one, at the time of writing.
+    assert len(found) >= 16 and {block.name for block, _ in found} == {"location"}
+    return found
+
+
+@pytest.mark.parametrize("limits", ["on", "off"])
+def test_every_proxied_location_reads_the_whole_body_first(limits: str) -> None:
+    """ASVS 4.2.1: nginx alone reads the client's framing and sends the service a request
+    of its own (test_proxy.py, "Request smuggling"). Said where the proxying is set, not
+    left to nginx's default, and turned off nowhere."""
+    config = _proxy_config(limits)
+
+    for block, settings in _proxied(config):
+        assert settings.get("proxy_request_buffering") == [["on"]], block.args
+    given = [
+        d.args
+        for block, _ in _blocks(config, {})
+        for d in block.block or []
+        if d.name == "proxy_request_buffering"
+    ]
+    assert given and all(args == ["on"] for args in given), given
+
+
+@pytest.mark.parametrize("limits", ["on", "off"])
+def test_the_proxy_keeps_connections_to_the_services_by_its_own_settings(limits: str) -> None:
+    """Reuse of a connection to a service is set here, not left to the version's default
+    (on since nginx 1.29.7): HTTP/1.1 with no `Connection` header from the client, and a
+    number of idle connections in each upstream."""
+    config = _proxy_config(limits)
+
+    upstreams = {d.args[0]: _settings(d.block or [], {}) for d in config if d.name == "upstream"}
+    assert set(upstreams) == {"openit_app", "openit_keycloak"}
+    for name, settings in upstreams.items():
+        assert settings.get("keepalive") == [["16"]], name
+    # Shorter than uvicorn's 5 s (its `timeout_keep_alive`): nginx lets go first.
+    assert upstreams["openit_app"].get("keepalive_timeout") == [["4s"]]
+    for block, settings in _proxied(config):
+        assert settings.get("proxy_http_version") == [["1.1"]], block.args
+        assert ["Connection", '""'] in settings.get("proxy_set_header", []), block.args

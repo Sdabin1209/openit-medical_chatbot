@@ -6,8 +6,6 @@ them `on`. Requests go to the published loopback ports under the real names
 (proxy_support.py). An answer "from the proxy" is nginx's own; no service saw the request.
 """
 
-import http.client
-import io
 import json
 import re
 import shutil
@@ -16,10 +14,9 @@ import ssl
 import subprocess
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final
 from uuid import uuid4
 
 import httpx
@@ -34,17 +31,21 @@ from tests.deploy.proxy_support import (
     AUTH,
     MASTER,
     NGINX_PAGE,
+    PASSED,
     REALM_URL,
     Answer,
     Operator,
     Proxy,
+    Watch,
     account_token,
     browsers_on,
+    exchange,
     page_approve,
     page_open,
     page_open_user,
     page_sign_in,
     submit,
+    watching,
     web_login,
 )
 from tests.support.docker_probe import docker_unreachable
@@ -168,12 +169,7 @@ def test_a_host_of_no_server_gets_no_answer(proxy: Proxy) -> None:
     with pytest.raises(ConnectionError):
         proxy.raw("GET", "other.test", "/", port=80)
     # A good TLS name and then another `Host`.
-    with (
-        socket.create_connection(("127.0.0.1", proxy.ports[443]), timeout=10) as plain,
-        proxy.context().wrap_socket(plain, server_hostname=DOMAIN) as secured,
-    ):
-        secured.sendall(b"GET / HTTP/1.1\r\nHost: other.test\r\n\r\n")
-        assert secured.recv(1) == b""
+    assert exchange(proxy, DOMAIN, 443, b"GET / HTTP/1.1\r\nHost: other.test\r\n\r\n") == ([], True)
 
 
 # --- Headers -----------------------------------------------------------------------------
@@ -917,18 +913,9 @@ def test_a_request_nginx_cannot_read_leaves_nothing_in_the_log(
         request = template.replace(b"{marker}", marker.encode()).replace(
             b"{host}", AUTH_DOMAIN.encode()
         )
-        with (
-            socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
-            proxy.context().wrap_socket(plain, server_hostname=AUTH_DOMAIN) as secured,
-        ):
-            secured.sendall(request)
-            statuses.append(secured.recv(64).split(b"\r\n")[0])
-    assert statuses == [
-        b"HTTP/1.1 400 Bad Request",
-        b"HTTP/1.1 414 Request-URI Too Large",
-        b"HTTP/1.1 400 Bad Request",
-        b"HTTP/1.1 400 Bad Request",
-    ]
+        answers, closed = exchange(proxy, AUTH_DOMAIN, port, request)
+        statuses += [(answer.status, answer.from_proxy, closed) for answer in answers]
+    assert statuses == [(400, True, True), (414, True, True), (400, True, True), (400, True, True)]
 
     new = [line for line in running.logs(["proxy"], tail=5000).splitlines() if line not in before]
     assert not [line for line in new if "client:" in line or marker in line], new
@@ -938,148 +925,17 @@ def test_a_request_nginx_cannot_read_leaves_nothing_in_the_log(
 # --- Request smuggling (ASVS 4.2.1) --------------------------------------------------------
 
 # nginx is the only one that reads the client's framing: it takes the whole body first
-# (`proxy_request_buffering`, on by default) and sends the service a request of its own,
-# HTTP/1.1 with a `Content-Length`, on a connection it keeps for later requests (upstream
-# keepalive, on by default since nginx 1.29.7). So what nginx cannot read must stop at
-# nginx, and what it reads must reach the service framed by nginx alone.
+# (`proxy_request_buffering on`, forwarded.conf) and sends the service a request of its
+# own, HTTP/1.1 with a `Content-Length`, on a connection it keeps for later requests
+# (`keepalive` in each upstream). So what nginx cannot read must stop at nginx, and what
+# it reads must reach the service framed by nginx alone.
 
-# The service behind each host and the port it listens on.
-_UPSTREAMS: Final = {DOMAIN: ("app", 8000), AUTH_DOMAIN: ("keycloak", 8080)}
 # A request with a body that each host passes on.
 _POSTED: Final = {
     DOMAIN: "/api/v1/sessions",
     AUTH_DOMAIN: "/realms/openit/protocol/openid-connect/token",
 }
-# A request without one that each host passes on.
-_PASSED: Final = {
-    DOMAIN: "/healthz",
-    AUTH_DOMAIN: "/realms/openit/.well-known/openid-configuration",
-}
 _LISTENERS: Final = ((DOMAIN, 443), (AUTH_DOMAIN, 443), (AUTH_DOMAIN, 8443))
-
-# Run as root in the service's network namespace: every TCP payload that arrives for the
-# service's port, by connection, from "ready" until the stop marker has been seen (or a
-# minute); prints the connections that carried the marker.
-_WATCH = """
-import json, select, socket, struct, sys, time
-marker, stop, port = sys.argv[1].encode(), sys.argv[2].encode(), int(sys.argv[3])
-watch = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
-print('ready', flush=True)
-connections = {}
-until = time.monotonic() + 60
-stopping = False
-while time.monotonic() < until:
-    if not select.select([watch], [], [], 0.2)[0]:
-        continue
-    packet, address = watch.recvfrom(65535)
-    if address[2] == socket.PACKET_OUTGOING or packet[9] != 6:
-        continue
-    ip = (packet[0] & 0x0F) * 4
-    source, destination = struct.unpack('!HH', packet[ip:ip + 4])
-    if destination != port:
-        continue
-    payload = packet[ip + (packet[ip + 12] >> 4) * 4:]
-    connections.setdefault((packet[12:16], source), bytearray()).extend(payload)
-    if not stopping and any(stop in sent for sent in connections.values()):
-        stopping, until = True, time.monotonic() + 0.5
-print(json.dumps([sent.decode('latin-1') for sent in connections.values() if marker in sent]))
-"""
-
-
-@dataclass
-class _Watch:
-    """What nginx sent the service behind a host while the watch ran."""
-
-    marker: str
-    # Every connection's bytes that carried the marker, one after the other.
-    sent: str = ""
-
-    def request(self, mark: str) -> tuple[str, list[str], str]:
-        """The request line, header lines and body of the request whose target has
-        `mark`. Asserts there is one."""
-        found = re.search(
-            rf"([A-Z]+ [^ \r\n]*{re.escape(mark)}[^ \r\n]* HTTP/[0-9.]+)\r\n(.*?)\r\n\r\n",
-            self.sent,
-            re.DOTALL,
-        )
-        assert found is not None, (mark, self.sent)
-        headers = found[2].split("\r\n")
-        lengths = [
-            line.split(":", 1)[1] for line in headers if line.lower().startswith("content-length:")
-        ]
-        length = int(lengths[0]) if lengths else 0
-        return found[1], headers, self.sent[found.end() : found.end() + length]
-
-
-@contextmanager
-def _watching(running: Bundle, proxy: Proxy, host: str, port: int) -> Iterator[_Watch]:
-    """Watch the network interface of the service behind `host` from a container in its
-    network namespace. At the end a request with the stop marker goes through the proxy
-    and must be seen: the watch saw what arrived."""
-    service, service_port = _UPSTREAMS[host]
-    watch = _Watch(f"openit-smuggle-{uuid4().hex[:12]}")
-    stop = f"{watch.marker}-stop"
-    name = f"{running.project}-watch-{uuid4().hex[:8]}"
-    command = ["docker", "run", "--rm", "--name", name, "--user", "0", "--cap-add", "NET_RAW"]
-    command += ["--network", f"container:{running.containers()[service]['Id']}"]
-    command += [running.app_image, "python3", "-I", "-u", "-c", _WATCH]
-    command += [watch.marker, stop, str(service_port)]
-    with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    ) as watcher:
-        try:
-            assert watcher.stdout is not None
-            assert watcher.stdout.readline().strip() == "ready", watcher.communicate()
-            yield watch
-            proxy.raw("GET", host, f"{_PASSED[host]}?m={stop}", port=port)
-            printed, errors = watcher.communicate(timeout=90)
-        finally:
-            subprocess.run(
-                ["docker", "rm", "--force", name], capture_output=True, timeout=60, check=False
-            )
-    assert watcher.returncode == 0, errors
-    watch.sent = "\n\n".join(json.loads(printed))
-    assert stop in watch.sent, watch.sent
-
-
-class _Replay:
-    """Bytes received, for http.client to read answers from one after the other."""
-
-    class _Kept(io.BytesIO):
-        def close(self) -> None:  # http.client closes it after each answer.
-            pass
-
-    def __init__(self, data: bytes) -> None:
-        self.file = self._Kept(data)
-
-    def makefile(self, mode: str) -> io.BytesIO:
-        return self.file
-
-
-def _exchange(proxy: Proxy, host: str, port: int, request: bytes) -> tuple[list[Answer], bool]:
-    """Send `request` as it is on one TLS connection: the answers in the order they came,
-    and whether the proxy closed the connection after them."""
-    received, closed = bytearray(), False
-    with (
-        socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
-        proxy.context().wrap_socket(plain, server_hostname=host) as secured,
-    ):
-        secured.sendall(request)
-        try:
-            while chunk := secured.recv(65536):
-                received += chunk
-            closed = True
-        except (ConnectionResetError, ssl.SSLEOFError):  # closed without a TLS goodbye
-            closed = True
-        except TimeoutError:
-            pass
-    replay = _Replay(bytes(received))
-    answers = []
-    while replay.file.tell() < len(received):
-        response = http.client.HTTPResponse(cast(socket.socket, replay))
-        response.begin()
-        answers.append(Answer(response.status, tuple(response.getheaders()), response.read()))
-    return answers, closed
 
 
 def _request(
@@ -1091,7 +947,7 @@ def _request(
 
 def _inner(host: str, mark: str) -> bytes:
     """A whole request, for a service to find in a body nginx did not read as nginx did."""
-    return f"GET {_PASSED[host]}?m={mark} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode()
+    return f"GET {PASSED[host]}?m={mark} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode()
 
 
 def _chunk(data: bytes) -> bytes:
@@ -1197,10 +1053,10 @@ def test_a_request_of_unclear_length_is_refused_by_the_proxy(
     unknown or hidden coding and a malformed chunked body. nginx answers by itself, closes
     the connection, and the service behind sees neither the request nor the one inside."""
     build, status = _REFUSED[case]
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         headers, body = build(_inner(host, f"{watch.marker}-inner"))
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
-        answers, closed = _exchange(proxy, host, port, _request(host, target, headers, body))
+        answers, closed = exchange(proxy, host, port, _request(host, target, headers, body))
 
     assert [(a.status, a.from_proxy) for a in answers] == [(status, True)], answers
     assert closed
@@ -1213,12 +1069,12 @@ def test_transfer_encoding_in_an_http_1_0_request_is_refused(
     running: Bundle, proxy: Proxy, host: str, port: int
 ) -> None:
     """HTTP/1.0 has no chunked coding: a service could take the length instead."""
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         inner = _inner(host, f"{watch.marker}-inner")
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
         headers = ["Transfer-Encoding: chunked"]
         request = _request(host, target, headers, _chunk(inner), version="1.0")
-        answers, closed = _exchange(proxy, host, port, request)
+        answers, closed = exchange(proxy, host, port, request)
 
     assert [(a.status, a.from_proxy) for a in answers] == [(400, True)], answers
     assert closed
@@ -1259,23 +1115,58 @@ def test_a_chunked_body_reaches_the_service_with_nginxs_own_length(
 ) -> None:
     """The service gets HTTP/1.1 with a `Content-Length` of the decoded body, no
     `Transfer-Encoding` and no trailer: a request inside the body stays body."""
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         inner = _inner(host, f"{watch.marker}-inner")
         coding, body = _READ[case](inner)
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
         headers = [f"Transfer-Encoding: {coding}"]
-        answers, closed = _exchange(proxy, host, port, _request(host, target, headers, body))
+        answers, closed = exchange(proxy, host, port, _request(host, target, headers, body))
 
     assert [a.from_proxy for a in answers] == [False], answers
     assert closed
+    _assert_framed_by_nginx(watch, inner)
+
+
+def _assert_framed_by_nginx(watch: Watch, inner: bytes) -> None:
+    """The service got the outer request as HTTP/1.1 with one `Content-Length`, of the
+    decoded body, no `Transfer-Encoding`, and that body, `inner`; `inner` came once, so as
+    that body and not as a request of its own."""
     line, forwarded, received = watch.request(f"{watch.marker}-outer")
     assert line.endswith(" HTTP/1.1")
     names = [header.split(":", 1)[0].lower() for header in forwarded]
     assert names.count("content-length") == 1 and "transfer-encoding" not in names, forwarded
     assert f"Content-Length: {len(inner)}" in forwarded
     assert received == inner.decode()
-    # The inner request arrived once: as that body.
     assert watch.sent.count(f"{watch.marker}-inner") == 1, watch.sent
+
+
+@pytest.mark.parametrize("behind", [False, True], ids=["alone", "a-request-behind"])
+@pytest.mark.parametrize(("host", "port"), _LISTENERS)
+def test_a_chunked_body_sent_after_the_headers_reaches_the_service_whole(
+    running: Bundle, proxy: Proxy, host: str, port: int, behind: bool
+) -> None:
+    """The headers first, each chunk half a second later: nginx still waits for the last
+    chunk and sends the service its own length (`proxy_request_buffering on`,
+    forwarded.conf). Without it, nginx would start the request at once and pass the
+    client's chunks on as they came. A request behind the last chunk is the client's
+    next, and a TRACE is refused by nginx."""
+    with watching(running, proxy, host, port) as watch:
+        inner = _inner(host, f"{watch.marker}-inner")
+        target = f"{_POSTED[host]}?m={watch.marker}-outer"
+        head = _request(host, target, ["Transfer-Encoding: chunked"], b"")
+        last = _chunk(inner[5:])
+        if behind:
+            head = head.replace(b"Connection: close\r\n", b"")
+            second = f"TRACE /?m={watch.marker}-second HTTP/1.1\r\nHost: {host}\r\n"
+            last += second.encode() + b"Connection: close\r\n\r\n"
+        first = b"5\r\n" + inner[:5] + b"\r\n"
+        answers, closed = exchange(proxy, host, port, head, first, last)
+
+    assert [a.from_proxy for a in answers] == ([False, True] if behind else [False]), answers
+    assert [a.status for a in answers][1:] == ([405] if behind else [])
+    assert closed
+    _assert_framed_by_nginx(watch, inner)
+    assert f"{watch.marker}-second" not in watch.sent, watch.sent
 
 
 @pytest.mark.parametrize(("host", "port"), _LISTENERS)
@@ -1285,13 +1176,13 @@ def test_what_follows_a_body_is_a_request_of_the_clients_own(
     """Bytes past `Content-Length` are the next request on the connection, which nginx
     reads and judges as any other: here a TRACE, which it refuses by itself. The service
     gets the declared body alone."""
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
         second = f"TRACE /?m={watch.marker}-second HTTP/1.1\r\nHost: {host}\r\n"
         request = _request(host, target, ["Content-Length: 3"], b"abc")
         request = request.replace(b"Connection: close\r\n", b"") + second.encode()
         request += b"Connection: close\r\n\r\n"
-        answers, closed = _exchange(proxy, host, port, request)
+        answers, closed = exchange(proxy, host, port, request)
 
     assert [a.from_proxy for a in answers] == [False, True], answers
     assert answers[1].status == 405
@@ -1305,24 +1196,22 @@ def _http_2_post(
     proxy: Proxy, host: str, port: int, target: str, declared: int, body: bytes, output: Path
 ) -> str:
     """POST `body` over HTTP/2 with curl, declaring `declared` bytes; the HTTP version and
-    status, the answer's body in `output`."""
+    status, the answer's body in `output`. curl sends the length as given."""
     curl = shutil.which("curl")
-    if curl is None:
-        pytest.skip("curl is needed to speak HTTP/2")
+    assert curl is not None, "curl is needed to speak HTTP/2 (ASVS 4.2.1 is not checked without)"
     published = proxy.ports[port]
     command = [curl, "--silent", "--http2", "--max-time", "30", "--cacert", str(proxy.certificate)]
     command += ["--resolve", f"{host}:{published}:127.0.0.1", "--output", str(output)]
     command += ["--write-out", "%{http_version} %{http_code}"]
-    command += ["--header", f"Content-Length: {declared}", "--data-binary", f"@{output}.sent"]
-    Path(f"{output}.sent").write_bytes(body)
+    command += ["--header", f"Content-Length: {declared}", "--data-binary", "@-"]
     result = subprocess.run(
         [*command, f"https://{host}:{published}{target}"],
+        input=body,
         capture_output=True,
-        text=True,
         timeout=60,
         check=True,
     )
-    return result.stdout
+    return result.stdout.decode()
 
 
 @pytest.mark.parametrize(("declared", "sent"), [(10, 3), (2, 6)])
@@ -1331,7 +1220,7 @@ def test_an_http_2_body_of_another_length_than_declared_is_refused(
     running: Bundle, proxy: Proxy, tmp_path: Path, host: str, port: int, declared: int, sent: int
 ) -> None:
     """ASVS 4.2.1 over HTTP/2: DATA frames that do not add up to `content-length`."""
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
         got = _http_2_post(proxy, host, port, target, declared, b"x" * sent, tmp_path / "body")
 
@@ -1345,7 +1234,7 @@ def test_an_http_2_body_reaches_the_service_as_http_1_1_with_its_length(
     running: Bundle, proxy: Proxy, tmp_path: Path, host: str, port: int
 ) -> None:
     """The control of the test above: the length as declared goes on."""
-    with _watching(running, proxy, host, port) as watch:
+    with watching(running, proxy, host, port) as watch:
         target = f"{_POSTED[host]}?m={watch.marker}-outer"
         got = _http_2_post(proxy, host, port, target, 3, b"abc", tmp_path / "body")
 
