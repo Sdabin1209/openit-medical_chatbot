@@ -31,7 +31,7 @@
   z-index: 1;
   background: var(--color-background);
   display: flex;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-line);
 }
 
 .tab {
@@ -97,7 +97,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius);
 }
 
@@ -113,10 +113,19 @@
 .bubble {
   max-width: 85%;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-bubble);
+  font-size: var(--font-size-bubble);
+  line-height: var(--line-height-bubble);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* 900px: tokens.css. */
+@media (width < 900px) {
+  .bubble {
+    font-size: var(--font-size-bubble-narrow);
+  }
 }
 
 .bubble--counselor {
@@ -164,7 +173,7 @@
   width: 100%;
   padding: var(--space-2);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-field);
   font: inherit;
   resize: none;
 }

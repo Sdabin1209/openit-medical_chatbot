@@ -11,6 +11,8 @@ from tests.questionnaires.test_national_health_screening import DIRECTORY
 ROOT = Path(__file__).resolve().parents[2]
 WEB_SRC = ROOT / "web" / "src"
 MIN_LENGTH = 4
+# Images hold pixels, not text: there is nothing in them to search.
+BINARY_SUFFIXES = frozenset({".png"})
 
 
 def _walk_items(items: list[dict[str, Any]]) -> list[str]:
@@ -54,7 +56,7 @@ def test_web_source_has_no_questionnaire_words() -> None:
     assert words, "the questionnaire gave no words to look for"
     found: list[str] = []
     for path in sorted(WEB_SRC.rglob("*")):
-        if not path.is_file() or path.name == "schema.d.ts":
+        if not path.is_file() or path.name == "schema.d.ts" or path.suffix in BINARY_SUFFIXES:
             continue
         text = path.read_text(encoding="utf-8")
         found.extend(f"{path.relative_to(ROOT)}: {w!r}" for w in sorted(words) if w in text)

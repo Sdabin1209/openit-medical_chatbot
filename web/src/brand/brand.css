@@ -1,0 +1,9 @@
+/* The bot icon: an accent disc and eyes (currentColor), a face in the accent's text colour. */
+.bot-icon {
+  flex: none;
+  color: var(--color-accent);
+}
+
+.bot-icon-face {
+  fill: var(--color-accent-text);
+}
