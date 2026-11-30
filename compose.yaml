@@ -131,12 +131,22 @@ services:
       PGPASSWORD: ${OPENIT_POSTGRES_PASSWORD:?the PostgreSQL administrator password}
       PGHOST: postgres
       PGUSER: postgres
+      # Seconds to connect; pg_dump also waits at most 10 minutes for a table's lock, and
+      # each whole dump at most OPENIT_BACKUP_DUMP_TIMEOUT: a hung round fails.
+      PGCONNECT_TIMEOUT: "30"
+      OPENIT_BACKUP_DUMP_TIMEOUT: ${OPENIT_BACKUP_DUMP_TIMEOUT:-1h}
       # For the script to refuse a path that is not absolute.
       OPENIT_BACKUP_DIR: ${OPENIT_BACKUP_DIR:?the directory the backups go into}
       OPENIT_BACKUP_TIME: ${OPENIT_BACKUP_TIME:-03:00}
     volumes:
       - ./deploy/backup/backup.sh:/opt/openit/backup.sh:ro
       - ${OPENIT_BACKUP_DIR:?the directory the backups go into}:/backups
+      # In place of the anonymous volume the image declares for a server's data: this
+      # service runs no server.
+      - type: tmpfs
+        target: /var/lib/postgresql
+        tmpfs:
+          size: 1048576
     healthcheck:
       # Unhealthy while the last round failed.
       test: ["CMD", "test", "!", "-e", "/tmp/openit-backup.failed"]

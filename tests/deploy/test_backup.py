@@ -132,6 +132,23 @@ def test_the_script_puts_no_password_on_a_command_line() -> None:
     assert "--no-password" in text
 
 
+def test_pg_dump_waits_for_a_lock_for_a_bounded_time() -> None:
+    assert re.search(r"pg_dump --no-password --lock-wait-timeout=10min ", SCRIPT.read_text())
+
+
+@pytest.mark.parametrize("value", ["1", "90s", "30m", "1h", "2d"])
+def test_a_dump_timeout_of_a_number_and_a_unit_is_taken(value: str) -> None:
+    result = _sourced('check_dump_timeout "$1"', value)
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("value", ["", "0", "0s", "-1h", "1.5h", "1 h", "1hour", "h", "01h"])
+def test_an_invalid_dump_timeout_is_refused_by_name(value: str) -> None:
+    result = _sourced('check_dump_timeout "$1"', value)
+    assert result.returncode != 0
+    assert "OPENIT_BACKUP_DUMP_TIMEOUT" in result.stderr
+
+
 # --- The service -------------------------------------------------------------------------
 
 
@@ -163,6 +180,39 @@ def _round(install: Bundle, *env: str) -> subprocess.CompletedProcess[str]:
     return install.compose(
         "exec", "--no-TTY", *options, "backup", "/opt/openit/backup.sh", "now", check=False
     )
+
+
+def _round_in_background(install: Bundle, *env: str) -> subprocess.Popen[str]:
+    """`_round`, not waited for."""
+    options = [option for pair in env for option in ("--env", pair)]
+    command = ["docker", "compose", "--project-name", install.project]
+    command += ["--env-file", str(install.env_file)]
+    command += ["--file", str(COMPOSE_FILE), "--file", str(TEST_OVERRIDE)]
+    command += ["exec", "--no-TTY", *options, "backup", "/opt/openit/backup.sh", "now"]
+    return subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=clean_environment(),
+    )
+
+
+def _fake(install: Bundle, directory: str, command: str, body: str) -> str:
+    """A shell script named `command` in `directory` of the backup service; the PATH
+    setting that finds it before the real one."""
+    _inside(
+        install,
+        'mkdir -p "$1" && printf "#!/bin/sh\\n%s\\n" "$3" > "$1/$2" && chmod 755 "$1/$2"',
+        directory, command, body,
+    )  # fmt: skip
+    return f"PATH={directory}:" + _inside(install, 'printf %s "$PATH"')
+
+
+def _partial_written(install: Bundle, dump: str = "") -> bool:
+    """Whether a round is being written (and has written `dump`)."""
+    listing = _inside(install, "ls -A /backups/.[!.]*/ 2>/dev/null || echo none")
+    return "none" not in listing and dump in listing
 
 
 def _inside(install: Bundle, script: str, *args: str) -> str:
@@ -221,7 +271,13 @@ def test_the_backup_service_reads_the_database_and_nothing_waits_for_it(
         "PGUSER": "postgres",
         "OPENIT_BACKUP_DIR": unstarted.values["OPENIT_BACKUP_DIR"],
         "OPENIT_BACKUP_TIME": "03:00",
+        "OPENIT_BACKUP_DUMP_TIMEOUT": "1h",
+        # Seconds; pg_dump also waits at most 10 minutes for a table's lock.
+        "PGCONNECT_TIMEOUT": "30",
     }
+    # Not the anonymous volume the image declares for a server's data, which it never has.
+    (data,) = [v for v in backup["volumes"] if v["target"] == "/var/lib/postgresql"]
+    assert data["type"] == "tmpfs"
     (mount,) = [v for v in backup["volumes"] if v["target"] == "/backups"]
     assert (mount["type"], mount["source"]) == ("bind", unstarted.values["OPENIT_BACKUP_DIR"])
     assert not mount.get("read_only")
@@ -283,6 +339,17 @@ def test_a_round_is_roots_and_readable_by_root_only(running: Bundle) -> None:
 
 
 @pytest.mark.integration
+def test_the_backup_container_makes_no_volume(running: Bundle) -> None:
+    """The image declares one for a server's data; the service has no server."""
+    mounts = running.containers()["backup"]["Mounts"]
+    assert {m["Destination"]: m["Type"] for m in mounts} == {
+        "/opt/openit/backup.sh": "bind",
+        "/backups": "bind",
+        "/var/lib/postgresql": "tmpfs",
+    }
+
+
+@pytest.mark.integration
 def test_no_password_reaches_the_log(running: Bundle) -> None:
     assert _round(running).returncode == 0
     logs = running.logs(["backup"], tail=2000)
@@ -303,14 +370,102 @@ def test_rounds_older_than_14_days_go_and_nothing_else_is_touched(running: Bundl
         old, older, kept, older,
     )  # fmt: skip
 
-    result = _round(running)
+    try:
+        result = _round(running)
+
+        assert result.returncode == 0, result.stderr
+        names = _names(running)
+        assert old not in names and older not in names
+        assert {kept, result.stdout.strip(), *others} <= names
+    finally:
+        _inside(
+            running,
+            'cd /backups && rm -rf "$1" "$2" "$3" "$4.copy" "$4-x" notes.txt 20000102-000000',
+            old, older, kept, older,
+        )  # fmt: skip
+
+
+@pytest.mark.integration
+def test_the_newest_round_stays_whatever_the_clock_says(running: Bundle) -> None:
+    """The clock jumps 30 days ahead while the round is written: by it, the new round
+    is older than 14 days, and is kept all the same."""
+    path = _fake(
+        running, "/tmp/ahead", "date",
+        '[ "$*" = "+%s" ] && exec /usr/bin/date -d "@$(( $(/usr/bin/date +%s) + 2592000 ))" '
+        '+%s; exec /usr/bin/date "$@"',
+    )  # fmt: skip
+
+    result = _round(running, path)
 
     assert result.returncode == 0, result.stderr
-    names = _names(running)
-    assert old not in names and older not in names
-    assert {kept, result.stdout.strip(), *others} <= names
-    _inside(running, 'cd /backups && rm -r "$1" "$2.copy" "$2-x" notes.txt 20000102-000000',
-            kept, older)  # fmt: skip
+    name = result.stdout.strip()
+    assert ROUND.fullmatch(name), result.stdout
+    assert name in _names(running)
+    assert sorted(_inside(running, 'ls -A "/backups/$1"', name).split()) == sorted(DUMPS)
+
+
+@pytest.mark.integration
+def test_a_round_whose_old_rounds_cannot_be_removed_is_complete(running: Bundle) -> None:
+    old = "20000101-000000"
+    _inside(running, 'mkdir "/backups/$1"', old)
+    path = _fake(
+        running, "/tmp/stuck", "rm",
+        f'case "$*" in *{old}*) exit 1;; esac; exec /usr/bin/rm "$@"',
+    )  # fmt: skip
+    try:
+        result = _round(running, path)
+
+        assert result.returncode != 0
+        name = result.stdout.strip()
+        assert ROUND.fullmatch(name), result.stdout
+        assert f"round {name} is complete, but removing old rounds failed" in result.stderr
+        assert "the round failed" not in result.stderr
+        assert {name, old} <= _names(running)
+        assert sorted(_inside(running, 'ls -A "/backups/$1"', name).split()) == sorted(DUMPS)
+        assert not _healthy(running)
+    finally:
+        _inside(running, 'rm -rf "/backups/$1"', old)
+    assert _round(running).returncode == 0
+    assert _healthy(running)
+
+
+@pytest.mark.integration
+def test_a_dump_that_hangs_ends_the_round_at_the_dump_timeout(running: Bundle) -> None:
+    path = _fake(running, "/tmp/hang", "pg_dump", "exec sleep 600")
+    before = _names(running)
+    started = time.monotonic()
+
+    result = _round(running, path, "OPENIT_BACKUP_DUMP_TIMEOUT=3s")
+
+    assert time.monotonic() - started < 60
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "OPENIT_BACKUP_DUMP_TIMEOUT" in result.stderr, result.stderr
+    assert _names(running) == before
+    assert not _healthy(running)
+    assert _round(running).returncode == 0
+    assert _healthy(running)
+
+
+@pytest.mark.integration
+def test_a_second_round_does_not_wait_long_for_one_that_runs(running: Bundle) -> None:
+    path = _fake(running, "/tmp/hang", "pg_dump", "exec sleep 600")
+    first = _round_in_background(running, path, "OPENIT_BACKUP_DUMP_TIMEOUT=40s")
+    try:
+        _until(lambda: _partial_written(running), "the first round is being written")
+        started = time.monotonic()
+
+        second = _round(running)
+
+        assert time.monotonic() - started < 30
+        assert second.returncode != 0
+        assert second.stdout == ""
+        assert "another round is running" in second.stderr, second.stderr
+        assert _healthy(running)  # no round failed
+    finally:
+        first.wait(timeout=120)
+    assert first.returncode != 0
+    assert _round(running).returncode == 0
 
 
 @pytest.mark.integration
@@ -336,32 +491,14 @@ def test_a_failed_round_leaves_nothing_and_removes_nothing(running: Bundle) -> N
 def test_an_interrupted_round_never_looks_finished(running: Bundle) -> None:
     """The container is killed while the second dump runs: what is left has a name no
     round has, and the next round removes it."""
-    _inside(
-        running,
-        "mkdir -p /tmp/slow && printf '%s\\n' '#!/bin/sh' "
-        "'case \" $* \" in *keycloak*) sleep 600;; esac' 'exec /usr/bin/pg_dump \"$@\"' "
-        "> /tmp/slow/pg_dump && chmod 755 /tmp/slow/pg_dump",
-    )
-    path = _inside(running, 'printf %s "$PATH"')
+    path = _fake(
+        running, "/tmp/slow", "pg_dump",
+        'case " $* " in *keycloak*) sleep 600;; esac; exec /usr/bin/pg_dump "$@"',
+    )  # fmt: skip
     before = _names(running)
-    command = ["docker", "compose", "--project-name", running.project]
-    command += ["--env-file", str(running.env_file)]
-    command += ["--file", str(COMPOSE_FILE), "--file", str(TEST_OVERRIDE)]
-    command += ["exec", "--no-TTY", "--env", f"PATH=/tmp/slow:{path}", "backup"]
-    halfway = subprocess.Popen(
-        [*command, "/opt/openit/backup.sh", "now"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=clean_environment(),
-    )
+    halfway = _round_in_background(running, path)
     try:
-
-        def first_dump_written() -> bool:
-            listing = _inside(running, "ls -A /backups/.[!.]*/ 2>/dev/null || true")
-            return "openit.dump" in listing
-
-        _until(first_dump_written, "the first dump is written")
+        _until(lambda: _partial_written(running, "openit.dump"), "the first dump is written")
         running.compose("kill", "backup")
     finally:
         halfway.wait(timeout=60)
