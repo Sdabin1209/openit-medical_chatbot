@@ -6,8 +6,8 @@ and run with a fake `docker` first on PATH that records its arguments and workin
 """
 
 import os
-import shutil
 import shlex
+import shutil
 import stat
 import subprocess
 from dataclasses import dataclass
