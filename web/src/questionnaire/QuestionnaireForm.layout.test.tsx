@@ -63,6 +63,20 @@ describe("form layout", () => {
   });
 });
 
+describe("the paper in the designer's colours (Q98)", () => {
+  it("writes the title and the section headings in the accent, as the mockup's form does", () => {
+    expect(declarations(css, ".paper-title")).toMatch(/color:\s*var\(--color-accent\)/);
+    expect(declarations(css, ".paper-section h3")).toMatch(/(?:^|;|\s)color:\s*var\(--color-accent\)/);
+    expect(declarations(css, ".paper-section h3")).toMatch(/border-top:\s*2px solid var\(--color-accent\)/);
+  });
+
+  it("keeps the paper's edge and its table lines at 3:1, not the mockup's light line", () => {
+    expect(declarations(css, ".paper")).toMatch(/border:\s*1px solid var\(--color-border\)/);
+    expect(declarations(css, ".grid th,\n.grid td")).toMatch(/border:\s*1px solid var\(--color-border\)/);
+    expect(css).not.toMatch(/var\(--color-line\)/);
+  });
+});
+
 /** jsdom measures nothing: give each table box the widths the test wants it to report. */
 function measured(content: number, box: number): void {
   for (const [name, width] of [["scrollWidth", content], ["clientWidth", box]] as const) {

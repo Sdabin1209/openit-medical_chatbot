@@ -11,10 +11,12 @@ and for anything the Content Security Policy refused. Keycloak's own pages are p
 on a mapped port: all three engines keep its Secure cookies on localhost, so it needs no
 https of its own here.
 
-With `OPENIT_SCREENSHOT_DIR` set, the Chromium desktop and phone runs save full-page
-screenshots there. Only Chromium takes them: WebKit's screenshot adds a style element,
-which the page's policy refuses, and that report could not be told from one of the app's
-own.
+With `OPENIT_SCREENSHOT_DIR` set, the Chromium runs (desktop, phone and 320 px) save
+full-page screenshots there for a person to look at: the start screen, the conversation
+(and on a narrow screen each tab), a failed turn, the list, a delete question, the result
+page, the API keys and a revisit confirmation. Nothing compares them. Only Chromium takes
+them: WebKit's screenshot adds a style element, which the page's policy refuses, and that
+report could not be told from one of the app's own.
 """
 
 import asyncio
@@ -248,13 +250,12 @@ class Watch:
     async def shot(self, name: str) -> None:
         if self.shots is not None:
             self.shots.mkdir(parents=True, exist_ok=True)
-            await self.page.screenshot(path=self.shots / f"phase6-real-{name}.png", full_page=True)
+            await self.page.screenshot(path=self.shots / f"{name}.png", full_page=True)
 
 
-def _screenshot_dir(engine: str, device: str | None) -> Path | None:
+def _screenshot_dir(engine: str) -> Path | None:
     directory = os.environ.get(SCREENSHOT_ENV)
-    wanted = engine == "chromium" and device != "narrow"
-    return Path(directory) if directory and wanted else None
+    return Path(directory) if directory and engine == "chromium" else None
 
 
 async def _context(playwright: Playwright, browser: Browser, device: str | None) -> BrowserContext:
@@ -347,6 +348,7 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await _log_in(page, username, password)
     await expect(page.get_by_text("아직 문진이 없습니다.")).to_be_visible()
     await watch.screen("sessions-empty")
+    await watch.shot(f"start-{label}")
 
     # A session: the counselor speaks first, and the reply grows as it comes.
     models.b.queue(FakeReply(chunks=list(GREETING), chunk_delay=1.5))
@@ -399,6 +401,7 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await expect(bubbles).to_have_count(5)
     await expect(box).to_have_value(LOST)
     await watch.screen("session-failed-turn")
+    await watch.shot(f"failed-turn-{label}")
     session_url = page.url
 
     # Two more failures in a row stop the session: the box gives way to why.
@@ -424,11 +427,13 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await expect(_heading(page, "문진표")).to_be_visible()
     await expect(selected.first).to_be_visible()
     await watch.screen("result")
+    await watch.shot(f"result-{label}")
     await page.get_by_role("link", name="문진 목록").click()
     await page.get_by_role("button", name="삭제").click()
     dialog = page.get_by_role("dialog")
     await expect(dialog).to_be_visible()
     await watch.screen("delete-dialog")
+    await watch.shot(f"delete-dialog-{label}")
     await dialog.get_by_role("button", name="삭제", exact=True).click()
     await expect(page.get_by_text("아직 문진이 없습니다.")).to_be_visible()
     await page.goto(session_url)
@@ -580,7 +585,7 @@ async def test_a_patients_whole_visit(
                 browser = await connect(playwright, engine, browser_server)
                 try:
                     context = await _context(playwright, browser, device)
-                    watch = await Watch.on(context, base, _screenshot_dir(engine, device))
+                    watch = await Watch.on(context, base, _screenshot_dir(engine))
                     try:
                         await _visit(watch, site, models, narrow=device is not None, label=label)
                     finally:
@@ -838,7 +843,7 @@ async def test_a_patient_revisits_an_item(
                 browser = await connect(playwright, "chromium", browser_server)
                 try:
                     context = await _context(playwright, browser, None)
-                    watch = await Watch.on(context, base, _screenshot_dir("chromium", None))
+                    watch = await Watch.on(context, base, _screenshot_dir("chromium"))
                     await _start_visit(watch, a, b, username, password)
                     await _revisit(watch, a, b)
                 finally:

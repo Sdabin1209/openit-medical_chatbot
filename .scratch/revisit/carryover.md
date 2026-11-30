@@ -10,8 +10,8 @@ Sources: the reviews of the revisit work (branch `revisit`, spec `docs/superpowe
 
 ## Screens (for the design overhaul)
 
-- **No reason on a disabled revisit button (T4).** The row's "다시 답하기" button and the confirmation's "이 문항 다시 답하기" are `aria-disabled` while a turn or revisit runs, or on an aborted or closed session, and say nothing about why.
-- **Focus when a re-read removes an open confirmation (T4).** If another window revisits the same item, the page re-reads and the open confirmation that held the focus goes away; the focus falls to the page. Rare; not handled.
+- ~~**No reason on a disabled revisit button (T4).** The row's "다시 답하기" button and the confirmation's "이 문항 다시 답하기" are `aria-disabled` while a turn or revisit runs, or on an aborted or closed session, and say nothing about why.~~ Done in the design refresh (commit `a12acd3`): while they wait, both buttons point with `aria-describedby` to "진행 중인 대화가 끝나면 누를 수 있습니다." (hidden on the row, visible in the confirmation); the other `aria-disabled` buttons got reasons too. `web/src/questionnaire/QuestionnaireForm.test.tsx` "buttons that wait"; `docs/accessibility-checklist.md` §4.
+- ~~**Focus when a re-read removes an open confirmation (T4).** If another window revisits the same item, the page re-reads and the open confirmation that held the focus goes away; the focus falls to the page. Rare; not handled.~~ Done in the design refresh (commit `a12acd3`): the focus goes to the form (`article.paper`, `tabIndex=-1`), and only if it fell to the page. `web/src/questionnaire/QuestionnaireForm.test.tsx` "brings the focus to the form when a new reading takes away the confirmation that held it"; `docs/accessibility-checklist.md` §2.
 
 ## Model behaviour (next GPU run)
 
@@ -20,5 +20,5 @@ Sources: the reviews of the revisit work (branch `revisit`, spec `docs/superpowe
 
 ## From the final re-review (2026-11-30)
 
-- The session list's ended-row link "대화 보기·다시 답하기" also shows for ended sessions of a questionnaire version that is no longer active, where nothing can be re-answered. Fix in the design overhaul: the list link says only "대화 보기"; the full text stays on the result page, which knows `revisitable`.
+- ~~The session list's ended-row link "대화 보기·다시 답하기" also shows for ended sessions of a questionnaire version that is no longer active, where nothing can be re-answered. Fix in the design overhaul: the list link says only "대화 보기"; the full text stays on the result page, which knows `revisitable`.~~ Done in the design refresh (commit `1ce20c3`): `web/src/pages/SessionsPage.tsx`, `web/src/sessionStatus.ts` `CONVERSATION_LINK_TEXT`; `web/src/pages/SessionsPage.test.tsx` "offers to continue and to view the form on an active row, the conversation too on an ended one, only the form on the others"; ADR 0018.
 - The phase 6 web spec (ended rows: "문진표 보기" only) is older than this change; ADR 0017 records the new link.
