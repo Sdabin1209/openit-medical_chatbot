@@ -4,6 +4,7 @@
 #
 #   backup.sh schedule   one round a day at OPENIT_BACKUP_TIME (HH:MM, Korean time)
 #   backup.sh now        one round at once; prints the round's name
+#   backup.sh health     the service's healthcheck
 #
 # A round is /backups/<YYYYMMDD-HHMMSS>/ (Korean time) with openit.dump and keycloak.dump,
 # `pg_dump -Fc` of each database. It is written as /backups/.<name>.partial and renamed
@@ -18,6 +19,14 @@
 # (OPENIT_BACKUP_DUMP_TIMEOUT) are bounded, and a round that finds another one running
 # waits LOCK_WAIT_S seconds for it, then gives up.
 #
+# At start the schedule makes one round at once when the newest complete round is more than
+# 24 hours old (it waits up to DB_WAIT_S seconds for the server first), or when there is
+# none and the server answers. The service is unhealthy while the last round failed,
+# and, once it has run 25 hours, while the newest complete round is more than 25 hours old:
+# so a round killed by a stop, a round missed while the server was off and a marker lost
+# with a recreated container all show. A new install is healthy for its first 25 hours,
+# in which its first scheduled round is due.
+#
 # Sourced (the tests), it only defines its functions.
 set -euo pipefail
 export TZ=Asia/Seoul LC_ALL=C
@@ -26,10 +35,16 @@ umask 077
 readonly BACKUPS=/backups
 readonly KEEP_DAYS=14
 readonly LOCK_WAIT_S=10
+readonly CATCH_UP_HOURS=24
+readonly HEALTHY_HOURS=25
+readonly DB_WAIT_S=300
 readonly DATABASES=(openit keycloak)
 readonly ROUND_GLOB='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]'
 # There while the last round failed: the service's healthcheck reports it unhealthy.
 readonly FAILED=/tmp/openit-backup.failed
+# There once the schedule has made the round due at start, if any: when it started, in
+# epoch seconds. Both are in the container, so a recreate loses them.
+readonly STARTED=/tmp/openit-backup.started
 # The round being written, until it has its name; then its name, and what it is doing.
 partial=
 complete=
@@ -70,6 +85,94 @@ next_run() {
         target=$(date -d "$day $at" +%s)
     fi
     echo "$target"
+}
+
+# The name of the round $3 hours before the epoch second $1, as a round would be named.
+hours_before() {
+    date -d "@$(($1 - $2 * 3600))" +%Y%m%d-%H%M%S
+}
+
+# Whether the round named $2 (none: empty) is more than $3 hours old at the epoch second $1.
+older_than() {
+    [[ -z $2 || $2 < $(hours_before "$1" "$3") ]]
+}
+
+# The name of the newest complete round (both dumps there), or nothing.
+newest_round() {
+    local entry database newest=
+    for entry in "$BACKUPS"/$ROUND_GLOB; do # in order of name
+        [[ -d $entry && ! -L $entry ]] || continue
+        for database in "${DATABASES[@]}"; do
+            [[ -f $entry/$database.dump ]] || continue 2
+        done
+        newest=${entry##*/}
+    done
+    echo "$newest"
+}
+
+# Whether a round is due at start, at the epoch second $1, with the newest round $2 (none:
+# empty) and the databases up ($3: yes or no). An overdue round is made even with the
+# databases down: its failure shows.
+catch_up_due() {
+    if [[ -n $2 ]]; then
+        older_than "$1" "$2" "$CATCH_UP_HOURS"
+    else
+        [[ $3 == yes ]]
+    fi
+}
+
+# The health at the epoch second $1 of a service started at $2 whose newest round is $3
+# (none: empty); says why when unhealthy.
+health_at() {
+    if (($1 - $2 > HEALTHY_HOURS * 3600)) && older_than "$1" "$3" "$HEALTHY_HOURS"; then
+        fail "no complete round in the last $HEALTHY_HOURS hours (the newest: ${3:-none})"
+    fi
+}
+
+health() {
+    local started
+    [[ ! -e $FAILED ]] || fail "the last round failed: see docker compose logs backup"
+    # Not there yet: the schedule is starting, and judges the round due at start.
+    [[ -f $STARTED ]] || return 0
+    read -r started <"$STARTED"
+    health_at "$(date +%s)" "$started" "$(newest_round)"
+}
+
+# Whether the server takes connections, as pg_isready sees it: also with a wrong password,
+# which the round then reports. init.sh made both databases with the server.
+databases_up() {
+    pg_isready --quiet --timeout=10
+}
+
+# Waits up to DB_WAIT_S seconds for the databases (after a reboot, Docker starts the
+# services in no order); whether they answered.
+wait_for_databases() {
+    local deadline=$(($(date +%s) + DB_WAIT_S))
+    until databases_up; do
+        (($(date +%s) < deadline)) || return 1
+        sleep 5 &
+        wait $!
+    done
+}
+
+# At start: one round at once when catch_up_due says so.
+catch_up() {
+    local newest up=no
+    newest=$(newest_round)
+    older_than "$(date +%s)" "$newest" "$CATCH_UP_HOURS" || return 0
+    if wait_for_databases; then
+        up=yes
+    fi
+    catch_up_due "$(date +%s)" "$newest" "$up" || {
+        echo "backup: no round yet, and the databases do not answer: the first round is at the set time"
+        return 0
+    }
+    if [[ -n $newest ]]; then
+        echo "backup: the newest round, $newest, is more than $CATCH_UP_HOURS hours old: making one now"
+    else
+        echo "backup: no round yet: making one now"
+    fi
+    "$BASH" "${BASH_SOURCE[0]}" now >/dev/null || true
 }
 
 check_round_settings() {
@@ -179,10 +282,15 @@ round() {
 # Runs `now` as its own process at each OPENIT_BACKUP_TIME, so a failed round ends that
 # round only.
 schedule() {
-    local at=${OPENIT_BACKUP_TIME:-} next now
+    local at=${OPENIT_BACKUP_TIME:-} next now started
     check_time "$at"
     check_round_settings
     trap 'exit 143' TERM INT
+    started=$(date +%s)
+    rm -f -- "$STARTED"
+    catch_up
+    echo "$started" >"$STARTED.new"
+    mv -f -- "$STARTED.new" "$STARTED"
     while true; do
         next=$(next_run "$(date +%s)" "$at")
         echo "backup: next round at $(date -d "@$next" '+%Y-%m-%d %H:%M %Z')"
@@ -199,7 +307,8 @@ main() {
     case ${1:-} in
     schedule) schedule ;;
     now) round ;;
-    *) fail "usage: backup.sh schedule|now" ;;
+    health) health ;;
+    *) fail "usage: backup.sh schedule|now|health" ;;
     esac
 }
 

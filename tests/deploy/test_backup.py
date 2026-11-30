@@ -14,6 +14,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -136,6 +137,70 @@ def test_pg_dump_waits_for_a_lock_for_a_bounded_time() -> None:
     assert re.search(r"pg_dump --no-password --lock-wait-timeout=10min ", SCRIPT.read_text())
 
 
+def _epoch(moment: datetime) -> str:
+    return str(int(moment.timestamp()))
+
+
+# A moment to judge health and the catch-up round at.
+AT = _kst(2026, 11, 30, 15, 0)
+
+
+@pytest.mark.parametrize(
+    ("ran", "newest", "healthy"),
+    [
+        # A new install with no round: healthy for its first 25 hours, then not.
+        (timedelta(hours=1), None, True),
+        (timedelta(hours=25), None, True),
+        (timedelta(hours=25, seconds=1), None, False),
+        # Running longer: healthy while the newest round is at most 25 hours old.
+        (timedelta(days=3), timedelta(hours=24, minutes=59), True),
+        (timedelta(days=3), timedelta(hours=25), True),
+        (timedelta(days=3), timedelta(hours=25, seconds=1), False),
+        (timedelta(days=3), timedelta(days=20), False),
+        (timedelta(days=3), None, False),
+        # Just started (recreated) with an old round: the catch-up round decides.
+        (timedelta(minutes=5), timedelta(days=3), True),
+    ],
+)
+@pytest.mark.parametrize("tz", ["UTC", "Asia/Seoul"])
+def test_the_service_is_unhealthy_once_it_ran_25_hours_without_a_round_in_25_hours(
+    ran: timedelta, newest: timedelta | None, healthy: bool, tz: str
+) -> None:
+    name = "" if newest is None else _stamp(AT - newest)
+    result = _sourced(
+        'health_at "$1" "$2" "$3"', _epoch(AT), _epoch(AT - ran), name, tz=tz
+    )  # fmt: skip
+
+    assert (result.returncode == 0) == healthy, result.stderr
+    if not healthy:
+        assert "25 hours" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("newest", "databases_up", "due"),
+    [
+        (timedelta(hours=24, seconds=1), "yes", True),
+        # Overdue, so the round is made even if it fails: that shows.
+        (timedelta(hours=24, seconds=1), "no", True),
+        (timedelta(days=20), "yes", True),
+        (timedelta(hours=24), "yes", False),
+        (timedelta(hours=23, minutes=59), "yes", False),
+        (timedelta(0), "yes", False),
+        # No round yet: one at once if the databases answer, else at the set time.
+        (None, "yes", True),
+        (None, "no", False),
+    ],
+)
+@pytest.mark.parametrize("tz", ["UTC", "Asia/Seoul"])
+def test_a_round_is_made_at_start_when_the_newest_is_older_than_24_hours(
+    newest: timedelta | None, databases_up: str, due: bool, tz: str
+) -> None:
+    name = "" if newest is None else _stamp(AT - newest)
+    result = _sourced('catch_up_due "$1" "$2" "$3"', _epoch(AT), name, databases_up, tz=tz)
+
+    assert (result.returncode == 0) == due, result.stderr
+
+
 @pytest.mark.parametrize("value", ["1", "90s", "30m", "1h", "2d"])
 def test_a_dump_timeout_of_a_number_and_a_unit_is_taken(value: str) -> None:
     result = _sourced('check_dump_timeout "$1"', value)
@@ -220,10 +285,62 @@ def _inside(install: Bundle, script: str, *args: str) -> str:
     return install.exec("backup", "sh", "-c", script, "sh", *args).stdout
 
 
-def _healthy(install: Bundle) -> bool:
+def _health(install: Bundle, *env: str) -> subprocess.CompletedProcess[str]:
+    """The service's healthcheck, run at once; `env` adds NAME=VALUE to its run."""
     check = install.config()["services"]["backup"]["healthcheck"]["test"]
     assert check[0] == "CMD"
-    return install.exec("backup", *check[1:], check=False).returncode == 0
+    options = [option for pair in env for option in ("--env", pair)]
+    return install.compose("exec", "--no-TTY", *options, "backup", *check[1:], check=False)
+
+
+def _healthy(install: Bundle, *env: str) -> bool:
+    return _health(install, *env).returncode == 0
+
+
+def _docker_health(install: Bundle) -> str:
+    """The health Docker reports for the service."""
+    status: str = install.containers()["backup"]["State"]["Health"]["Status"]
+    return status
+
+
+def _ahead(install: Bundle, hours: float) -> str:
+    """The PATH setting under which the clock is `hours` ahead."""
+    seconds = int(hours * 3600)
+    return _fake(
+        install, f"/tmp/ahead-{seconds}", "date",
+        f'[ "$*" = "+%s" ] && exec /usr/bin/date -d "@$(( $(/usr/bin/date +%s) + {seconds} ))" '
+        '+%s; exec /usr/bin/date "$@"',
+    )  # fmt: skip
+
+
+def _started(install: Bundle) -> bool:
+    """Whether the schedule has started: it has made the round due at start, if any."""
+    return _inside(install, "test -f /tmp/openit-backup.started && echo yes || :") == "yes\n"
+
+
+def _rounds(install: Bundle) -> set[str]:
+    return {name for name in _names(install) if ROUND.fullmatch(name)}
+
+
+@contextmanager
+def _only(install: Bundle, *rounds: str) -> Iterator[None]:
+    """The rounds in the backup directory held aside, and `rounds` (each with two empty
+    dumps) in their place; afterwards `rounds` go and the held ones come back. Rounds
+    made meanwhile stay."""
+    _inside(
+        install,
+        'cd /backups && mkdir held && for r in [0-9]*-[0-9]*; do [ -d "$r" ] && mv "$r" held/; '
+        'done; for r in "$@"; do mkdir -m 700 "$r" && touch "$r/openit.dump" "$r/keycloak.dump"; '
+        "done",
+        *rounds,
+    )  # fmt: skip
+    try:
+        yield
+    finally:
+        _inside(
+            install,
+            'cd /backups && rm -rf -- "$@" && mv held/* . 2>/dev/null; rmdir held', *rounds
+        )  # fmt: skip
 
 
 def _stamp(moment: datetime) -> str:
@@ -235,6 +352,7 @@ def _up_backup(install: Bundle) -> None:
         "up", "--detach", "--wait", "--wait-timeout", "180", "--force-recreate", "--no-deps",
         "backup",
     )  # fmt: skip
+    _until(lambda: _started(install), "the schedule starts")
 
 
 @pytest.fixture(scope="module")
@@ -265,6 +383,8 @@ def test_the_backup_service_reads_the_database_and_nothing_waits_for_it(
     # container from starting, and so cannot hold back the services started after it.
     assert backup["init"] is True
     assert backup["entrypoint"][0] == "bash"
+    # The script judges health: a failed last round, and the age of the newest round.
+    assert backup["healthcheck"]["test"] == ["CMD", "bash", "/opt/openit/backup.sh", "health"]
     assert backup["environment"] == {
         "PGPASSWORD": unstarted.values["OPENIT_POSTGRES_PASSWORD"],
         "PGHOST": "postgres",
@@ -294,17 +414,35 @@ def test_the_backup_time_reaches_the_service_when_it_is_set(unstarted: Bundle) -
 
 
 @pytest.fixture(scope="module")
-def running(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Bundle]:
-    """postgres and backup, with a marker table in each database."""
+def started(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Bundle, set[str]]]:
+    """postgres and backup, new, with a marker table in each database; what the backup
+    directory held once the schedule had started."""
     _require_docker()
     with bundle(tmp_path_factory.mktemp("backup")) as install:
         install.compose("up", "--detach", "--wait", "--wait-timeout", "300", "backup")
+        _until(lambda: _started(install), "the schedule starts")
+        at_start = _names(install)
         for database, table in MARKERS.items():
             install.exec(
                 "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
                 "-c", f"CREATE TABLE {table} (id integer)",
             )  # fmt: skip
-        yield install
+        yield install, at_start
+
+
+@pytest.fixture(scope="module")
+def running(started: tuple[Bundle, set[str]]) -> Bundle:
+    return started[0]
+
+
+@pytest.mark.integration
+def test_a_new_install_makes_its_first_round_at_start(started: tuple[Bundle, set[str]]) -> None:
+    install, at_start = started
+    (first,) = at_start
+    assert ROUND.fullmatch(first), at_start
+    assert sorted(_inside(install, 'ls -A "/backups/$1"', first).split()) == sorted(DUMPS)
+    assert "no round yet: making one now" in install.logs(["backup"], tail=50)
+    assert _healthy(install)
 
 
 @pytest.mark.integration
@@ -510,6 +648,9 @@ def test_an_interrupted_round_never_looks_finished(running: Bundle) -> None:
     assert leftover.startswith(".")
 
     running.compose("up", "--detach", "--wait", "--wait-timeout", "180", "backup")
+    _until(lambda: _started(running), "the schedule starts again")
+    # A killed round marks no failure: the age of the newest round is what shows it.
+    assert _healthy(running)
     result = _round(running)
     assert result.returncode == 0, result.stderr
     assert _names(running) - before == {result.stdout.strip()}
@@ -553,3 +694,67 @@ def test_the_daily_round_runs_at_the_set_time(running: Bundle) -> None:
     finally:
         running.write_env(running.values)
         _up_backup(running)
+
+
+# --- Health that survives a recreate, and the round at start ------------------------------
+
+
+@pytest.mark.integration
+def test_without_a_round_the_service_is_healthy_for_its_first_25_hours(running: Bundle) -> None:
+    """A new install whose first round is not made yet stays healthy until that round is
+    due; the marker of a failed round is not all health looks at."""
+    with _only(running):
+        assert _healthy(running)
+        assert _healthy(running, _ahead(running, 24))
+        late = _health(running, _ahead(running, 25.5))
+        assert late.returncode != 0
+        assert "25 hours" in late.stderr + late.stdout, late
+
+
+@pytest.mark.integration
+def test_a_service_recreated_with_an_old_newest_round_makes_one_at_once(running: Bundle) -> None:
+    old = _stamp(datetime.now(SEOUL) - timedelta(days=2))
+    with _only(running, old):
+        started = datetime.now(SEOUL)
+        _up_backup(running)
+
+        made = _rounds(running) - {old}
+        assert len(made) == 1, made
+        (name,) = made
+        taken = datetime.strptime(name, "%Y%m%d-%H%M%S").replace(tzinfo=SEOUL)
+        assert started - timedelta(seconds=5) <= taken <= datetime.now(SEOUL)
+        assert sorted(_inside(running, 'ls -A "/backups/$1"', name).split()) == sorted(DUMPS)
+        assert f"the newest round, {old}, is more than 24 hours old" in running.logs(["backup"])
+        assert _healthy(running)
+        # The new container has no marker of the past: the age of the newest round tells.
+        assert _healthy(running, _ahead(running, 24))
+        assert not _healthy(running, _ahead(running, 26))
+
+
+@pytest.mark.integration
+def test_a_service_recreated_with_a_round_of_the_last_24_hours_makes_none(
+    running: Bundle,
+) -> None:
+    recent = _stamp(datetime.now(SEOUL) - timedelta(hours=23))
+    with _only(running, recent):
+        _up_backup(running)
+
+        assert _rounds(running) == {recent}
+        assert _healthy(running)
+        assert _docker_health(running) == "healthy"
+
+
+@pytest.mark.integration
+def test_a_round_at_start_that_fails_leaves_the_service_unhealthy(running: Bundle) -> None:
+    old = _stamp(datetime.now(SEOUL) - timedelta(days=2))
+    with _only(running, old):
+        running.write_env({**running.values, "OPENIT_POSTGRES_PASSWORD": "not-the-password"})
+        try:
+            running.compose("up", "--detach", "--force-recreate", "--no-deps", "backup")
+            _until(lambda: _docker_health(running) == "unhealthy", "Docker sees it unhealthy")
+            assert "password authentication failed" in running.logs(["backup"], tail=50)
+            assert _rounds(running) == {old}
+        finally:
+            running.write_env(running.values)
+    _up_backup(running)
+    assert _healthy(running)

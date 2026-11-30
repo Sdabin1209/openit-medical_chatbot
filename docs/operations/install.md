@@ -57,6 +57,8 @@ GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9
 
 합계는 재지 않았다. 아는 값으로 어림하면 다음과 같다. 고정한 vLLM 이미지는 압축해 10.0GB이고, 이 PC의 다른 판 vLLM 이미지는 풀어서 약 35GB였다. 나머지 이미지는 합쳐 몇 GB다. 가중치는 한 판이 약 11.4GB, 판을 바꾸는 동안 약 23GB다. 이 서버에서 출시 점검을 돌리면 그 캐시가 약 3.3GB다. 그래서 백업을 빼고 약 60GB이고, 여기에 14일치 백업과 여유를 더한다. GPU 서버 시험은 251GB 디스크에서 모자람 없이 돌았다.
 
+백업 디렉터리는 기본으로 PostgreSQL 볼륨(Docker의 데이터 디렉터리 아래)과 같은 파일 시스템에 있다. 디스크가 차면 백업과 함께 DB의 쓰기도 실패한다. 14일치는 대략 마지막 회차 크기의 14배다. 크기를 보는 명령과 찰 때 할 일은 운영 절차서 2.1절에 있다.
+
 ## 2. 이름과 인증서
 
 ### 2.1 두 이름
@@ -172,7 +174,9 @@ DB 비밀번호 셋과 `OPENIT_KEYCLOAK_CONFIG_SECRET`은 첫 시작 때 데이�
 sudo install -d -m 700 /srv/openit-backups
 ```
 
-백업에는 모든 환자의 답과 모든 계정, 세션 토큰이 평문으로 들어 있다. 백업 시각은 `OPENIT_BACKUP_TIME`(기본 03:00, 한국 시간)이다. 백업과 복원은 운영 절차서 2절에 있다.
+Docker Desktop에서는 이 디렉터리를 WSL 배포판 자신의 파일 시스템(위의 예처럼 `/srv` 아래)에 둔다. `/mnt/c` 같은 Windows 드라이브는 리눅스 파일 권한을 지키지 않아, 회차의 0700과 0600이 남지 않는다(시험하지 않음). 권한 시험은 WSL 배포판의 ext4에서 했다.
+
+백업에는 모든 환자의 답과 모든 계정, 세션 토큰이 평문으로 들어 있다. 백업 시각은 `OPENIT_BACKUP_TIME`(기본 03:00, 한국 시간)이다. Docker Desktop에서는 PC가 대개 켜져 있는 시각으로 둔다. 백업과 복원은 운영 절차서 2절에 있다.
 
 ### 4.7 모델 가중치
 
@@ -215,6 +219,16 @@ docker compose ps --all
 - 일회성 서비스 `db-upgrade`, `keycloak-config`, `keycloak-master`, `models-fetch`: `Exited (0)`.
 
 `Exited (0)`이 아닌 일회성 서비스가 있으면 `docker compose logs <서비스>`로 이유를 본다. 하나가 실패하면 그 뒤를 기다리는 서비스는 `Created`에 머문다. 앱이 뜨지 못하면 프록시도 기다리므로 8443도 닫힌다. 그때 쓰는 명령은 운영 절차서 7절에 있다.
+
+**첫 백업을 확인한다.** 백업 서비스는 첫 시작에 아직 거의 빈 DB의 회차 하나를 스스로 만든다. 띄운 뒤 한 번 직접 회차를 만들어, 백업이 되는지 본다.
+
+```
+docker compose exec backup /opt/openit/backup.sh now; echo "exit $?"
+sudo ls -l /srv/openit-backups
+docker compose ps backup
+```
+
+`exit 0`과 회차 이름(`YYYYMMDD-HHMMSS`)이 나오고, 그 이름의 폴더가 `drwx------ … root root`로 있고, `backup`이 `(healthy)`여야 한다. `another round is running`(`exit 75`)이면 첫 시작의 회차가 도는 중이다. 잠시 뒤 다시 실행한다. 그 밖의 실패는 `docker compose logs backup`으로 이유를 본다(운영 절차서 2.1절).
 
 **첫 시작에서 postgres가 계속 unhealthy일 때.** 첫 시작이 도중에 실패하면 데이터 디렉터리가 반쯤 만들어진 채 남고, 다시 시작해도 다시 만들어지지 않는다. 데이터가 아직 없을 때만, 볼륨을 지우고 다시 시작한다. 데이터베이스 전체가 지워진다.
 

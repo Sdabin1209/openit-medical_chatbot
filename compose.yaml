@@ -148,8 +148,10 @@ services:
         tmpfs:
           size: 1048576
     healthcheck:
-      # Unhealthy while the last round failed.
-      test: ["CMD", "test", "!", "-e", "/tmp/openit-backup.failed"]
+      # Unhealthy while the last round failed and, once the service has run 25 hours,
+      # while the newest complete round in /backups is more than 25 hours old: a killed
+      # or missed round shows, and so does one a recreate forgot (deploy/backup/backup.sh).
+      test: ["CMD", "bash", "/opt/openit/backup.sh", "health"]
       interval: 10s
       timeout: 5s
       retries: 1
