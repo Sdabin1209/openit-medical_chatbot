@@ -28,6 +28,13 @@ describe("chat layout", () => {
     expect(reduced).toMatch(/\.typing-dot\s*\{[^}]*animation:\s*none/);
   });
 
+  // One focus indicator: the ring from base.css. A too-long box shows the warning colour instead.
+  it("draws one focus ring on the box, and a too-long box in the warning colour", () => {
+    expect(rules).not.toMatch(/\.composer-box:focus/);
+    expect(declarations('.composer-box[aria-invalid="true"]')).toMatch(/var\(--color-warning\)/);
+    expect(declarations('.composer-box[aria-invalid="true"]')).not.toMatch(/--color-focus/);
+  });
+
   // The send button stands beside the box (mockup), the count under them.
   it("puts the send button beside the box", () => {
     expect(declarations(".composer")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/);

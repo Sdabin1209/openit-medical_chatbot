@@ -1,20 +1,18 @@
 import "./brand.css";
 
 type BotIconProps = {
-  /** Width and height in CSS pixels (a number) or any CSS length. */
-  size?: number | string;
+  /** Sets the size, with the size tokens (--avatar-size, --start-icon-size). The SVG carries no
+      width or height of its own: the stylesheets load before the app draws, so none is needed. */
   className?: string;
 };
 
 /** The counselor's face on an accent disc: the chat avatar, the start screen, the favicon's
     original. Decoration only; whatever it stands beside says what it is. The disc and the eyes
     take `color` (the accent unless a class changes it), the face the accent's text colour. */
-export function BotIcon({ size = 38, className }: BotIconProps) {
+export function BotIcon({ className }: BotIconProps) {
   return (
     <svg
       className={className ? `bot-icon ${className}` : "bot-icon"}
-      width={size}
-      height={size}
       viewBox="-7 -7 38 38"
       aria-hidden="true"
       focusable="false"

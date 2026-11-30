@@ -33,7 +33,7 @@
   box-sizing: border-box;
   max-width: 100%;
   padding: var(--space-3) var(--space-5);
-  border-radius: var(--radius-bubble);
+  border-radius: var(--radius-button-large);
   font-size: var(--font-size-start-button);
   font-weight: var(--font-weight-strong);
 }

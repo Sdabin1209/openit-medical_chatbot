@@ -297,6 +297,13 @@ async def _register(page: Page, username: str, password: str) -> None:
     await page.locator('#kc-register-form [type="submit"]').click()
 
 
+# How many rows the header's menu items take: their vertical middles, to the pixel.
+_MENU_ROWS: Final = (
+    "() => new Set([...document.querySelectorAll('.shell-nav > *')].map((e) =>"
+    " { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size"
+)
+
+
 def _heading(page: Page, name: str) -> Locator:
     return page.get_by_role("heading", name=name, exact=True)
 
@@ -349,6 +356,11 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await expect(page.get_by_text("아직 문진이 없습니다.")).to_be_visible()
     await watch.screen("sessions-empty")
     await watch.shot(f"start-{label}")
+    if narrow:
+        # On a phone the menu and the logout share one row under the brand: two rows in all.
+        rows = await page.evaluate(_MENU_ROWS)
+        if rows != 1:
+            watch.found.append(f"sessions-empty: the menu takes {rows} rows")
 
     # A session: the counselor speaks first, and the reply grows as it comes.
     models.b.queue(FakeReply(chunks=list(GREETING), chunk_delay=1.5))

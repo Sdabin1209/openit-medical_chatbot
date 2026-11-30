@@ -24,11 +24,12 @@ describe("BotIcon", () => {
     expect((await axe.run(container)).violations.map((v) => v.id)).toEqual([]);
   });
 
-  it("takes its size and the caller's class", () => {
-    const { container } = render(<BotIcon size={88} className="hero-icon" />);
+  // The size is the caller's class's (--avatar-size, --start-icon-size): no number here repeats it.
+  it("takes the caller's class, and no size of its own", () => {
+    const { container } = render(<BotIcon className="hero-icon" />);
     const svg = container.querySelector("svg")!;
-    expect(svg).toHaveAttribute("width", "88");
-    expect(svg).toHaveAttribute("height", "88");
+    expect(svg).not.toHaveAttribute("width");
+    expect(svg).not.toHaveAttribute("height");
     expect(svg).toHaveClass("bot-icon", "hero-icon");
   });
 

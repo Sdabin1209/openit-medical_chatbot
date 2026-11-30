@@ -298,12 +298,9 @@
   resize: none;
 }
 
-.composer-box:focus {
-  border-color: var(--color-accent);
-}
-
+/* The focus shows as the ring from base.css alone; too long shows as this edge. */
 .composer-box[aria-invalid="true"] {
-  border: 2px solid var(--color-focus);
+  border: 2px solid var(--color-warning);
 }
 
 .composer-send {

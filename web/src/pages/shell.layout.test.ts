@@ -42,6 +42,20 @@ describe("the frame at 320 px", () => {
     expect(declarations(baseCss, ".shell-nav a")).toMatch(/min-height:\s*var\(--target-size\)/);
   });
 
+  // At 320 px the three links and the logout share one row under the brand: the header takes two
+  // rows, not three. The logout reads like the links there (no frame), still the target size.
+  it("keeps the menu and the logout on one row on a phone", () => {
+    const phone = block(strip(baseCss), PHONE);
+    expect(declarations(phone, ".shell-nav")).toMatch(/gap:\s*var\(--space-2\)/);
+    const logout = declarations(phone, ".shell-nav .button");
+    expect(logout).toMatch(/margin-left:\s*0/);
+    expect(logout).toMatch(/padding:\s*0 var\(--space-2\)/);
+    expect(logout).toMatch(/border:\s*0/);
+    expect(logout).toMatch(/min-height:\s*var\(--target-size\)/);
+    // Very large text may still need a second row.
+    expect(declarations(baseCss, ".shell-nav")).toMatch(/flex-wrap:\s*wrap/);
+  });
+
   it("makes the logos smaller on a phone", () => {
     const phone = block(strip(brandCss), PHONE);
     expect(declarations(phone, ".brand-seal")).toMatch(/var\(--brand-seal-size-narrow\)/);
@@ -56,9 +70,37 @@ describe("the frame at 320 px", () => {
     expect(declarations(phone, ".progress-bar")).toMatch(/min-width:\s*0/);
   });
 
+  // Windows high contrast replaces the page's colours: the bar draws its fill in the user's own
+  // colours there, or the fill (a background) would vanish into the track.
+  it("keeps the bar's fill visible in forced colours", () => {
+    const forced = block(strip(stripCss), "@media (forced-colors: active)");
+    expect(declarations(forced, ".progress-bar")).toMatch(/forced-color-adjust:\s*none/);
+    expect(declarations(forced, ".progress-bar")).toMatch(/border:[^;]*CanvasText/);
+    expect(declarations(forced, ".progress-bar::-webkit-progress-value")).toMatch(/background:\s*CanvasText/);
+    expect(declarations(forced, ".progress-bar::-moz-progress-bar")).toMatch(/background:\s*CanvasText/);
+  });
+
+  it("sizes the status dot and rounds the start button with tokens named for them", () => {
+    expect(declarations(stripCss, ".strip-dot")).toMatch(/width:\s*var\(--status-dot-size\)/);
+    expect(declarations(stripCss, ".strip-dot")).toMatch(/height:\s*var\(--status-dot-size\)/);
+    expect(declarations(pagesCss, ".button--start")).toMatch(/border-radius:\s*var\(--radius-button-large\)/);
+  });
+
   it("lets the start button take the width of a phone, not more", () => {
     const phone = block(strip(pagesCss), PHONE);
     expect(declarations(phone, ".button--start")).toMatch(/width:\s*100%/);
     expect(declarations(pagesCss, ".button--start")).toMatch(/max-width:\s*100%/);
+  });
+});
+
+describe("focus and warning", () => {
+  it("rings the focus in the focus colour, kept 2px off the control so it stands apart from a navy button", () => {
+    const ring = declarations(baseCss, ":focus-visible");
+    expect(ring).toMatch(/outline:\s*3px solid var\(--color-focus\)/);
+    expect(ring).toMatch(/outline-offset:\s*2px/);
+  });
+
+  it("edges the login warning in the warning colour, not the focus colour", () => {
+    expect(declarations(baseCss, ".session-warning")).toMatch(/border-bottom:\s*3px solid var\(--color-warning\)/);
   });
 });

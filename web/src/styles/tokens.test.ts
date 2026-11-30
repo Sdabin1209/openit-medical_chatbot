@@ -55,8 +55,10 @@ const PAIRS: [fg: string, bg: string, minimum: number, use: string][] = [
   ["--color-border", "--color-surface", NON_TEXT, "table lines beside headings, disabled button edges"],
   ["--color-accent", "--color-background", NON_TEXT, "the chosen tab, the current row's outline, the status dot"],
   ["--color-accent", "--color-line", NON_TEXT, "the progress bar's fill on its track"],
-  ["--color-focus", "--color-background", NON_TEXT, "the focus ring, an invalid text box, the warning's edge"],
+  ["--color-focus", "--color-background", NON_TEXT, "the focus ring"],
   ["--color-focus", "--color-surface", NON_TEXT, "the focus ring in the header and the rows"],
+  ["--color-warning", "--color-background", NON_TEXT, "an invalid text box's edge, the login warning's edge"],
+  ["--color-warning", "--color-surface", NON_TEXT, "the login warning's edge on its gray ground"],
   ["--color-error-text", "--color-error-surface", TEXT, "the words of the error strip"],
   ["--color-accent", "--color-error-surface", TEXT, "the quiet button in the error strip, its words and edge"],
   ["--color-border", "--color-error-surface", NON_TEXT, "the edge of that button while it waits"],
@@ -117,6 +119,15 @@ describe("colour tokens", () => {
 const NAMED =
   /(?<![\w-])(?:black|white|gr[ae]y|silver|red|maroon|green|lime|olive|yellow|orange|blue|navy|teal|aqua|cyan|purple|fuchsia|magenta|pink|brown)(?![\w-])/i;
 const COLOUR_PROPERTY = /(?:^|[;{\s])((?:background|border|outline|color|fill|stroke|box-shadow|text-decoration|caret|accent|column-rule)[\w-]*)\s*:\s*([^;}]+)/g;
+
+describe("the focus ring", () => {
+  // The mockup's navy (Q98): one ring, the same navy as the buttons, kept apart from them by its
+  // offset (base.css). A text box that is too long shows the warning colour, never the ring's.
+  it("is the accent's navy, and the warning is a colour of its own", () => {
+    expect(hexOf("--color-focus").toLowerCase()).toBe(hexOf("--color-accent").toLowerCase());
+    expect(hexOf("--color-warning").toLowerCase()).not.toBe(hexOf("--color-focus").toLowerCase());
+  });
+});
 
 describe("where colours are set", () => {
   it.each(others.map(([path]) => path))("%s sets no colour of its own", (path) => {

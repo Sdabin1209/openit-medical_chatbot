@@ -19,8 +19,8 @@
 
 .strip-dot {
   flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
+  width: var(--status-dot-size);
+  height: var(--status-dot-size);
   border-radius: 50%;
   background: currentColor;
 }
@@ -55,6 +55,29 @@
 
 .progress-bar::-moz-progress-bar {
   background: var(--color-accent);
+}
+
+/* Forced colours (Windows high contrast) replace the backgrounds, the fill among them: the bar
+   draws itself in the user's own colours instead, a frame and a fill on the window's ground.
+   System colours are the user's, not the design's, so they are no tokens. */
+@media (forced-colors: active) {
+  .progress-bar {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  .progress-bar::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  .progress-bar::-webkit-progress-value {
+    background: CanvasText;
+  }
+
+  .progress-bar::-moz-progress-bar {
+    background: CanvasText;
+  }
 }
 
 /* 900px: tokens.css. */

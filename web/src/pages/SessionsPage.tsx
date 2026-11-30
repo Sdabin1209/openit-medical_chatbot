@@ -70,7 +70,7 @@ export function SessionsPage() {
       <PageTitle name="문진 목록" />
       <SessionStrip status={null} />
       <div className="start">
-        <BotIcon className="start-icon" size={88} />
+        <BotIcon className="start-icon" />
         <h1 className="start-title">건강 문진 도우미</h1>
         <p className="start-text">
           AI와 대화하며 생활 습관 문진을 작성해요.

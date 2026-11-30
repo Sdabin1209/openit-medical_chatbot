@@ -23,14 +23,17 @@
   --color-accent: #002878;
   /* Words on the accent. 13.3:1. */
   --color-accent-text: #ffffff;
-  /* Kept from before the mockup (which has no focus ring of its own): an amber ring stays
-     visible beside the navy buttons and the gray surface. 5.0:1 / 4.5:1. */
-  --color-focus: #b45309;
+  /* The focus ring: the mockup's navy (it has no ring of its own), the accent's value. The ring
+     stands 2px off the control (base.css), so it reads apart from a navy button. 13.3:1 / 11.9:1. */
+  --color-focus: #002878;
+  /* What needs a look, never the focus: a text box that is too long, the edge of the login
+     warning. Amber, so it differs from the navy ring when both show. 5.0:1 / 4.5:1. */
+  --color-warning: #b45309;
   /* Mockup modal veil. Decoration: the dialog's own frame and words carry the contrast. */
   --color-backdrop: rgb(0 0 0 / 35%);
   /* The mockup's error strip (.err): its ground, its words (8.5:1 on that ground) and its
      frame. The frame is decoration (1.6:1): the words and the ground carry the message. On this
-     ground the accent reads 12.4:1, the focus ring 4.7:1, a waiting button's edge 3.1:1. */
+     ground the accent and the focus ring read 12.4:1, a waiting button's edge 3.1:1. */
   --color-error-surface: #fff4f4;
   --color-error-text: #8a1f1f;
   --color-error-line: #f0b4b4;
@@ -62,12 +65,14 @@
   --bubble-row-width: 84%;
   --bubble-row-width-narrow: 92%;
   /* The counselor's avatar (mockup .av 38px / 30px below 560px), the gap beside it (10px / 7px),
-     and the waiting dots (8px, mockup .dots). */
+     and the waiting dots (8px, mockup .dots). The status dot beside the line under the brand bar
+     (8px, mockup .st). */
   --avatar-size: 2.375rem;
   --avatar-size-narrow: 1.875rem;
   --avatar-gap: 0.625rem;
   --avatar-gap-narrow: 0.4375rem;
   --typing-dot-size: 0.5rem;
+  --status-dot-size: 0.5rem;
 
   /* The text box and the send button (mockup .inp 13px 15px, .send 0 24px). */
   --field-padding-block: 0.8125rem;
@@ -107,10 +112,12 @@
   --line-height-start-title: 1.25;
   --line-height-start-text: 1.7;
 
-  /* Buttons and cards (mockup 8px), text boxes (10px), bubbles and dialogs (14px). */
+  /* Buttons and cards (mockup 8px), text boxes (10px), bubbles and dialogs (14px), the start
+     screen's large button (mockup .bigb 14px). */
   --radius: 0.5rem;
   --radius-field: 0.625rem;
   --radius-bubble: 0.875rem;
+  --radius-button-large: 0.875rem;
 
   --target-size: 2.75rem;
   --page-width: 60rem;
@@ -123,7 +130,10 @@
      560px  below it a phone layout (the brand bar and the start screen tighten). */
 
   /* The questionnaire screen fills the window below the top bar and the progress strip (and the
-     tabs). Below 900px the bar and the strip may take two rows each. */
+     tabs). Below 900px the bar and the strip may take two rows each: at 320px the bar is the brand
+     row and the menu row (about 6.3rem), the strip the status and the count rows (about 3.6rem),
+     then the page's padding (2rem), the tabs (about 2.9rem) and the panel's (0.5rem): about 15.3rem
+     of 16. Larger text may take more; the chat then keeps its minimum height and the page scrolls. */
   --session-height: calc(100dvh - 9rem);
   --session-height-tabs: calc(100dvh - 16rem);
   --session-min-height: 20rem;
