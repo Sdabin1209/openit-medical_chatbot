@@ -191,6 +191,24 @@ def test_value_with_spaces_and_quotes_is_a_literal_path(setup: Setup, tmp_path: 
     assert not (Path.cwd() / "pwned").exists()
 
 
+def _as_new_env_writes(value: str) -> str:
+    """A value as deploy/new-env.sh writes it: double-quoted, with \\, " and $ escaped."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+
+@pytest.mark.parametrize("name", ["tls", "my certs $(touch pwned) 'q' \"d\" back\\slash"])
+def test_reads_the_value_as_new_env_writes_it(setup: Setup, tmp_path: Path, name: str) -> None:
+    # The production run on 2026-12-01: new-env.sh wrote OPENIT_TLS_DIR="/home/…/tls" and the
+    # hook took the quote for part of the path. It reads the quoted form compose reads.
+    folder = tmp_path / name
+    folder.mkdir(exist_ok=True)
+    setup.write_env(f"OPENIT_DOMAIN=x\nOPENIT_TLS_DIR={_as_new_env_writes(str(folder))}\n")
+    result = setup.run()
+    assert result.returncode == 0, result.stderr
+    assert (folder / "tls.crt").read_text() == CERT
+    assert not list(tmp_path.glob("**/pwned"))
+
+
 def _rerun(setup: Setup) -> str:
     script = shlex.quote(str(setup.repo / "deploy" / "tls-renewed.sh"))
     return f"sudo RENEWED_LINEAGE={shlex.quote(str(setup.lineage))} {script}"
