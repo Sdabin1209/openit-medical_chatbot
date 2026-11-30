@@ -2,7 +2,12 @@
 
 import pytest
 
-from openit.domain.revisit import ItemNotRevisitable, reopen, revisitable_items
+from openit.domain.revisit import (
+    REVISITABLE_STATUSES,
+    ItemNotRevisitable,
+    reopen,
+    revisitable_items,
+)
 from openit.domain.types import REASK_LIMIT, PendingReask, SessionState, SessionStatus
 from tests.domain.turn.fakes import load_mini, make_session
 
@@ -64,6 +69,27 @@ def test_on_an_ended_session_every_finished_item_is_revisitable() -> None:
 def test_nothing_is_revisitable_on_an_aborted_or_closed_session(status: SessionStatus) -> None:
     state = _at_q7_2().model_copy(update={"status": status})
     assert revisitable_items(state, MINI) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"questionnaire_version": "0.0.1-older"}, {"questionnaire_url": "https://example.test/other"}],
+    ids=["older-version", "other-questionnaire"],
+)
+def test_nothing_is_revisitable_on_another_questionnaire_than_the_one_given(
+    other: dict[str, str],
+) -> None:
+    """Only the active questionnaire's sessions take revisits: activation migrates only
+    active sessions, and another questionnaire's results stay view-only (requirements §8)."""
+    for state in (_at_q7_2(), _ended()):
+        stale = state.model_copy(update=other)
+        assert revisitable_items(stale, MINI) == frozenset()
+        with pytest.raises(ItemNotRevisitable):
+            reopen(stale, MINI, "Q4")
+
+
+def test_the_revisitable_statuses_are_active_and_ended() -> None:
+    assert {SessionStatus.ACTIVE, SessionStatus.ENDED} == REVISITABLE_STATUSES
 
 
 def test_reopen_from_an_active_session_drops_the_other_items_reask() -> None:

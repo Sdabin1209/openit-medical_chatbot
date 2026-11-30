@@ -80,7 +80,7 @@
         "type": "object"
       },
       "ErrorData": {
-        "description": "The `error` event's data.",
+        "description": "The `error` event's data. `retryable`: the same request may be sent again (a turn\nwhile the session is active, a revisit while it is active or ended). `counted`: the\nfailure raised `failure_streak` (a failed revisit on an ended session does not).",
         "properties": {
           "counted": {
             "title": "Counted",
@@ -516,6 +516,7 @@
         "description": "Answer the finished item `item_id` again (Q97).",
         "properties": {
           "after_seq": {
+            "minimum": 0.0,
             "title": "After Seq",
             "type": "integer"
           },

@@ -387,7 +387,9 @@ export interface components {
         };
         /**
          * ErrorData
-         * @description The `error` event's data.
+         * @description The `error` event's data. `retryable`: the same request may be sent again (a turn
+         *     while the session is active, a revisit while it is active or ended). `counted`: the
+         *     failure raised `failure_streak` (a failed revisit on an ended session does not).
          */
         ErrorData: {
             /** Counted */

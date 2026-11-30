@@ -34,6 +34,8 @@ from openit.domain.ports import (
     CounselorError,
     Interpreter,
     InterpreterError,
+    PhraseBook,
+    PhraseRenderError,
     Ports,
     ReadQuestionnaire,
     SessionRepository,
@@ -55,6 +57,7 @@ from openit.domain.types import (
     StoredTurn,
     TurnResult,
 )
+from tests.application.test_questionnaires import _content as questionnaire_content
 from tests.domain.turn.fakes import (
     FakeCounselor,
     FakeInterpreter,
@@ -228,11 +231,12 @@ class Setup:
         counselor: Counselor | None = None,
         slots: LocalTurnSlots | None = None,
         budget: float = 5.0,
+        phrase_book: PhraseBook | None = None,
     ) -> TurnService:
         ports = Ports(
             interpreter=interpreter or FakeInterpreter(),
             counselor=counselor or FakeCounselor(),
-            phrase_book=self.read.phrase_book,
+            phrase_book=phrase_book or self.read.phrase_book,
             questionnaire=self.read.questionnaire,
         )
         return TurnService(
@@ -1141,6 +1145,54 @@ async def test_begin_revisit_refuses_an_item_by_name_and_commits_nothing(
     stored = await s.stored(session.id)
     assert (stored.processing_token, stored.processing_since) == (None, None)
     assert stored.state == session.state
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [{"version": "9.9.9"}, {"url": "https://example.test/fhir/Questionnaire/other"}],
+    ids=["newer-version", "other-questionnaire"],
+)
+async def test_begin_revisit_refuses_a_session_of_a_questionnaire_no_longer_active(
+    newer: dict[str, str],
+) -> None:
+    """The ended session stayed on its version; the service runs on the active one."""
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ENDED), turn_count=4)
+    s.read = (await s.questionnaires.activate(questionnaire_content(**newer))).read
+
+    with pytest.raises(ItemNotRevisitable) as caught:
+        await s.service().begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=4)
+
+    assert caught.value.item_id == FIRST_ITEM
+    stored = await s.stored(session.id)
+    assert (stored.state, stored.processing_token) == (session.state, None)
+
+
+class _NoRevisitPhrase:
+    """The questionnaire's phrase book, except that the revisit phrase cannot be made."""
+
+    def __init__(self, inner: PhraseBook) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
+    def revisit_utterance(self, item_id: str) -> str:
+        raise PhraseRenderError(f"no revisit phrase for {item_id}")
+
+
+async def test_begin_revisit_without_its_phrase_leaves_no_lease() -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ENDED), turn_count=4)
+    book = cast(PhraseBook, _NoRevisitPhrase(s.read.phrase_book))
+
+    with pytest.raises(PhraseRenderError):
+        await s.service(phrase_book=book).begin_revisit(
+            PATIENT, session.id, FIRST_ITEM, after_seq=4
+        )
+
+    stored = await s.stored(session.id)
+    assert (stored.processing_token, stored.processing_since) == (None, None)
 
 
 @pytest.mark.parametrize("after_seq", [3, 5], ids=["behind", "ahead"])

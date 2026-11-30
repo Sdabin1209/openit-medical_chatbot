@@ -25,6 +25,7 @@ from openit.domain.types import (
     StoredTurn,
     ValueKind,
 )
+from tests.application.test_questionnaires import _content as questionnaire_content
 from tests.support.memory_uow import memory_uow_factory
 
 pytestmark = pytest.mark.asyncio
@@ -450,6 +451,33 @@ async def test_page_marks_exactly_the_revisitable_items(
     assert {item.id: item.revisit_utterance for item in page.items if item.revisit_utterance} == {
         item_id: book.revisit_utterance(item_id) for item_id in revisitable
     }
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [{"version": "9.9.9"}, {"url": "https://example.test/fhir/Questionnaire/other"}],
+    ids=["newer-version", "other-questionnaire"],
+)
+async def test_page_of_a_questionnaire_no_longer_active_offers_no_revisit(
+    newer: dict[str, str],
+) -> None:
+    """An ended session stays on its version when another is activated (only active
+    sessions move); it is view-only from then on (requirements §8)."""
+    s = await Setup().open()
+    stored = await s.put(
+        saved={"Q1.D01.diagnosed": False, "Q1.D01.on_medication": False},
+        status=SessionStatus.ENDED,
+        current_item="Q3",
+        closed=frozenset({"Q1.D01", "Q3"}),
+    )
+    before = await s.service.page(PATIENT, stored.id)
+
+    await s.questionnaires.activate(questionnaire_content(**newer))
+    page = await s.service.page(PATIENT, stored.id)
+
+    assert [item.id for item in before.items if item.revisitable] == ["Q1.D01", "Q3"]
+    assert [item.id for item in page.items if item.revisitable] == []
+    assert {item.revisit_utterance for item in page.items} == {None}
 
 
 async def test_two_blanks_without_split_send_no_blanks() -> None:

@@ -43,7 +43,7 @@ class RevisitRequest(BaseModel):
     item_id: str = Field(min_length=1, max_length=MAX_ITEM_ID_LENGTH)
     # The seq of the last message the page showed when the patient chose the item, 0 when
     # there is none. Required: a revisit chosen on a page that has moved on is refused (409).
-    after_seq: int
+    after_seq: int = Field(ge=0)
 
 
 class WaitingData(BaseModel):
@@ -64,7 +64,9 @@ class DoneData(BaseModel):
 
 
 class ErrorData(BaseModel):
-    """The `error` event's data."""
+    """The `error` event's data. `retryable`: the same request may be sent again (a turn
+    while the session is active, a revisit while it is active or ended). `counted`: the
+    failure raised `failure_streak` (a failed revisit on an ended session does not)."""
 
     kind: TurnErrorKind
     counted: bool

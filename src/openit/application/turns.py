@@ -41,7 +41,7 @@ from openit.domain.ports import (
     TurnSlots,
     UnitOfWorkFactory,
 )
-from openit.domain.revisit import ItemNotRevisitable, revisitable_items
+from openit.domain.revisit import REVISITABLE_STATUSES, ItemNotRevisitable, revisitable_items
 from openit.domain.turn_graph import run_revisit, run_turn
 from openit.domain.types import (
     ModelErrorRecord,
@@ -57,9 +57,8 @@ from openit.domain.types import (
 # The longest utterance one turn takes, in characters (Q26).
 MAX_UTTERANCE_LENGTH: Final = 1000
 
-# The sessions a turn runs on, and those a revisit runs on (Q97).
+# The sessions a turn runs on; a revisit runs on REVISITABLE_STATUSES (Q97).
 _TURN_STATUSES: Final = frozenset({SessionStatus.ACTIVE})
-_REVISIT_STATUSES: Final = frozenset({SessionStatus.ACTIVE, SessionStatus.ENDED})
 
 _log = logging.getLogger(__name__)
 
@@ -155,7 +154,7 @@ class TurnService:
                 raise TurnOutOfDate
             _check_utterance(locked.state, utterance)
 
-        token, locked = await self._lock(patient, session_id, _TURN_STATUSES, check)
+        token, locked, _ = await self._lock(patient, session_id, _TURN_STATUSES, check)
         return TurnTicket(
             session_id=session_id,
             patient=patient,
@@ -175,35 +174,41 @@ class TurnService:
         must be one `revisitable_items` offers, the same check the page view makes.
 
         Raises SessionNotFound, SessionNotActive (aborted or closed), SessionBusy,
-        TurnOutOfDate or ItemNotRevisitable; on any of them nothing is committed.
+        TurnOutOfDate or ItemNotRevisitable, or PhraseRenderError when the data has no
+        revisit phrase; on any of them nothing is committed.
         """
 
-        def check(locked: StoredSession) -> None:
+        def check(locked: StoredSession) -> str:
             if after_seq != locked.turn_count:
                 raise TurnOutOfDate
             if item_id not in revisitable_items(locked.state, self._ports.questionnaire):
                 raise ItemNotRevisitable(item_id)
+            # Before the commit, so a phrase that cannot be made leaves no lease behind.
+            return self._ports.phrase_book.revisit_utterance(item_id)
 
-        token, locked = await self._lock(patient, session_id, _REVISIT_STATUSES, check)
+        token, locked, utterance = await self._lock(
+            patient, session_id, REVISITABLE_STATUSES, check
+        )
         return TurnTicket(
             session_id=session_id,
             patient=patient,
             token=token,
-            utterance=self._ports.phrase_book.revisit_utterance(item_id),
+            utterance=utterance,
             state=locked.state,
             turn_count=locked.turn_count,
             revisit_item=item_id,
         )
 
-    async def _lock(
+    async def _lock[Checked](
         self,
         patient: PatientId,
         session_id: UUID,
         statuses: frozenset[SessionStatus],
-        check: Callable[[StoredSession], None],
-    ) -> tuple[UUID, StoredSession]:
+        check: Callable[[StoredSession], Checked],
+    ) -> tuple[UUID, StoredSession, Checked]:
         """Take the lease of the patient's session in one of `statuses`, run `check` on
-        the session read under it, and commit; the lease token and that session.
+        the session read under it, and commit; the lease token, that session and what
+        `check` returned.
 
         Raises SessionNotFound (missing or another patient's), SessionNotActive,
         SessionBusy, or whatever `check` raises; then nothing is committed."""
@@ -223,9 +228,9 @@ class TurnService:
             if locked is None:
                 raise SessionNotFound
             # Under the lease, so no turn can be saved between this check and ours.
-            check(locked)
+            checked = check(locked)
             await uow.commit()
-        return token, locked
+        return token, locked, checked
 
     async def stream(self, ticket: TurnTicket) -> AsyncGenerator[TurnEvent, None]:
         """The turn's events: maybe Waiting, then Tokens, then one Done or Failed.
@@ -459,7 +464,7 @@ def _failed_event(
     """A failed turn's event. The same request may be sent again while the session can
     still take it: a turn while it stays active (design §15.7), a revisit while it is
     active or ended (Q97)."""
-    statuses = _TURN_STATUSES if ticket.revisit_item is None else _REVISIT_STATUSES
+    statuses = _TURN_STATUSES if ticket.revisit_item is None else REVISITABLE_STATUSES
     return Failed(
         kind=kind,
         counted=counted,

@@ -264,7 +264,10 @@ class SessionService:
         session = await self._owned(patient, session_id)
         read = await self._questionnaires.version(session.questionnaire_version_id)
         questionnaire, state = read.questionnaire, session.state
-        revisitable = revisitable_items(state, questionnaire)
+        # Judged on the active questionnaire, as the revisit request is: a session of
+        # another version or questionnaire offers none.
+        active = self._questionnaires.active.read
+        revisitable = revisitable_items(state, active.questionnaire)
         items = []
         for item in questionnaire.items:
             applicability = _APPLICABILITY[enablement(item, questionnaire, state.saved)]
@@ -281,7 +284,7 @@ class SessionService:
                     prefix=item.prefix,
                     applicability_text=_applicability_text(applicability, read.page),
                     revisitable=item.id in revisitable,
-                    revisit_utterance=read.phrase_book.revisit_utterance(item.id)
+                    revisit_utterance=active.phrase_book.revisit_utterance(item.id)
                     if item.id in revisitable
                     else None,
                 )

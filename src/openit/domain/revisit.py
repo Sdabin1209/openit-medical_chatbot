@@ -10,12 +10,13 @@ from openit.domain.enablement import enablement
 from openit.domain.types import Enablement, Questionnaire, SessionState, SessionStatus
 
 # A revisit runs on a questionnaire in progress or finished, never on an aborted or closed one.
-_REVISITABLE_STATUSES: Final = frozenset({SessionStatus.ACTIVE, SessionStatus.ENDED})
+REVISITABLE_STATUSES: Final = frozenset({SessionStatus.ACTIVE, SessionStatus.ENDED})
 
 
 class ItemNotRevisitable(Exception):
     """The item is not one `revisitable_items` offers: current, turned off, not reached
-    yet, not in the questionnaire, or the session is neither active nor ended."""
+    yet, not in the questionnaire, the session is neither active nor ended, or it is not
+    a session of the questionnaire given (the active one)."""
 
     def __init__(self, item_id: str) -> None:
         super().__init__(f"item {item_id!r} cannot be revisited")
@@ -25,10 +26,16 @@ class ItemNotRevisitable(Exception):
 def revisitable_items(state: SessionState, questionnaire: Questionnaire) -> frozenset[str]:
     """The finished items the patient can answer again: closed and applying (ENABLED).
 
-    The item being asked is left out while the session is active; an ended session's
-    current item is the last one asked, finished like the rest.
+    `questionnaire` is the active one; a session of another version or questionnaire has
+    none, since activation migrates only active sessions and another questionnaire's
+    results stay view-only (requirements §8). The item being asked is left out while the
+    session is active; an ended session's current item is the last one asked, finished
+    like the rest.
     """
-    if state.status not in _REVISITABLE_STATUSES:
+    if state.status not in REVISITABLE_STATUSES or (
+        state.questionnaire_url,
+        state.questionnaire_version,
+    ) != (questionnaire.url, questionnaire.version):
         return frozenset()
     items = frozenset(
         item.id

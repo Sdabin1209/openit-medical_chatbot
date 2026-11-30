@@ -12,7 +12,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 from openit.domain.ports import PhraseRenderError, Ports
-from openit.domain.revisit import reopen
+from openit.domain.revisit import REVISITABLE_STATUSES, reopen
 from openit.domain.turn.account_failure import (
     AccountFailureIn,
     account_failure_node,
@@ -238,7 +238,7 @@ async def run_revisit(
     failed revisit returns the turn-start state: the item stays closed, an ended
     session stays ended, and its failure is not counted there (spec item 3).
     """
-    if state.status not in (SessionStatus.ACTIVE, SessionStatus.ENDED):
+    if state.status not in REVISITABLE_STATUSES:
         raise ValueError(f"a revisit needs an active or ended session, not {state.status.value}")
     reopened = reopen(state, ports.questionnaire, item_id)
     turn_input: TurnState = {"session": state, "updated_session": reopened, "revisit_item": item_id}

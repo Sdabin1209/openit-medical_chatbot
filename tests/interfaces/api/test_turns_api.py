@@ -5,6 +5,7 @@ import pytest
 
 from openit.domain.ports import CounselorError
 from openit.domain.types import FailureKind, PatientId, SessionStatus
+from tests.application.test_questionnaires import _content as questionnaire_content
 from tests.application.test_turns import (
     FIRST_ITEM,
     NOW,
@@ -268,8 +269,13 @@ async def test_revisit_of_an_aborted_session_is_409_not_active(api: ApiSetup) ->
 
 @pytest.mark.parametrize(
     "body",
-    [{"item_id": FIRST_ITEM}, {"after_seq": 4}, {"item_id": "Q" * 101, "after_seq": 4}],
-    ids=["no-after-seq", "no-item", "long-item"],
+    [
+        {"item_id": FIRST_ITEM},
+        {"after_seq": 4},
+        {"item_id": "Q" * 101, "after_seq": 4},
+        {"item_id": FIRST_ITEM, "after_seq": -1},
+    ],
+    ids=["no-after-seq", "no-item", "long-item", "negative-after-seq"],
 )
 async def test_revisit_body_needs_an_item_and_after_seq(
     api: ApiSetup, body: dict[str, object]
@@ -316,3 +322,39 @@ async def test_page_view_marks_the_revisitable_items(api: ApiSetup) -> None:
     (first,) = [item for item in items if item["id"] == FIRST_ITEM]
     assert first["revisit_utterance"] == api.setup.read.phrase_book.revisit_utterance(FIRST_ITEM)
     assert {item["revisit_utterance"] for item in items if item["id"] != FIRST_ITEM} == {None}
+
+
+async def test_revisit_on_the_web_mount_needs_the_csrf_header(api: ApiSetup) -> None:
+    from openit.interfaces.api.auth import CSRF_HEADER
+
+    headers = await _web(api)
+    session = await api.put(finished_first(api.setup, SessionStatus.ENDED), turn_count=4)
+    body = {"item_id": FIRST_ITEM, "after_seq": 4}
+    path = f"/account/sessions/{session.id}/revisit"
+    async with client_for(api.authenticating_app()) as client:
+        response = await client.post(
+            path, json=body, headers={k: v for k, v in headers.items() if k != CSRF_HEADER}
+        )
+
+    assert response.status_code == 403
+    assert response.json()["type"] == "/problems/csrf"
+    stored = await api.setup.stored(session.id)
+    assert (stored.state, stored.processing_token) == (session.state, None)
+
+
+async def test_revisit_of_a_questionnaire_no_longer_active_is_409_naming_the_item(
+    api: ApiSetup,
+) -> None:
+    session = await api.put(finished_first(api.setup, SessionStatus.ENDED), turn_count=4)
+    newer = await api.setup.questionnaires.activate(questionnaire_content(version="9.9.9"))
+    api.setup.read = newer.read  # the service runs on the active version, as after a restart
+    async with client_for(api.app()) as client:
+        page = await client.get(f"/api/v1/sessions/{session.id}/questionnaire")
+        response = await client.post(
+            f"/api/v1/sessions/{session.id}/revisit", json={"item_id": FIRST_ITEM, "after_seq": 4}
+        )
+
+    assert [item["id"] for item in page.json()["items"] if item["revisitable"]] == []
+    assert response.status_code == 409
+    assert response.json()["type"] == "/problems/item-not-revisitable"
+    assert response.json()["item_id"] == FIRST_ITEM
