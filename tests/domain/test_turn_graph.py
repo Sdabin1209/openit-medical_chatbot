@@ -751,3 +751,23 @@ async def test_a_revisit_without_its_phrase_is_unbuildable() -> None:
             kind=FailureKind.UNBUILDABLE, raw_output=None, model_input={}, detail="Q4_1"
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_a_correct_of_another_item_right_after_a_revisit_closes_the_reopened_item() -> None:
+    """Q82 characterization (ADR 0017): saved state alone decides. Q4_1 is reopened with all
+    its fields saved, so a CORRECT of another item (Q4) closes it; the conversation moves on
+    to the first open item and the patient has to revisit Q4_1 again."""
+    revisited, _, _, _ = await _revisit(_asking_q7_2(), "Q4_1")
+    answer = a_output(Action.CORRECT, a_value(SMOKES, True))
+    result, _, counselor, _ = await _turn(revisited.state, ((answer, RAW),), (["네"],))
+
+    assert result.failure is None
+    assert "Q4_1" in result.state.closed
+    assert result.state.saved[YEARS] == 10
+    assert result.state.current_item == "Q7_2"
+    assert counselor.calls[0]["next"] == {
+        "question_id": "Q7_2",
+        "text": BOOK.question("Q7_2"),
+        "type": "NEXT",
+    }

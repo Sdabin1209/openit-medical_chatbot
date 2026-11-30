@@ -11,6 +11,7 @@ asked and whether the questionnaire ended.
     unset OPENIT_VISIT_PASSWORD
     uv run python -m tools.real_visit --state S --ca-file tls.crt start
     uv run python -m tools.real_visit --state S --ca-file tls.crt turn "TEXT"
+    uv run python -m tools.real_visit --state S --ca-file tls.crt revisit ITEM
     uv run python -m tools.real_visit --state S --ca-file tls.crt form
 
 Run it from the checkout. The install's names come from its `.env` (`--env-file`, default
@@ -319,12 +320,18 @@ class _Api:
             raise _problem(response)
         return response.json()
 
-    def stream_turn(self, session_id: str, utterance: str | None, after_seq: int) -> TurnResult:
-        body = {"utterance": utterance, "after_seq": after_seq}
+    def stream_turn(
+        self, session_id: str, utterance: str | None, after_seq: int, revisit: str | None = None
+    ) -> TurnResult:
+        """One streamed turn; with `revisit` an item id, the revisit of that item instead."""
+        if revisit is None:
+            route, body = "turns", {"utterance": utterance, "after_seq": after_seq}
+        else:
+            route, body = "revisit", {"item_id": revisit, "after_seq": after_seq}
         headers = {**self._headers, "Accept": "text/event-stream"}
         sent_at = time.monotonic()
         with self._client.stream(
-            "POST", f"/api/v1/sessions/{session_id}/turns", json=body, headers=headers
+            "POST", f"/api/v1/sessions/{session_id}/{route}", json=body, headers=headers
         ) as response:
             if not response.is_success:
                 response.read()
@@ -364,10 +371,12 @@ def _why(broken: Exception) -> str:
     return f"unreadable answer ({type(broken).__name__})"
 
 
-def _run_turn(api: _Api, state_path: Path, state: State, utterance: str | None) -> str:
+def _run_turn(
+    api: _Api, state_path: Path, state: State, utterance: str | None, revisit: str | None = None
+) -> str:
     assert state.session_id is not None
     try:
-        result = api.stream_turn(state.session_id, utterance, state.last_seq)
+        result = api.stream_turn(state.session_id, utterance, state.last_seq, revisit)
     except Failure as refused:
         if "/problems/turn-out-of-date" in str(refused):
             # Catch up, so the next turn is about the conversation as it is now.
@@ -404,6 +413,14 @@ def _turn(api: _Api, state_path: Path, args: Sequence[str]) -> str:
     return _run_turn(api, state_path, state, text)
 
 
+def _revisit(api: _Api, state_path: Path, args: Sequence[str]) -> str:
+    state = load_state(state_path)
+    if state.session_id is None:
+        raise Failure("no session yet; run start first")
+    [item_id] = args
+    return _run_turn(api, state_path, state, None, item_id)
+
+
 def _value_text(field: Mapping[str, Any]) -> str:
     if field.get("value") is None:
         reason = field.get("blank_reason_text") or field.get("blank_reason")
@@ -435,7 +452,7 @@ def _form(api: _Api, state_path: Path, _args: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
-_COMMANDS: Final = {"start": _start, "turn": _turn, "form": _form}
+_COMMANDS: Final = {"start": _start, "turn": _turn, "revisit": _revisit, "form": _form}
 
 
 def run_command(
@@ -446,7 +463,7 @@ def run_command(
     state_path: Path,
     out: TextIO,
 ) -> int:
-    """`start`, `turn` or `form` with a token already taken; prints, and returns the exit
+    """`start`, `turn`, `revisit` or `form` with a token already taken; prints, and returns the exit
     status. `client` sends relative paths to the app."""
     try:
         print(_COMMANDS[command](_Api(client, bearer), state_path, args), file=out)
@@ -630,6 +647,8 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("start", help="start a questionnaire and print the first reply")
     turn = commands.add_parser("turn", help="send one utterance and print the reply")
     turn.add_argument("text")
+    revisit = commands.add_parser("revisit", help="answer a finished item again; print the reply")
+    revisit.add_argument("item")
     commands.add_parser("form", help="print the answered fields")
     return parser
 
@@ -647,7 +666,9 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
         return 1
     if args.command == "setup":
         return _setup(network, names, values, args, out)
-    rest = [args.text] if args.command == "turn" else []
+    rest = {"turn": [getattr(args, "text", "")], "revisit": [getattr(args, "item", "")]}.get(
+        args.command, []
+    )
     with network.client(names.app) as client:
         try:
             bearer = key_token(client, load_state(args.state), names.realm_url)
