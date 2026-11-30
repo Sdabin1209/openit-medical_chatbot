@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expiryHeld, setActivityListener } from "./activity";
 import { ApiProblem, setRefusalHandler } from "./client";
-import { streamTurn } from "./turns";
+import { streamRevisit, streamTurn } from "./turns";
 import type { DoneData, ErrorData, TokenData, WaitingData } from "./types";
 
 const encoder = new TextEncoder();
@@ -186,6 +186,54 @@ describe("streamTurn and the expiry timer", () => {
     expect(expiryHeld()).toBe(false);
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network")));
     expect(await streamTurn("s1", "말", 1, "tok", handlers())).toBe("broken");
+    expect(expiryHeld()).toBe(false);
+  });
+});
+
+describe("streamRevisit", () => {
+  afterEach(() => setActivityListener(null));
+
+  it("posts the item and the last seq with the CSRF token to the web revisit route", async () => {
+    const fetchMock = stream(frame("done", { reply: "", status: "active" }));
+    await streamRevisit("a/b", "Q1.D01", 4, "tok", handlers());
+    const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
+    expect(url).toBe("/account/sessions/a%2Fb/revisit");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("tok");
+    expect(new Headers(init.headers).get("Accept")).toBe("text/event-stream");
+    expect(init.body).toBe('{"item_id":"Q1.D01","after_seq":4}');
+  });
+
+  it("streams the reply like a turn, holding the expiry timer meanwhile", async () => {
+    const seen = vi.fn();
+    setActivityListener(seen);
+    stream(frame("waiting", {}) + frame("token", { text: "다시 " }) + frame("done", { reply: "다시 ", status: "active" }));
+    const during: boolean[] = [];
+    const on = handlers();
+    on.onToken.mockImplementation(() => during.push(expiryHeld()));
+    expect(await streamRevisit("s1", "a1", 1, "tok", on)).toBe("done");
+    expect(on.onWaiting).toHaveBeenCalledTimes(1);
+    expect(on.onDone).toHaveBeenCalledWith({ reply: "다시 ", status: "active" });
+    expect(during).toEqual([true]);
+    expect(expiryHeld()).toBe(false);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws the problem when the item cannot be revisited", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ type: "/problems/item-not-revisitable", item_id: "a1" }), {
+          status: 409,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      ),
+    );
+    await expect(streamRevisit("s1", "a1", 1, "tok", handlers())).rejects.toMatchObject({
+      status: 409,
+      type: "/problems/item-not-revisitable",
+    });
     expect(expiryHeld()).toBe(false);
   });
 });

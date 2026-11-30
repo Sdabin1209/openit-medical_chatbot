@@ -149,6 +149,67 @@
   font-weight: var(--font-weight-strong);
 }
 
+/* Answering a finished item again (Q97): the row's button, and the confirmation in the row below. */
+.grid .revisit-cell {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Holds the button's hidden name inside the box that scrolls a wide table: an absolute element
+   placed against the page would stick out of it and widen the page. */
+.revisit-button {
+  position: relative;
+  padding: 0 var(--space-2);
+}
+
+/* A waiting button keeps its focus (aria-disabled), so it is drawn as a disabled one. */
+.revisit-cell .button[aria-disabled="true"],
+.revisit-confirm .button[aria-disabled="true"] {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.grid .revisit-row > td {
+  padding: var(--space-2);
+}
+
+.revisit-confirm {
+  padding: var(--space-3);
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.revisit-confirm p {
+  margin: 0 0 var(--space-2);
+}
+
+.revisit-name {
+  font-weight: var(--font-weight-strong);
+}
+
+.revisit-label {
+  color: var(--color-text-muted);
+}
+
+.revisit-answer {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.revisit-note {
+  font-size: var(--font-size-small);
+}
+
+.revisit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 /* Too narrow for two columns of text: the number and the question go above what they belong to.
    Column tables keep their columns and scroll inside .block-parts if they have to. */
 @container (max-width: 32rem) {
@@ -179,6 +240,11 @@
 
   .grid--rows td {
     border-top: 0;
+  }
+
+  /* A row without a button has no cell to show for it. */
+  .grid--rows .revisit-cell:empty {
+    display: none;
   }
 
   .grid--rows tr[data-current="true"] > th {

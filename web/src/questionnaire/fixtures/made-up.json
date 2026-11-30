@@ -57,7 +57,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "a2",
@@ -112,7 +114,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "a3",
@@ -167,7 +171,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "b1",
@@ -199,7 +205,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "c1",
@@ -223,7 +231,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "c2",
@@ -246,7 +256,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "d1",
@@ -278,7 +290,9 @@
         }
       ],
       "applicability": "not_applicable",
-      "applicability_text": "Not for you"
+      "applicability_text": "Not for you",
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "e1",
@@ -310,7 +324,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "f1",
@@ -343,7 +359,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "g1",
@@ -482,7 +500,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "h1",
@@ -505,7 +525,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "i1",
@@ -526,7 +548,9 @@
         }
       ],
       "applicability": "not_applicable",
-      "applicability_text": "Not for you either"
+      "applicability_text": "Not for you either",
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "j1",
@@ -621,7 +645,9 @@
         }
       ],
       "applicability": "enabled",
-      "applicability_text": null
+      "applicability_text": null,
+      "revisitable": false,
+      "revisit_utterance": null
     },
     {
       "id": "k1",
@@ -712,7 +738,9 @@
         }
       ],
       "applicability": "not_applicable",
-      "applicability_text": "Skipped as a whole"
+      "applicability_text": "Skipped as a whole",
+      "revisitable": false,
+      "revisit_utterance": null
     }
   ],
   "sections": [

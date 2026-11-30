@@ -745,6 +745,107 @@ async def test_everything_works_with_the_keyboard_alone(
     assert watch.refused == []
 
 
+# Answering a finished item again (Q97).
+
+REVISIT_REPLY: Final = "뇌졸중(중풍) 진단을 받으신 적이 있는지 다시 여쭐게요."
+AGAIN_REPLY: Final = "네, 고쳐 두었습니다. 다음 문항입니다."
+
+
+async def _revisit(watch: Watch, a: FakeOpenAIServer, b: FakeOpenAIServer) -> None:
+    page = watch.page
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(f"{request.method} {request.url}"))
+
+    def posted() -> list[str]:
+        return [r.rsplit("/", 1)[-1] for r in requests if r.startswith("POST ")]
+
+    box = page.get_by_role("textbox", name="보낼 말")
+    counselor = page.locator(".bubble--counselor")
+    current = page.locator('.paper tr[aria-current="true"]')
+
+    # The first item answered: it is finished, and the form offers it again.
+    a.queue(FakeReply(chunks=[FIRST_ANSWER.output.model_dump_json()]))
+    b.queue(FakeReply(chunks=[SECOND_REPLY]))
+    await box.fill(ANSWER)
+    await box.press("Enter")
+    await expect(counselor.last).to_have_text(f"상담원: {SECOND_REPLY}")
+    await expect(current.first).to_contain_text("심근경색/협심증")
+    toggle = page.get_by_role("button", name="1번 뇌졸중(중풍) 다시 답하기")
+    await expect(toggle).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    requests.clear()
+    asked_a, asked_b = len(a.requests), len(b.requests)
+
+    # Pressing the row's button only opens the question beside it; Escape and 닫기 close it.
+    confirmation = page.get_by_role("group", name=re.compile("이 문항을 다시 답할까요"))
+    await toggle.click()
+    await expect(confirmation).to_be_visible()
+    await expect(confirmation).to_contain_text("지금 답")
+    await expect(confirmation).to_be_focused()
+    await watch.screen("revisit-confirm")
+    await watch.shot("revisit-confirm")
+    await page.keyboard.press("Escape")
+    await expect(confirmation).to_have_count(0)
+    await expect(toggle).to_be_focused()
+    await page.keyboard.press("Enter")
+    await expect(confirmation).to_be_visible()
+    await confirmation.get_by_role("button", name="닫기").click()
+    await expect(confirmation).to_have_count(0)
+    await page.wait_for_timeout(300)
+    assert posted() == []
+    assert (len(a.requests), len(b.requests)) == (asked_a, asked_b)
+
+    # The confirmation's button: the counselor asks the item again; A is not asked.
+    first, _, rest = REVISIT_REPLY.partition(" ")
+    b.queue(FakeReply(chunks=[f"{first} ", rest]))
+    await toggle.click()
+    await confirmation.get_by_role("button", name="이 문항 다시 답하기").click()
+    patient = page.locator(".bubble--patient").last
+    await expect(patient).to_have_text("나: 뇌졸중(중풍) 다시 답할게요")
+    await expect(counselor.last).to_have_text(f"상담원: {REVISIT_REPLY}")
+    await expect(box).to_be_focused()
+    await expect(current.first).to_contain_text("뇌졸중(중풍)")
+    await expect(toggle).to_have_count(0)
+    assert posted() == ["revisit"]
+    assert len(a.requests) == asked_a
+    await watch.screen("revisit-asked")
+
+    # The new answer; then the first open item again.
+    fields = NATIONAL.item("Q1.D01").fields
+    again = next_turn("Q1.D01", *(answered(f.key, True) for f in fields))
+    a.queue(FakeReply(chunks=[again.output.model_dump_json()]))
+    b.queue(FakeReply(chunks=[AGAIN_REPLY]))
+    await box.fill(MORE)
+    await box.press("Enter")
+    await expect(counselor.last).to_have_text(f"상담원: {AGAIN_REPLY}")
+    await expect(current.first).to_contain_text("심근경색/협심증")
+    await expect(toggle).to_be_visible()
+    await watch.screen("revisit-answered")
+
+
+async def test_a_patient_revisits_an_item(
+    browser_server: str, site: Site, web_dist: Path, postgres_url: str
+) -> None:
+    """A finished item is asked again only after the confirmation's own button: pressing the
+    row's button shows the current answer and sends nothing. The counselor asks it again,
+    the patient answers, and the conversation goes on at the first open item. One engine."""
+    username, password = f"revisit-{secrets.token_hex(6)}", _password()
+    site.keycloak.make_user(username, password, [PATIENT_ROLE])
+    await upgrade_to_head(postgres_url)
+    async with FakeOpenAIServer() as a, FakeOpenAIServer() as b:
+        with _running_app(site, postgres_url, web_dist, Models(a, b)) as base:
+            async with async_playwright() as playwright:
+                browser = await connect(playwright, "chromium", browser_server)
+                try:
+                    context = await _context(playwright, browser, None)
+                    watch = await Watch.on(context, base, _screenshot_dir("chromium", None))
+                    await _start_visit(watch, a, b, username, password)
+                    await _revisit(watch, a, b)
+                finally:
+                    await browser.close()
+    assert watch.found == []
+
+
 # The idle limit.
 
 

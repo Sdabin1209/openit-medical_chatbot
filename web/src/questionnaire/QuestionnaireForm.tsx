@@ -1,9 +1,17 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { QuestionnairePage } from "../api/types";
-import { toBlocks, type FieldView, type Part, type Unit } from "./layout";
+import { FieldCell } from "./fields";
+import { toBlocks, type Part, type SectionBlocks, type Unit } from "./layout";
+import { RevisitButton, RevisitConfirm, type ItemView } from "./Revisit";
 import "./questionnaire.css";
 
-const BLANK_MARK = "( )";
+/** Answering finished items again (Q97): the conversation screen offers it, the result screen does not. */
+export interface Revisits {
+  /** False while a turn runs, or while the session takes no revisit: the buttons wait. */
+  enabled: boolean;
+  /** Asks for the revisit of the item. True when it was sent: the caller then places the focus. */
+  onRevisit(itemId: string): boolean;
+}
 
 interface Props {
   page: QuestionnairePage;
@@ -11,104 +19,20 @@ interface Props {
   highlight: Set<string>;
   /** Scroll the current item into view (the conversation screen, not the result). */
   showCurrent: boolean;
+  revisits?: Revisits;
 }
 
-function Blank({ text }: { text: string }) {
-  return <span className="blank">{text === "" ? BLANK_MARK : text}</span>;
-}
-
-const isNumeric = (field: FieldView): boolean => field.kind === "integer" || field.kind === "decimal";
-
-/**
- * A numeric field: the blanks fill the label's `( )` in order, or follow the label when it has none.
- * In a table cell the column header is the label, so a label without a blank is left out.
- */
-function NumberField({ field, inCell }: { field: FieldView; inCell: boolean }) {
-  const pieces = field.label.split(BLANK_MARK);
-  const blanks = field.blanks.map((blank, index) => (
-    <Fragment key={index}>
-      {index > 0 && " "}
-      <Blank text={blank} />
-    </Fragment>
-  ));
-  if (pieces.length === 1) {
-    return (
-      <>
-        {!inCell && <>{field.label} </>}
-        {blanks}
-      </>
-    );
-  }
-  return (
-    <>
-      {pieces.map((piece, index) => (
-        <Fragment key={index}>
-          {piece}
-          {index < pieces.length - 1 && <Blank text={field.blanks[index] ?? ""} />}
-        </Fragment>
-      ))}
-      {field.blanks.slice(pieces.length - 1).map((blank, index) => (
-        <Fragment key={`extra${index}`}>
-          {" "}
-          <Blank text={blank} />
-        </Fragment>
-      ))}
-    </>
-  );
-}
-
-function Options({ field }: { field: FieldView }) {
-  return (
-    <span className="options">
-      {field.options.map((option) => (
-        <span key={option.code} className="option" data-selected={option.selected ? "true" : "false"}>
-          <span className="check" aria-hidden="true">
-            {option.selected ? "☑" : "☐"}
-          </span>
-          <span className="option-text">{option.display}</span>
-          {option.selected && <span className="visually-hidden">선택됨</span>}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-function FieldBody({ field, inCell }: { field: FieldView; inCell: boolean }) {
-  let body: ReactNode;
-  if (field.options.length > 0) body = <Options field={field} />;
-  else if (isNumeric(field) && field.blanks.length > 0) body = <NumberField field={field} inCell={inCell} />;
-  else if (field.value !== null) body = field.display;
-  else if (isNumeric(field)) body = inCell && !field.label.includes(BLANK_MARK) ? null : field.label;
-  else body = null;
-  return (
-    <>
-      {body}
-      {field.blank_reason_text !== null && <span className="reason">{field.blank_reason_text}</span>}
-    </>
-  );
-}
-
-/** A field in a cell, marked when it just changed. A numeric field carries its own label with its blanks. */
-function FieldCell({
-  field,
-  highlight,
-  inCell,
-  showLabel,
-}: {
-  field: FieldView;
-  highlight: Set<string>;
-  inCell: boolean;
-  showLabel: boolean;
-}) {
-  const body = <FieldBody field={field} inCell={inCell} />;
-  const inner = highlight.has(field.key) ? <mark className="changed">{body}</mark> : body;
-  const ownLabel = isNumeric(field) && (field.blanks.length > 0 || field.value === null);
-  return (
-    <span className="field">
-      {showLabel && !ownLabel && <span className="field-label">{field.label}</span>}
-      {inner}
-    </span>
-  );
+/** What a table needs to draw the revisit buttons and the one open confirmation. */
+interface RowRevisits {
+  /** The item whose button this row carries (on the first row of a revisitable item), or null. */
+  offeredAt(unit: Unit): ItemView | null;
+  open: string | null;
+  enabled: boolean;
+  press(itemId: string): void;
+  confirm(itemId: string): void;
+  close(itemId: string): void;
+  buttonRef(itemId: string): (button: HTMLButtonElement | null) => void;
+  panelId(itemId: string): string;
 }
 
 function UnitHeader({ unit, showReason, role }: { unit: Unit; showReason: boolean; role?: "rowheader" }) {
@@ -130,7 +54,17 @@ function currentProps(unit: Unit, current: string | null) {
   return unit.itemId === current ? ({ "data-current": "true", "aria-current": "true" } as const) : {};
 }
 
-function PartTable({ part, current, highlight }: { part: Part; current: string | null; highlight: Set<string> }) {
+function PartTable({
+  part,
+  current,
+  highlight,
+  revisits,
+}: {
+  part: Part;
+  current: string | null;
+  highlight: Set<string>;
+  revisits: RowRevisits | null;
+}) {
   // A caption stands for the whole item: when it does not apply, the reason is said once, there.
   const reason =
     part.caption !== null && part.units.every((unit) => unit.applicabilityText !== null)
@@ -144,7 +78,54 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
       </caption>
     );
   const showReason = reason === null;
-  if (part.kind === "table") {
+  const table = part.kind === "table";
+  // On a narrow paper plain rows stack (display: block), which can drop a table's meaning in some
+  // browsers; the roles keep it.
+  const roles = table ? null : ({ row: "row", cell: "cell" } as const);
+  // A column for the buttons, only in a table that has one, so that every row has the same cells.
+  const offers = revisits !== null && part.units.some((unit) => revisits.offeredAt(unit) !== null);
+  const width = 1 + (table ? part.columns.length : 1) + (offers ? 1 : 0);
+
+  const row = (unit: Unit, cells: ReactNode) => {
+    const item = revisits?.offeredAt(unit) ?? null;
+    return (
+      <Fragment key={unit.key}>
+        <tr role={roles?.row} className={rowClass(unit)} {...currentProps(unit, current)}>
+          <UnitHeader unit={unit} showReason={showReason} {...(roles === null ? {} : { role: "rowheader" })} />
+          {cells}
+          {offers && (
+            <td role={roles?.cell} className="revisit-cell">
+              {item !== null && (
+                <RevisitButton
+                  item={item}
+                  expanded={revisits.open === item.id}
+                  controls={revisits.panelId(item.id)}
+                  enabled={revisits.enabled}
+                  onPress={() => revisits.press(item.id)}
+                  buttonRef={revisits.buttonRef(item.id)}
+                />
+              )}
+            </td>
+          )}
+        </tr>
+        {item !== null && revisits?.open === item.id && (
+          <tr role={roles?.row} className="revisit-row">
+            <td role={roles?.cell} colSpan={width}>
+              <RevisitConfirm
+                item={item}
+                id={revisits.panelId(item.id)}
+                enabled={revisits.enabled}
+                onConfirm={() => revisits.confirm(item.id)}
+                onClose={() => revisits.close(item.id)}
+              />
+            </td>
+          </tr>
+        )}
+      </Fragment>
+    );
+  };
+
+  if (table) {
     return (
       <table className="grid">
         {caption}
@@ -156,32 +137,31 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
                 {column}
               </th>
             ))}
+            {offers && <td />}
           </tr>
         </thead>
         <tbody>
-          {part.units.map((unit) => (
-            <tr key={unit.key} className={rowClass(unit)} {...currentProps(unit, current)}>
-              <UnitHeader unit={unit} showReason={showReason} />
-              {unit.fields.map((field) => (
+          {part.units.map((unit) =>
+            row(
+              unit,
+              unit.fields.map((field) => (
                 <td key={field.key}>
                   <FieldCell field={field} highlight={highlight} inCell showLabel={false} />
                 </td>
-              ))}
-            </tr>
-          ))}
+              )),
+            ),
+          )}
         </tbody>
       </table>
     );
   }
-  // On a narrow paper these rows stack (display: block), which can drop a table's meaning in some
-  // browsers; the roles keep it.
   return (
     <table className="grid grid--rows" role="table">
       {caption}
       <tbody role="rowgroup">
-        {part.units.map((unit) => (
-          <tr key={unit.key} role="row" className={rowClass(unit)} {...currentProps(unit, current)}>
-            <UnitHeader unit={unit} showReason={showReason} role="rowheader" />
+        {part.units.map((unit) =>
+          row(
+            unit,
             <td role="cell">
               <div className="fields">
                 {unit.fields.map((field) => (
@@ -194,12 +174,69 @@ function PartTable({ part, current, highlight }: { part: Part; current: string |
                   />
                 ))}
               </div>
-            </td>
-          </tr>
-        ))}
+            </td>,
+          ),
+        )}
       </tbody>
     </table>
   );
+}
+
+/** The key of each item's first row: where its revisit button goes. */
+function firstRows(sections: SectionBlocks[]): Map<string, string> {
+  const first = new Map<string, string>();
+  for (const section of sections) {
+    for (const entry of section.entries) {
+      if (entry.type !== "block") continue;
+      for (const unit of entry.parts.flatMap((part) => part.units)) {
+        if (!first.has(unit.itemId)) first.set(unit.itemId, unit.key);
+      }
+    }
+  }
+  return first;
+}
+
+/** The revisit buttons of the form: which item's confirmation is open, and where the focus goes. */
+function useRowRevisits(page: QuestionnairePage, sections: SectionBlocks[], revisits: Revisits | undefined) {
+  const id = useId();
+  const [open, setOpen] = useState<string | null>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const items = new Map(page.items.map((item) => [item.id, item]));
+  const offered = (itemId: string): ItemView | null => {
+    const item = items.get(itemId);
+    return revisits !== undefined && item?.revisitable === true ? item : null;
+  };
+  // An item that is no longer offered (the page was read again) takes its confirmation with it.
+  if (open !== null && offered(open) === null) setOpen(null);
+  if (revisits === undefined) return null;
+
+  const first = firstRows(sections);
+  const focusButton = (itemId: string) => buttons.current.get(itemId)?.focus();
+  const close = (itemId: string) => {
+    setOpen(null);
+    focusButton(itemId);
+  };
+  const rows: RowRevisits = {
+    offeredAt: (unit) => (first.get(unit.itemId) === unit.key ? offered(unit.itemId) : null),
+    open,
+    enabled: revisits.enabled,
+    press: (itemId) => {
+      if (open === itemId) close(itemId);
+      else if (revisits.enabled) setOpen(itemId);
+    },
+    confirm: (itemId) => {
+      if (!revisits.enabled) return;
+      setOpen(null);
+      if (!revisits.onRevisit(itemId)) focusButton(itemId);
+    },
+    close,
+    buttonRef: (itemId) => (button) => {
+      if (button === null) buttons.current.delete(itemId);
+      else buttons.current.set(itemId, button);
+    },
+    panelId: (itemId) => `${id}-revisit-${itemId}`,
+  };
+  return rows;
 }
 
 /**
@@ -234,10 +271,11 @@ function BlockParts({ prefix, children }: { prefix: string; children: ReactNode 
   );
 }
 
-export function QuestionnaireForm({ page, highlight, showCurrent }: Props) {
+export function QuestionnaireForm({ page, highlight, showCurrent, revisits }: Props) {
   const root = useRef<HTMLElement>(null);
   const id = useId();
   const sections = toBlocks(page);
+  const rowRevisits = useRowRevisits(page, sections, revisits);
 
   useEffect(() => {
     if (!showCurrent) return;
@@ -263,7 +301,13 @@ export function QuestionnaireForm({ page, highlight, showCurrent }: Props) {
                 <p className="block-number">{entry.prefix}</p>
                 <BlockParts prefix={entry.prefix}>
                   {entry.parts.map((part, partIndex) => (
-                    <PartTable key={partIndex} part={part} current={page.current_item} highlight={highlight} />
+                    <PartTable
+                      key={partIndex}
+                      part={part}
+                      current={page.current_item}
+                      highlight={highlight}
+                      revisits={rowRevisits}
+                    />
                   ))}
                 </BlockParts>
               </div>

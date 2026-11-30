@@ -1,8 +1,8 @@
-/** A turn: POST, then the answer streams as server-sent events (`waiting`, `token`, `done`, `error`). */
+/** A turn or a revisit: POST, then the answer streams as server-sent events (`waiting`, `token`, `done`, `error`). */
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { answered, holdExpiry } from "./activity";
 import { problemFrom } from "./client";
-import type { DoneData, ErrorData, TokenData } from "./types";
+import type { DoneData, ErrorData, RevisitRequest, TokenData, TurnRequest } from "./types";
 
 export interface TurnHandlers {
   onWaiting(): void;
@@ -18,20 +18,47 @@ export type TurnOutcome = "done" | "error" | "broken";
  *
  * `broken`: the stream ended or failed without `done` or `error`; the caller reloads from the
  * server. An abort through `signal` also gives `broken`, so check `signal.aborted` before reloading. */
-export async function streamTurn(...turn: Parameters<typeof stream>): Promise<TurnOutcome> {
+export function streamTurn(
+  sessionId: string,
+  utterance: string | null,
+  afterSeq: number,
+  csrf: string,
+  handlers: TurnHandlers,
+  signal?: AbortSignal,
+): Promise<TurnOutcome> {
+  const body: TurnRequest = { utterance, after_seq: afterSeq };
+  return held(`${base(sessionId)}/turns`, body, csrf, handlers, signal);
+}
+
+/** Answer the finished item `itemId` again (Q97): the counselor asks it anew, in a stream like a
+ * turn's. Besides a turn's problems, `/problems/item-not-revisitable` says the page is out of date. */
+export function streamRevisit(
+  sessionId: string,
+  itemId: string,
+  afterSeq: number,
+  csrf: string,
+  handlers: TurnHandlers,
+  signal?: AbortSignal,
+): Promise<TurnOutcome> {
+  const body: RevisitRequest = { item_id: itemId, after_seq: afterSeq };
+  return held(`${base(sessionId)}/revisit`, body, csrf, handlers, signal);
+}
+
+const base = (sessionId: string): string => `/account/sessions/${encodeURIComponent(sessionId)}`;
+
+async function held(...request: Parameters<typeof stream>): Promise<TurnOutcome> {
   // The expiry timer waits for a running turn.
   const release = holdExpiry();
   try {
-    return await stream(...turn);
+    return await stream(...request);
   } finally {
     release();
   }
 }
 
 async function stream(
-  sessionId: string,
-  utterance: string | null,
-  afterSeq: number,
+  path: string,
+  body: TurnRequest | RevisitRequest,
   csrf: string,
   handlers: TurnHandlers,
   signal?: AbortSignal,
@@ -44,11 +71,10 @@ async function stream(
       Accept: "text/event-stream",
       "X-CSRF-Token": csrf,
     },
-    body: JSON.stringify({ utterance, after_seq: afterSeq }),
+    body: JSON.stringify(body),
   };
   if (signal) init.signal = signal;
 
-  const path = `/account/sessions/${encodeURIComponent(sessionId)}/turns`;
   const sentAt = Date.now();
   let response: Response;
   try {

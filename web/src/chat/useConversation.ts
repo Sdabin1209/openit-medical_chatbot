@@ -1,7 +1,7 @@
 /** The state of one conversation and everything that changes it. The view only draws it. */
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { ApiProblem, api, isNotFound } from "../api/client";
-import { streamTurn } from "../api/turns";
+import { streamRevisit, streamTurn, type TurnHandlers } from "../api/turns";
 import type {
   DoneData,
   ErrorData,
@@ -24,15 +24,30 @@ export interface Turn {
 /** The turn in flight. It joins the turns when it is done, and is dropped when it fails. */
 export interface PendingTurn {
   utterance: string | null;
+  /** The item a revisit asks again; null for a turn. Its words are the questionnaire's, not typed. */
+  item: string | null;
   reply: string;
   waiting: boolean;
 }
 
-/** Words whose turn may or may not have been saved: they were sent after turn `after`. */
+/** A turn that may or may not have been saved: it was sent after turn `after`. */
 interface Sent {
   utterance: string | null;
+  item: string | null;
   after: number;
 }
+
+/** The words that go back to the box when the turn is lost: only those the patient typed. */
+const typed = (turn: { utterance: string | null; item: string | null } | null): string | null =>
+  turn === null || turn.item !== null ? null : turn.utterance;
+
+/** How to ask for the lost turn again: words are sent again, a press is tried again. */
+const againFor = (turn: { utterance: string | null; item: string | null } | null): string =>
+  typed(turn) === null ? "다시 시도해 주세요." : "다시 보내 주세요.";
+
+/** A revisit can be tried again on an ended session too; a turn only on an active one. */
+const canRetry = (sent: Sent, status: SessionStatus): boolean =>
+  status === "active" || (sent.item !== null && status === "ended");
 
 export interface Notice {
   text: string;
@@ -91,7 +106,7 @@ type Action =
   | { type: "loadFailed" }
   | { type: "gone" }
   | { type: "draft"; text: string }
-  | { type: "sending"; utterance: string | null }
+  | { type: "sending"; utterance: string | null; item: string | null }
   | { type: "waiting" }
   | { type: "token"; text: string }
   | { type: "done"; data: DoneData }
@@ -105,6 +120,9 @@ type Action =
   | { type: "formStale" };
 
 const lastSeq = (turns: Turn[]): number => turns.at(-1)?.seq ?? 0;
+
+/** The first turn: the counselor speaks first, to no words. */
+const FIRST: Sent = { utterance: null, item: null, after: 0 };
 
 /** The words back in the box, ahead of anything typed since. */
 function restored(draft: string, words: string | null): string {
@@ -152,7 +170,7 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
   };
   const moved = lastSeq(reading.turns) > lastSeq(state.turns);
   if (sent === null) {
-    const back = { ...next, draft: restored(state.draft, state.pending?.utterance ?? null) };
+    const back = { ...next, draft: restored(state.draft, typed(state.pending)) };
     return moved ? movedOn(back, reading) : back;
   }
   // A late check (after a reading failed): the words are in the box already.
@@ -161,7 +179,7 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
   if (saved !== undefined) {
     // The sent words leave the box. Anything else in it was written before this turn was seen, so
     // the patient has to look before sending it.
-    const draft = inBox ? without(state.draft, sent.utterance) : state.draft;
+    const draft = inBox ? without(state.draft, typed(sent)) : state.draft;
     return {
       ...next,
       draft,
@@ -170,11 +188,10 @@ function synced(state: State, reading: Reading, sent: Sent | null): State {
       replies: state.replies + 1,
     };
   }
-  const again = sent.utterance === null ? "다시 시도해 주세요." : "다시 보내 주세요.";
   const unsaved: State = {
     ...next,
-    draft: inBox ? state.draft : restored(state.draft, sent.utterance),
-    notice: reading.status === "active" ? said(`연결이 끊겨 답을 받지 못했습니다. ${again}`) : null,
+    draft: inBox ? state.draft : restored(state.draft, typed(sent)),
+    notice: canRetry(sent, reading.status) ? said(`연결이 끊겨 답을 받지 못했습니다. ${againFor(sent)}`) : null,
   };
   return moved ? movedOn(unsaved, reading) : unsaved;
 }
@@ -195,8 +212,8 @@ function reduce(state: State, action: Action): State {
     case "sending":
       return {
         ...state,
-        pending: { utterance: action.utterance, reply: "", waiting: false },
-        draft: action.utterance === null ? state.draft : "",
+        pending: { utterance: action.utterance, item: action.item, reply: "", waiting: false },
+        draft: typed(action) === null ? state.draft : "",
         notice: null,
         announcement: "",
       };
@@ -218,23 +235,20 @@ function reduce(state: State, action: Action): State {
         replies: state.replies + 1,
       };
     }
-    case "turnFailed": {
-      const utterance = pending?.utterance ?? null;
-      const again = utterance === null ? "다시 시도해 주세요." : "다시 보내 주세요.";
+    case "turnFailed":
       return {
         ...state,
         pending: null,
-        draft: restored(state.draft, utterance),
+        draft: restored(state.draft, typed(pending)),
         status: action.data.status,
         // A session that is no longer active explains itself.
-        notice: action.data.retryable ? said(`답을 만들지 못했습니다. ${again}`) : null,
+        notice: action.data.retryable ? said(`답을 만들지 못했습니다. ${againFor(pending)}`) : null,
       };
-    }
     case "refused":
       return {
         ...state,
         pending: null,
-        draft: restored(state.draft, pending?.utterance ?? null),
+        draft: restored(state.draft, typed(pending)),
         notice: action.notice,
         blocked: action.blocked,
       };
@@ -249,7 +263,7 @@ function reduce(state: State, action: Action): State {
         ...state,
         pending: null,
         reading: false,
-        draft: restored(state.draft, pending?.utterance ?? null),
+        draft: restored(state.draft, typed(pending)),
         unconfirmed: action.sent,
         notice: {
           text:
@@ -267,8 +281,8 @@ function reduce(state: State, action: Action): State {
 }
 
 /** What to tell the patient when the server refused the turn before the stream. */
-function refusal(problem: ApiProblem, first: boolean): Notice {
-  const again = first ? "다시 시도해 주세요." : "다시 보내 주세요.";
+function refusal(problem: ApiProblem, sent: Sent): Notice {
+  const again = againFor(sent);
   if (problem.type === "/problems/session-busy") {
     return { text: "다른 창에서 처리 중입니다. 끝난 뒤에 다시 확인해 주세요.", recheck: true };
   }
@@ -280,8 +294,10 @@ function refusal(problem: ApiProblem, first: boolean): Notice {
     return said(`로그인 서비스에 연결할 수 없습니다. 잠시 뒤에 ${again}`);
   }
   if (problem.status === 503) return said(`지금은 문진을 처리할 수 없습니다. 잠시 뒤에 ${again}`);
+  // A revisit has no words of the patient's to fix.
+  if (sent.item !== null) return said("다시 답하기를 시작하지 못했습니다. 다시 시도해 주세요.");
   if (problem.status === 422) return said("보낼 수 없는 내용입니다. 고쳐서 다시 보내 주세요.");
-  return said(first ? "문진을 시작하지 못했습니다. 다시 시도해 주세요." : "보내지 못했습니다. 다시 보내 주세요.");
+  return said(sent.utterance === null ? "문진을 시작하지 못했습니다. 다시 시도해 주세요." : "보내지 못했습니다. 다시 보내 주세요.");
 }
 
 async function read(path: string): Promise<Reading> {
@@ -336,47 +352,49 @@ export function useConversation(sessionId: string, csrf: string) {
     [path],
   );
 
+  /** Sends a turn (`item` null) or a revisit of `item`; `utterance` is what the chat shows the patient say. */
   const run = useCallback(
-    async (utterance: string | null, after: number) => {
+    async (sent: Sent) => {
       if (busy.current) return;
       busy.current = true;
       const signal = life.current.signal;
-      dispatch({ type: "sending", utterance });
+      const { utterance, item, after } = sent;
+      dispatch({ type: "sending", utterance, item });
       const ended = () => {
         busy.current = false;
         void readForm();
       };
       try {
-        const outcome = await streamTurn(
-          sessionId,
-          utterance,
-          after,
-          csrf,
-          {
-            onWaiting: () => dispatch({ type: "waiting" }),
-            onToken: (text) => dispatch({ type: "token", text }),
-            onDone: (data) => {
-              dispatch({ type: "done", data });
-              ended();
-            },
-            onError: (data) => {
-              dispatch({ type: "turnFailed", data });
-              ended();
-            },
+        const handlers: TurnHandlers = {
+          onWaiting: () => dispatch({ type: "waiting" }),
+          onToken: (text) => dispatch({ type: "token", text }),
+          onDone: (data) => {
+            dispatch({ type: "done", data });
+            ended();
           },
-          signal,
-        );
+          onError: (data) => {
+            dispatch({ type: "turnFailed", data });
+            ended();
+          },
+        };
+        const outcome =
+          item === null
+            ? await streamTurn(sessionId, utterance, after, csrf, handlers, signal)
+            : await streamRevisit(sessionId, item, after, csrf, handlers, signal);
         // An abort also gives "broken": the screen is gone and there is nothing to read.
-        if (outcome === "broken" && !signal.aborted) await resync({ utterance, after });
+        if (outcome === "broken" && !signal.aborted) await resync(sent);
       } catch (error) {
         if (signal.aborted) return;
         if (!(error instanceof ApiProblem)) {
-          await resync({ utterance, after });
+          await resync(sent);
           return;
         }
-        // The session moved on (another window, or a turn saved late): read where it is now.
+        // The session moved on (another window, or a turn saved late), or the item is no longer one
+        // to revisit (the page is out of date): read where it is now.
         const stale =
-          error.type === "/problems/session-not-active" || error.type === "/problems/turn-out-of-date";
+          error.type === "/problems/session-not-active" ||
+          error.type === "/problems/turn-out-of-date" ||
+          error.type === "/problems/item-not-revisitable";
         if (stale) {
           await resync(null);
           return;
@@ -386,7 +404,7 @@ export function useConversation(sessionId: string, csrf: string) {
           return;
         }
         const wait = error.status === 429 ? error.retryAfter : undefined;
-        dispatch({ type: "refused", notice: refusal(error, utterance === null), blocked: wait !== undefined });
+        dispatch({ type: "refused", notice: refusal(error, sent), blocked: wait !== undefined });
         if (wait !== undefined) {
           waitTimer.current = window.setTimeout(() => dispatch({ type: "unblocked" }), wait * 1000);
         }
@@ -405,7 +423,7 @@ export function useConversation(sessionId: string, csrf: string) {
         dispatch({ type: "loaded", reading });
         // A new session: the counselor speaks first (Q76). Only a reading that is still wanted
         // starts it, so StrictMode's second mount does not start it twice.
-        if (reading.status === "active" && reading.turns.length === 0) void run(null, 0);
+        if (reading.status === "active" && reading.turns.length === 0) void run(FIRST);
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) dispatch({ type: isNotFound(error) ? "gone" : "loadFailed" });
@@ -416,16 +434,16 @@ export function useConversation(sessionId: string, csrf: string) {
     };
   }, [path, run]);
 
-  const free =
-    state.status === "active" &&
-    state.pending === null &&
-    state.unconfirmed === null &&
-    !state.blocked &&
-    !state.reading;
+  /** Nothing runs and nothing is in doubt: the screen shows what the server holds. */
+  const idle = state.pending === null && state.unconfirmed === null && !state.blocked && !state.reading;
+  const free = state.status === "active" && idle;
   /** No greeting yet: the only turn to take is the first one, without words. */
   const needsStart = free && state.turns.length === 0;
   const length = [...state.draft].length;
   const canSend = free && !needsStart && state.draft.trim() !== "" && length <= MAX_LENGTH;
+  /** A finished item may be answered again on an active or an ended session (Q97). */
+  const canRevisit =
+    state.phase === "ready" && (state.status === "active" || state.status === "ended") && idle && !needsStart;
   const after = lastSeq(state.turns);
 
   return {
@@ -433,11 +451,23 @@ export function useConversation(sessionId: string, csrf: string) {
     needsStart,
     canSend,
     setDraft: (text: string) => dispatch({ type: "draft", text }),
+    canRevisit,
     send: () => {
-      if (canSend) void run(state.draft, after);
+      if (canSend) void run({ utterance: state.draft, item: null, after });
     },
     start: () => {
-      if (needsStart) void run(null, 0);
+      if (needsStart) void run(FIRST);
+    },
+    /**
+     * Asks the counselor to ask the finished item `itemId` again; the chat shows the questionnaire's
+     * words for it as the patient's. True when the request is sent.
+     */
+    revisit: (itemId: string): boolean => {
+      const item = state.page?.items.find((each) => each.id === itemId);
+      const utterance = item?.revisitable === true ? item.revisit_utterance : null;
+      if (!canRevisit || busy.current || utterance === null) return false;
+      void run({ utterance, item: itemId, after });
+      return true;
     },
     recheck: () => {
       if (!busy.current) void resync(state.unconfirmed);

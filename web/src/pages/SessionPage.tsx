@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useSession } from "../auth";
 import { ChatPanel } from "../chat/ChatPanel";
@@ -22,6 +23,8 @@ function Session({ sessionId }: { sessionId: string }) {
   const { csrf } = useSession();
   const talk = useConversation(sessionId, csrf);
   const wide = useMediaQuery(SIDE_BY_SIDE);
+  /** Revisits sent from the form: each brings the conversation into view, with the focus there. */
+  const [revisits, setRevisits] = useState(0);
 
   if (talk.phase === "gone") return <SessionGone />;
   const title = <PageTitle name="문진 대화" />;
@@ -42,8 +45,13 @@ function Session({ sessionId }: { sessionId: string }) {
       </>
     );
   }
-  const chat = (visible: boolean) => <ChatPanel talk={talk} visible={visible} />;
-  const form = (visible: boolean) => <FormPanel talk={talk} visible={visible} />;
+  const onRevisit = (itemId: string): boolean => {
+    const sent = talk.revisit(itemId);
+    if (sent) setRevisits((count) => count + 1);
+    return sent;
+  };
+  const chat = (visible: boolean) => <ChatPanel talk={talk} visible={visible} focusRequests={revisits} />;
+  const form = (visible: boolean) => <FormPanel talk={talk} visible={visible} onRevisit={onRevisit} />;
   return (
     <div className="session">
       {title}
@@ -63,6 +71,7 @@ function Session({ sessionId }: { sessionId: string }) {
           chat={chat}
           form={form}
           news={{ replies: talk.replies, notice: talk.notice, status: talk.status }}
+          chatRequests={revisits}
         />
       )}
       <p className="visually-hidden" aria-live="polite" data-testid="announcer">
