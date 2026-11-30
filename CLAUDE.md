@@ -36,6 +36,10 @@ OPENIT_TEST_MODELS_DIR=<weights dir> uv run pytest -q -m integration tests/deplo
 
 cp deploy/openit.env.example .env && chmod 600 .env   # install settings: fill in beside compose.yaml, never commit
 docker compose up -d --build --force-recreate        # first start and every update (Q49); plain `up -d` misses changed code, nginx files and certificates
+docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>  # first admin, password shown once (Q59); --no-deps or the realm is applied again
+docker compose exec backup /opt/openit/backup.sh now  # one backup round now (daily rounds run by the backup service, Q27)
+deploy/restore.sh <round> [--yes]                    # restore both databases from one round (destructive; asks first)
+deploy/release-check.sh <empty dir>                  # SBOMs and the HIGH/CRITICAL gate (Trivy); accepted findings go in deploy/trivyignore.yaml
 
 npm --prefix web ci                             # web app (React) dependencies, from the lockfile only
 npm --prefix web test                           # component tests (Vitest)
@@ -49,7 +53,7 @@ Every commit must also pass the web tests, lint and typecheck. Add npm dependenc
 
 The app needs the Keycloak settings to start: `OPENIT_KEYCLOAK_PUBLIC_URL`, `OPENIT_KEYCLOAK_INTERNAL_URL`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_PUBLIC_BASE_URL`, `OPENIT_SESSION_SECRET` and `OPENIT_ADDRESS_LIMITS` (`on` or `off`, no default: `on` on plain Linux, `off` on Docker Desktop, ADR 0014) (`src/openit/interfaces/settings.py`).
 
-The bundle's compose project is `openit-intake`; each deploy test uses its own project name. Another project on this PC owns the `openit_*` containers and networks: leave them alone. Plain Linux needs Docker Engine 28 or later, or the master console on `127.0.0.1:8443` is reachable from the local network (ADR 0015).
+Operator procedures live in `docs/operations/` (install, runbook); `tests/test_operations_docs.py` checks every name they mention, so update both together. The bundle's compose project is `openit-intake`; each deploy test uses its own project name. Another project on this PC owns the `openit_*` containers and networks: leave them alone. Plain Linux needs Docker Engine 28 or later, or the master console on `127.0.0.1:8443` is reachable from the local network (ADR 0015).
 
 ## Data and path rules
 
