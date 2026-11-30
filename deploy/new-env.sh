@@ -33,7 +33,11 @@
 # both in test-tls/ (git ignores it), uses the repository's test password list, and adds a
 # COMPOSE_FILE line: every docker compose command run in the repository (the update
 # command, deploy/restore.sh, the backup and first-admin commands) then also reads
-# deploy/compose.loopback.yaml, which publishes the proxy on 127.0.0.1 only.
+# deploy/compose.loopback.yaml, which publishes the proxy on 127.0.0.1 only. Its
+# `ports: !override` needs Docker Compose 2.24.4 or later: test mode refuses an older one,
+# and refuses COMPOSE_FILE or COMPOSE_ENV_FILES set in the shell (either would replace the
+# line). Before the file is put in place, `docker compose config` renders it, and it is
+# refused unless every port published is on 127.0.0.1. Prod mode needs no docker.
 #
 # The file is written to a temporary file beside it and linked into place only when it is
 # whole: a run that stops half-way leaves no .env.
@@ -42,8 +46,9 @@
 #   0  .env written
 #   2  wrong arguments, a value refused or missing: nothing was written
 #   3  .env exists already (it holds the install's secrets): nothing was written
-#   4  a tool failed, or the sample has a required setting this script does not fill:
-#      nothing was written
+#   4  a tool is missing, too old or failed (test mode: docker compose, or a port it would
+#      publish beyond 127.0.0.1), or the sample has a required setting this script does
+#      not fill: nothing was written
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -69,6 +74,22 @@ readonly DOMAIN_PATTERN='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-
 readonly REPO_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
 readonly REVISION_PATTERN='^[0-9a-f]{40}$'
 readonly SET_VALUE_PATTERN='^[A-Za-z0-9._:-]+$'
+# Over `docker compose config --format yaml`: a line for each port published anywhere but
+# on 127.0.0.1, or one when no port is found (the output could not be read).
+readonly PORTS_AWK='
+/^[^ ]/ { section = $0; ports = 0; next }
+section != "services:" { next }
+/^  [^ ]/ { service = $1; sub(/:$/, "", service); ports = 0; next }
+/^    [^ ]/ { ports = ($0 == "    ports:"); next }
+ports && /^      - / { n++; host[n] = ""; port[n] = "?"; name[n] = service }
+ports && /^      (- |  )published: / { q = $0; sub(/^.*published: /, "", q); gsub(/"/, "", q); port[n] = q }
+ports && /^      (- |  )host_ip: / { h = $0; sub(/^.*host_ip: /, "", h); gsub(/"/, "", h); host[n] = h }
+END {
+    if (n == 0) { print "no published port was found in it"; exit }
+    for (i = 1; i <= n; i++)
+        if (host[i] != "127.0.0.1")
+            print name[i] " would publish port " port[i] " on " (host[i] == "" ? "every address" : host[i])
+}'
 
 mode=
 declare -A given=()  # option -> its value
@@ -241,6 +262,9 @@ read_token() {
         token=${token%$'\r'}
         [[ $token =~ ^[[:graph:]]+$ ]] ||
             refuse "OPENIT_HF_TOKEN: the first line of --hf-token-file is empty or holds spaces"
+        if (($(stat -L -c '0%a' -- "$file") & 044)); then
+            echo "new-env: warning: --hf-token-file can be read by others than its owner (chmod 600 it, or delete it once the install is up)" >&2
+        fi
     else
         [[ -t 0 ]] ||
             refuse "OPENIT_HF_TOKEN is missing (--hf-token-file), and there is no terminal to ask on"
@@ -381,10 +405,36 @@ make_certificate() {
     tls_temp=
 }
 
+# Test mode: Compose that understands deploy/compose.loopback.yaml's `ports: !override`.
+check_compose_version() {
+    local found version
+    found=$(docker compose version --short </dev/null 2>/dev/null) ||
+        failed "test mode needs docker compose (Docker Compose 2.24.4 or later), which did not answer"
+    found=${found%%$'\n'*}
+    version=${found#v}
+    if [[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+        local -i major=10#${BASH_REMATCH[1]} minor=10#${BASH_REMATCH[2]} patch=10#${BASH_REMATCH[3]}
+        ((major > 2 || (major == 2 && (minor > 24 || (minor == 24 && patch >= 4))))) && return 0
+    fi
+    failed "test mode needs Docker Compose 2.24.4 or later (deploy/compose.loopback.yaml's ports: !override); docker compose version --short says $found"
+}
+
+# Test mode: the written file, rendered by Compose as every command in the repository will
+# read it (its COMPOSE_FILE line included), publishes on 127.0.0.1 only. The rendering holds
+# the secrets: it goes to awk through a pipe, and nowhere else.
+check_published() {
+    local verdict
+    verdict=$(docker compose --project-directory "$ROOT" --env-file "$temp" config --format yaml \
+        </dev/null | awk "$PORTS_AWK") ||
+        failed "docker compose config refused the written file (above)"
+    [[ -z $verdict ]] || failed "with the written file, $(tr '\n' ';' <<<"$verdict" | sed 's/;$//; s/;/; /g'), not on 127.0.0.1 only"
+}
+
 write_file() {
     temp=$(mktemp "$ROOT/.env.new.XXXXXX") || failed "cannot write in $ROOT"
     chmod 600 -- "$temp"
     printf '%s' "$content" >"$temp" || failed "cannot write $temp"
+    [[ $mode != test ]] || check_published
     # A hard link: in place at once and whole, and never over a file that appeared meanwhile.
     if ! ln -T -- "$temp" "$TARGET" 2>/dev/null; then
         [[ ! -e $TARGET ]] || {
@@ -427,6 +477,13 @@ next_steps() {
 
 main() {
     read_arguments "$@"
+    if [[ $mode == test ]]; then
+        local setting
+        for setting in COMPOSE_FILE COMPOSE_ENV_FILES; do
+            [[ -z ${!setting+set} ]] ||
+                refuse "$setting is set in this shell; it would replace the COMPOSE_FILE line test mode writes. Unset $setting"
+        done
+    fi
     if [[ -e $TARGET || -L $TARGET ]]; then
         echo "new-env: $TARGET exists already; it holds the install's secrets and was left alone (changing a secret: docs/operations/runbook.md 4)" >&2
         exit 3
@@ -435,6 +492,7 @@ main() {
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    [[ $mode != test ]] || check_compose_version
     read_values
     make_secrets
     fill_sample

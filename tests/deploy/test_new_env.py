@@ -99,10 +99,86 @@ def _copy(tmp_path: Path) -> Path:
     return repo
 
 
+# A stand-in `docker` for test mode's two checks: `docker compose version --short` says
+# FAKE_COMPOSE_VERSION, `docker compose ... config --format yaml` prints the proxy's ports
+# as FAKE_PORTS says (as Compose writes them) or fails. Each call, and whether the
+# `--env-file` it was given existed then, goes to FAKE_DOCKER_LOG.
+_FAKE_DOCKER: Final = r"""#!/bin/bash
+env_file=
+previous=
+for arg in "$@"; do
+    [[ $previous != --env-file ]] || env_file=$arg
+    previous=$arg
+done
+echo "$* env-file-exists=$([[ -s $env_file ]] && echo yes || echo no)" >>"$FAKE_DOCKER_LOG"
+case " $* " in
+*" version --short "*) echo "${FAKE_COMPOSE_VERSION:-2.40.3}" ;;
+*" config "*)
+    case ${FAKE_PORTS:-loopback} in
+    fail) echo "a compose error" >&2; exit 1 ;;
+    loopback) first="host_ip: 127.0.0.1" ;;
+    public) first="host_ip: 0.0.0.0" ;;
+    every) first="protocol: tcp" ;;
+    none) printf 'name: openit-intake\nservices:\n  app:\n    image: x\n'; exit 0 ;;
+    esac
+    cat <<EOF
+name: openit-intake
+services:
+  app:
+    image: x
+    networks:
+      edge: null
+  proxy:
+    image: nginx
+    ports:
+      - mode: ingress
+        $first
+        target: 80
+        published: "80"
+        protocol: tcp
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8443
+        published: "8443"
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: /x
+        target: /y
+networks:
+  edge:
+    internal: true
+EOF
+    ;;
+*) echo "fake docker: unexpected $*" >&2; exit 1 ;;
+esac
+"""
+
+
+def _fake_docker(directory: Path) -> Path:
+    bin_dir = directory / "fake-docker-bin"
+    bin_dir.mkdir(exist_ok=True)
+    docker = bin_dir / "docker"
+    docker.write_text(_FAKE_DOCKER, encoding="utf-8")
+    docker.chmod(0o755)
+    return bin_dir
+
+
+def _docker_calls(directory: Path) -> list[str]:
+    log = directory / "docker-calls"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
 def _make(
-    tmp_path: Path, *args: str, repo: Path | None = None, env: Mapping[str, str] | None = None
+    tmp_path: Path,
+    *args: str,
+    repo: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    real_docker: bool = False,
+    first_on_path: Path | None = None,
 ) -> Made:
-    """The maker of a repository copy, run from outside it with stdin not a terminal."""
+    """The maker of a repository copy, run from outside it with stdin not a terminal; with
+    the stand-in docker unless `real_docker`, and `first_on_path` before everything."""
     repo = repo or _copy(tmp_path)
     result = subprocess.run(
         [str(repo / "deploy" / "new-env.sh"), *args],
@@ -113,12 +189,29 @@ def _make(
         timeout=120,
         check=False,
         cwd=tmp_path,
-        env={**clean_environment(), **(env or {})},
+        env=_environment(tmp_path, real_docker, first_on_path, env),
     )
     return Made(result.returncode, result.stdout, repo)
 
 
+def _environment(
+    tmp_path: Path,
+    real_docker: bool = False,
+    first_on_path: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    environment = clean_environment()
+    path = environment.get("PATH", "/usr/bin:/bin")
+    if not real_docker:
+        path = f"{_fake_docker(tmp_path)}:{path}"
+        environment["FAKE_DOCKER_LOG"] = str(tmp_path / "docker-calls")
+    if first_on_path is not None:
+        path = f"{first_on_path}:{path}"
+    return {**environment, "PATH": path, **(env or {})}
+
+
 def _token_file(tmp_path: Path, token: str = TOKEN) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "hf-token"
     path.write_text(token + "\n", encoding="utf-8")
     path.chmod(0o600)
@@ -454,16 +547,156 @@ def test_a_new_required_setting_in_the_sample_is_refused_until_the_maker_fills_i
     assert not made.env_file.exists()
 
 
-def test_a_failure_half_way_leaves_no_settings_file(tmp_path: Path) -> None:
-    """openssl fails after the checks: neither `.env` nor its temporary file is left."""
-    fake = tmp_path / "bin"
+def _failing(tmp_path: Path, name: str, body: str) -> Path:
+    """A directory with a stand-in `name` that runs `body`."""
+    fake = tmp_path / f"failing-{name}"
     fake.mkdir()
-    (fake / "openssl").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    (fake / "openssl").chmod(0o755)
-    made = _make(tmp_path, *_test_args(tmp_path), env={"PATH": f"{fake}:/usr/bin:/bin"})
+    (fake / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+    (fake / name).chmod(0o755)
+    return fake
+
+
+def _settings_files(made: Made) -> list[str]:
+    return [path.name for path in made.repo.iterdir() if path.name.startswith(".env")]
+
+
+def test_a_failure_before_writing_leaves_no_settings_file(tmp_path: Path) -> None:
+    """openssl fails after the checks: neither `.env` nor its temporary file is left."""
+    fake = _failing(tmp_path, "openssl", "exit 1")
+    made = _make(tmp_path, *_test_args(tmp_path), first_on_path=fake)
 
     assert made.returncode == 4, made.output
-    assert not [path.name for path in made.repo.iterdir() if path.name.startswith(".env")]
+    assert _settings_files(made) == []
+
+
+# The stand-in `ln` gets `-T -- <temporary file> .env`: it notes how much of the file was
+# written by then, then fails or has the script stopped.
+_LN_SIZE = 'wc -c <"$3" >"$FAKE_LN_LOG"'
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (f"{_LN_SIZE}; exit 1", 4),
+        (f"{_LN_SIZE}; kill -TERM $PPID; sleep 0.2; exit 1", 143),
+    ],
+    ids=["link-fails", "terminated"],
+)
+def test_a_run_stopped_after_the_file_is_written_leaves_no_settings_file(
+    tmp_path: Path, body: str, code: int
+) -> None:
+    """Stopped when the whole file is written but not yet in place (a failing `ln`, or
+    SIGTERM): neither `.env` nor its temporary file is left. A script that wrote .env
+    directly would leave a whole .env here."""
+    fake = _failing(tmp_path, "ln", body)
+    log = tmp_path / "ln-size"
+    made = _make(tmp_path, *_test_args(tmp_path), first_on_path=fake, env={"FAKE_LN_LOG": str(log)})
+
+    assert made.returncode == code, made.output
+    assert _settings_files(made) == []
+    assert log.exists(), "the file was never put in place through ln"
+    assert int(log.read_text(encoding="utf-8")) > 1000, "the file was written by then"
+
+
+# --- Test mode's Compose checks -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("version", ["2.24.3", "v2.20.2", "1.29.2", "2.24.3-desktop.1", "junk"])
+def test_test_mode_refuses_a_compose_that_cannot_override_the_ports(
+    tmp_path: Path, version: str
+) -> None:
+    """`ports: !override` (deploy/compose.loopback.yaml) needs Compose 2.24.4 or later."""
+    made = _make(tmp_path, *_test_args(tmp_path), env={"FAKE_COMPOSE_VERSION": version})
+
+    assert made.returncode == 4, made.output
+    assert version in made.output and "2.24.4" in made.output
+    assert _settings_files(made) == []
+
+
+@pytest.mark.parametrize("version", ["2.24.4", "v2.40.3", "2.40.3-desktop.1", "5.7.1", "10.0.0"])
+def test_test_mode_takes_a_compose_that_can(tmp_path: Path, version: str) -> None:
+    made = _make(tmp_path, *_test_args(tmp_path), env={"FAKE_COMPOSE_VERSION": version})
+
+    assert made.returncode == 0, made.output
+
+
+def test_test_mode_without_docker_compose_is_refused(tmp_path: Path) -> None:
+    fake = _failing(tmp_path, "docker", "exit 1")
+    made = _make(tmp_path, *_test_args(tmp_path), first_on_path=fake)
+
+    assert made.returncode == 4, made.output
+    assert "docker compose" in made.output
+    assert _settings_files(made) == []
+
+
+def test_test_mode_checks_the_written_file_before_it_is_in_place(tmp_path: Path) -> None:
+    made = _make(tmp_path, *_test_args(tmp_path))
+
+    assert made.returncode == 0, made.output
+    configs = [call for call in _docker_calls(tmp_path) if " config " in call]
+    assert len(configs) == 1, _docker_calls(tmp_path)
+    assert f"--project-directory {made.repo.resolve()}" in configs[0]
+    assert re.search(r"--env-file \S*/\.env\.new\.\S+ ", configs[0]), configs[0]
+    assert configs[0].endswith("env-file-exists=yes")
+
+
+@pytest.mark.parametrize(
+    ("ports", "named"),
+    [
+        ("public", "0.0.0.0"),
+        ("every", "every address"),
+        ("none", "no published port"),
+        ("fail", "a compose error"),
+    ],
+)
+def test_test_mode_refuses_a_file_that_would_publish_beyond_the_loopback(
+    tmp_path: Path, ports: str, named: str
+) -> None:
+    made = _make(tmp_path, *_test_args(tmp_path), env={"FAKE_PORTS": ports})
+
+    assert made.returncode == 4, made.output
+    assert named in made.output
+    assert _settings_files(made) == []
+    assert TOKEN not in made.output
+
+
+@pytest.mark.parametrize("name", ["COMPOSE_FILE", "COMPOSE_ENV_FILES"])
+def test_test_mode_refuses_a_compose_setting_that_would_replace_the_files_line(
+    tmp_path: Path, name: str
+) -> None:
+    made = _make(tmp_path, *_test_args(tmp_path), env={name: "compose.yaml"})
+
+    assert made.returncode == 2, made.output
+    assert name in made.output
+    assert _settings_files(made) == []
+
+
+def test_prod_mode_needs_no_docker(tmp_path: Path) -> None:
+    fake = _failing(tmp_path, "docker", "exit 1")
+    made = _make(tmp_path, *_prod_args(_prod_files(tmp_path / "files")), first_on_path=fake)
+
+    assert made.returncode == 0, made.output
+
+
+# --- The token file -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o644])
+def test_a_token_file_others_can_read_is_warned_about(tmp_path: Path, mode: int) -> None:
+    args = _test_args(tmp_path)
+    Path(args[args.index("--hf-token-file") + 1]).chmod(mode)
+    made = _make(tmp_path, *args)
+
+    assert made.returncode == 0, made.output
+    assert "warning" in made.output and "--hf-token-file" in made.output
+    assert TOKEN not in made.output
+
+
+def test_a_token_file_of_the_owner_only_is_not_warned_about(tmp_path: Path) -> None:
+    made = _make(tmp_path, *_test_args(tmp_path))
+
+    assert made.returncode == 0, made.output
+    assert "warning" not in made.output
 
 
 # --- On a terminal ------------------------------------------------------------------------
@@ -485,7 +718,7 @@ def _on_a_terminal(
         stdout=follower,
         stderr=follower,
         cwd=cwd,
-        env=clean_environment(),
+        env=_environment(cwd),
     )
     os.close(follower)
     output = b""
@@ -598,8 +831,12 @@ def _published(model: dict[str, Any]) -> set[tuple[str, str | None, int]]:
 
 
 def test_the_test_install_publishes_on_the_loopback_only(tmp_path: Path) -> None:
+    """With the real docker CLI: the script's own checks pass, and so does the operator's."""
+    _require_compose_cli()
     made = _make(
-        tmp_path, *_test_args(tmp_path, "--set", "OPENIT_VLLM_GPU_MEMORY_UTILIZATION=0.225")
+        tmp_path,
+        *_test_args(tmp_path, "--set", "OPENIT_VLLM_GPU_MEMORY_UTILIZATION=0.225"),
+        real_docker=True,
     )
     assert made.returncode == 0, made.output
 
@@ -612,6 +849,20 @@ def test_the_test_install_publishes_on_the_loopback_only(tmp_path: Path) -> None
     }
     assert "0.225" in model["services"]["vllm-a"]["command"]
     assert model["services"]["models-fetch"]["environment"]["OPENIT_HF_TOKEN"] == TOKEN
+
+
+def test_a_token_with_special_characters_reaches_models_fetch_unchanged(tmp_path: Path) -> None:
+    _require_compose_cli()
+    token = "hf_a$b\"c\\d#e'f${X}"
+    args = _test_args(tmp_path)
+    args[args.index("--hf-token-file") + 1] = str(_token_file(tmp_path / "special", token))
+    made = _make(tmp_path, *args, real_docker=True)
+    assert made.returncode == 0, made.output
+    assert made.values()["OPENIT_HF_TOKEN"] == token
+
+    # compose config writes a "$" as "$$", so that its output reads back the same.
+    environment = _config(made)["services"]["models-fetch"]["environment"]
+    assert environment["OPENIT_HF_TOKEN"].replace("$$", "$") == token
 
 
 def test_the_prod_install_publishes_as_compose_yaml_says(tmp_path: Path) -> None:
@@ -655,6 +906,7 @@ def test_a_test_mode_settings_file_brings_the_bundle_up(tmp_path: Path) -> None:
         tmp_path,
         "test", "--address-limits", "off", "--backup-dir", str(backups),
         "--models-dir", str(models), "--set", f"OPENIT_EDGE_SUBNET_PREFIX={prefix}",
+        real_docker=True,
     )  # fmt: skip
     assert made.returncode == 0, made.output
     values = made.values()
