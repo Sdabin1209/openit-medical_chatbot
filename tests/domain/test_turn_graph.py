@@ -690,6 +690,33 @@ async def test_a_child_item_turned_off_by_the_new_answer_keeps_its_values_hidden
 
 
 @pytest.mark.asyncio
+async def test_a_child_item_turned_on_by_the_new_answer_is_asked_next() -> None:
+    """Q4 was "아니요", so Q4_1 was off and never asked; answering Q4 again with "예" turns
+    Q4_1 on, and the data's order asks it before going back to Q7_2."""
+    start = make_session(
+        MINI,
+        "Q7_2",
+        {SMOKES: False},
+        closed=frozenset({"Q4", "Q7_1"}),
+        blank_reasons={"Q7_1[soju].amount": "UNCERTAIN"},
+    )
+    assert enablement(MINI.item("Q4_1"), MINI, start.saved) is Enablement.NOT_APPLICABLE
+    revisited, _, _, _ = await _revisit(start, "Q4")
+    answer = a_output(Action.NEXT, a_value(SMOKES, True))
+    result, _, counselor, _ = await _turn(revisited.state, ((answer, RAW),), (["네"],))
+
+    assert result.failure is None
+    assert result.state.saved[SMOKES] is True
+    assert result.state.current_item == "Q4_1"
+    assert "Q4_1" not in result.state.closed
+    assert counselor.calls[0]["next"] == {
+        "question_id": "Q4_1",
+        "text": BOOK.question("Q4_1"),
+        "type": "NEXT",
+    }
+
+
+@pytest.mark.asyncio
 async def test_re_asks_after_a_revisit_count_from_the_start() -> None:
     """The other item's re-ask count is dropped (spec item 2): the revisited item's first
     REASK counts 1, and only its third skips it (Q21)."""
