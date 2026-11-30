@@ -10,6 +10,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { LogoutUnconfirmedPage } from "./pages/LogoutUnconfirmedPage";
 import { NotApprovedPage } from "./pages/NotApprovedPage";
 import { ReplacedPage } from "./pages/ReplacedPage";
+import { SignedOutFrame } from "./pages/SignedOutFrame";
 import { PageTitle } from "./PageTitle";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 import { useSessionExpiry, type Lifetime } from "./sessionExpiry";
@@ -157,7 +158,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   switch (state.kind) {
     case "loading":
-      return <p role="status">불러오는 중입니다.</p>;
+      return (
+        <SignedOutFrame>
+          <p role="status">불러오는 중입니다.</p>
+        </SignedOutFrame>
+      );
     case "login":
       return <LoginPage next={next} />;
     case "not-approved":
@@ -168,17 +173,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
       );
     case "login-service-down":
       return (
-        <>
+        <SignedOutFrame>
           <PageTitle name="로그인 서비스 연결 안 됨" />
           <p role="alert">로그인 서비스에 연결할 수 없습니다. 잠시 뒤에 다시 시도해 주세요.</p>
-        </>
+        </SignedOutFrame>
       );
     case "failed":
       return (
-        <>
+        <SignedOutFrame>
           <PageTitle name="화면을 불러오지 못함" />
           <p role="alert">화면을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>
-        </>
+        </SignedOutFrame>
       );
     case "expired":
       return <ExpiredPage next={next} />;

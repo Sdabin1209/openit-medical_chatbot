@@ -85,6 +85,7 @@ const LINE_SELECTORS = [
   ".confirm",
   ".progress-bar",
   ".progress-bar::-webkit-progress-bar",
+  ".signed-out-card",
 ];
 
 describe("colour tokens", () => {

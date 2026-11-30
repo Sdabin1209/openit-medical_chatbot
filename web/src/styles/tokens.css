@@ -112,12 +112,17 @@
   --line-height-start-title: 1.25;
   --line-height-start-text: 1.7;
 
+  /* The numbered circle of each step on the welcome page. */
+  --step-number-size: 2rem;
+
   /* Buttons and cards (mockup 8px), text boxes (10px), bubbles and dialogs (14px), the start
      screen's large button (mockup .bigb 14px). */
   --radius: 0.5rem;
   --radius-field: 0.625rem;
   --radius-bubble: 0.875rem;
   --radius-button-large: 0.875rem;
+  /* The card of the screens outside the login: as round as the large button on it. */
+  --radius-card: var(--radius-button-large);
 
   --target-size: 2.75rem;
   /* WCAG 2.5.8 (AA): 24px. Only where 44px would grow a row, as the logo links on a phone. */

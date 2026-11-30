@@ -2,6 +2,7 @@ import { useState } from "react";
 import { endLogin, isStaleToken } from "../logout";
 import { replaceLocation } from "../navigate";
 import { PageTitle } from "../PageTitle";
+import { SignedOutFrame } from "./SignedOutFrame";
 
 interface Props {
   /** The token of the login to end, or null when it could not be read. */
@@ -31,7 +32,7 @@ export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
   }
 
   return (
-    <main className="page page--narrow">
+    <SignedOutFrame>
       <PageTitle name="로그아웃을 확인하지 못함" />
       <h1>로그아웃을 확인하지 못했습니다</h1>
       <p role="alert">
@@ -63,6 +64,6 @@ export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
           로그아웃하는 중입니다.
         </span>
       )}
-    </main>
+    </SignedOutFrame>
   );
 }
