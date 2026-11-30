@@ -12,6 +12,17 @@
 - React Router 프레임워크 모드(SPA 모드), Next.js 정적 내보내기: 인라인 스크립트를 만들어 `script-src 'self'`에서 깨진다(실측, `docs/research/react-tooling.md`).
 - MUI: `<style>`을 주입한다.
 
+## 화면 파일을 누가 주나: 앱(FastAPI), 프록시(nginx)가 아니라
+
+(2026-12-01에 덧붙임. 처음 정할 때는 묶음에 프록시가 없었다.)
+
+- **앱이 준다(채택):** 다단계 빌드가 `web/dist`를 앱 이미지에 넣고, 앱이 `OPENIT_WEB_DIR`에서 준다.
+  - 화면과 API는 짝으로 바뀐다. 예를 들어 진행 막대는 응답의 `progress`와 그것을 그리는 화면이 함께 들어왔다. 그 짝이 한 이미지, 곧 한 커밋에서 오므로 배포와 되돌리기가 한 번에 된다.
+  - 프록시는 공식 nginx 이미지를 그대로 쓴다.
+  - 시험과 개발에서 앱 하나만 띄워도 화면이 나온다.
+- **nginx가 준다(버림):** 업계에서 흔한 방식이고 파일 전달은 더 빠르다. 그러나 우리 파일을 넣은 nginx 이미지를 따로 만들거나 컨테이너끼리 나누는 폴더를 둬야 하고, 화면과 API를 두 곳에 나눠 배포하게 된다. 같은 명령으로 함께 빌드하면 판은 맞출 수 있지만 챙길 것이 하나 는다.
+- **대가:** 파이썬이 파일을 준다. 한 기관 규모와 해시가 붙은 파일 이름(브라우저가 오래 저장)에서는 차이가 없다. 필요해지면 구조를 바꾸지 않고 프록시에 `/assets` 캐시를 더한다.
+
 ## React Aria의 `<template>` 예외
 
 React Aria Components(탭)는 누를 수 있는 요소의 규칙 하나를 `<style id="react-aria-pressable-style">`로 문서에 넣는다. CSP `style-src 'self'`가 이것을 거절한다. 라이브러리는 그 ID의 요소가 이미 있으면 넣지 않으므로, `web/index.html`에 빈 `<template id="react-aria-pressable-style">`을 두고 그 규칙(`touch-action`)은 `web/src/styles/base.css`에 적는다.
