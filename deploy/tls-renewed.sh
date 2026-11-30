@@ -125,9 +125,12 @@ if [[ -z $running ]]; then
     echo "tls-renewed.sh: the proxy is not running; it reads the new certificate when it starts (docker compose up -d), or run: cd $ROOT && $RELOAD"
     exit 0
 fi
-if $RELOAD >/dev/null; then
+# nginx writes a notice to stderr on every reload, and certbot logs any stderr of a hook as a
+# warning: its output is shown only when the reload fails, where it names the reason.
+if reload_output=$($RELOAD 2>&1); then
     echo "tls-renewed.sh: nginx reloaded"
 else
+    [[ -z $reload_output ]] || echo "$reload_output" >&2
     echo "tls-renewed.sh: nginx did not reload; run: cd $ROOT && $RELOAD" >&2
     rerun_line >&2
     exit 4

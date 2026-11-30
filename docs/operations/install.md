@@ -119,7 +119,7 @@ sudo chmod a+rx /srv/openit/tls-acme
 sudo certbot renew
 ```
 
-**시험한 것.** Let's Encrypt의 시험 서버(Pebble)와 certbot 컨테이너로 처음부터 끝까지 돌렸다(`tests/deploy/test_tls_issuance.py`). 임시 인증서로 뜬 프록시의 80번을 지나 두 이름의 인증서가 발급되고, hook이 두 파일을 바꿔 넣고 프록시를 다시 읽게 하면 443과 8443이 새 인증서를 내주며, 강제 갱신이 인증서를 다시 바꾸는 동안 프록시 컨테이너는 그대로다. 그 시험에서 certbot은 이 서버의 root가 아니라 컨테이너에서 시험 사용자로 돌았고, hook은 certbot이 넘겨준 값으로 시험이 불렀다(certbot 이미지에 bash와 docker가 없다). 실제 Let's Encrypt, 서버의 예약 실행, Docker Desktop에서 손으로 하는 갱신, DNS-01은 시험하지 않았다.
+**시험한 것.** Let's Encrypt의 시험 서버(Pebble)와 certbot 컨테이너로 처음부터 끝까지 돌렸다(`tests/deploy/test_tls_issuance.py`). 임시 인증서로 뜬 프록시의 80번을 지나 두 이름의 인증서가 발급되고, hook이 두 파일을 바꿔 넣고 프록시를 다시 읽게 하면 443과 8443이 새 인증서를 내주며, 강제 갱신이 인증서를 다시 바꾸는 동안 프록시 컨테이너는 그대로다. 그 시험에서 certbot은 이 서버의 root가 아니라 컨테이너에서 시험 사용자로 돌았고, hook은 certbot이 넘겨준 값으로 시험이 불렀다(certbot 이미지에 bash와 docker가 없다). 운영 모드 시험(2026-12-01)에서는 실제 도메인 두 개로 이 절의 세 단계를 그대로 했다. 실제 Let's Encrypt 발급, `certbot renew --dry-run`, root로 도는 certbot이 강제 갱신에서 hook을 스스로 불러 프록시를 다시 만들지 않고 새 인증서로 바꾸는 것까지 확인했다(ADR 0019). systemd 타이머가 스스로 돈 갱신, Docker Desktop에서 손으로 하는 갱신, DNS-01은 시험하지 않았다.
 
 `docker compose` 명령은 모두 저장소 루트(`compose.yaml`과 `.env`가 있는 곳)에서 실행한다. 다른 곳에서 실행하면 compose가 다른 프로젝트로 보거나 설정을 찾지 못한다.
 

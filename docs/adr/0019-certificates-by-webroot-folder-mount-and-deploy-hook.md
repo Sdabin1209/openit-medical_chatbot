@@ -43,7 +43,9 @@ certbot은 웹루트와 hook을 갱신 설정에 적어 두므로 이후 갱신�
 
 - 프록시(컨테이너): 확인 파일이 두 이름의 80번에서 오고, 폴더 밖 경로, 인코딩한 `..`, 기호 링크, 폴더 목록, GET과 HEAD 밖의 요청은 거절되며, 로그에 남지 않는다. 폴더의 두 파일을 바꾸고 다시 읽게 하면 같은 컨테이너의 443이 새 인증서를 내준다(`tests/deploy/test_proxy.py`).
 - 처음부터 끝까지(`tests/deploy/test_tls_issuance.py`): Let's Encrypt의 시험 서버 Pebble이 두 이름을 프록시의 주소로 보고 80번에서 확인한다. 임시 인증서로 뜬 묶음에서 certbot(공식 이미지, digest로 고정)이 `--webroot`로 두 이름의 인증서를 받고, hook이 두 파일을 바꿔 넣고 다시 읽게 한다. 그러면 443과 8443이 Pebble의 루트로 이어지는 새 인증서를 내준다. `certbot renew --force-renewal`이 저장된 웹루트로 80번을 다시 지나 인증서를 바꾸는 동안 프록시 컨테이너의 id와 시작 시각은 그대로다. certbot 이미지에는 bash와 docker가 없어서, 그 안의 deploy hook은 certbot이 넘겨준 `RENEWED_LINEAGE`를 적기만 한다. 시험은 그 값으로 이 컴퓨터에서 `deploy/tls-renewed.sh`를 다른 폴더에서 부른다. certbot은 root가 아니라 시험 사용자로 돈다.
-- 시험하지 않은 것: 실제 Let's Encrypt, 서버의 certbot이 root로 예약 실행에서 hook을 스스로 부르는 것, `certbot renew --dry-run`, Docker Desktop의 손 갱신, DNS-01, 중계 서버(설치 문서 2.3절)를 지나는 확인.
+- 운영 모드 시험(2026-12-01, GPU 서버, 실제 도메인 두 개, 바깥에서 80·443이 바로 닿는 구성): `deploy/new-env.sh prod`의 임시 인증서와 안내 줄 그대로, 서버에 snap으로 설치한 certbot이 실제 Let's Encrypt에서 두 이름의 인증서를 받았다(먼저 `--dry-run`). `certbot renew --dry-run`이 성공했다. root로 도는 certbot이 강제 갱신(`--force-renewal --cert-name`, 무작위 대기 뒤)에서 hook을 스스로 불렀고, 새 인증서가 들어가 바깥에서 받는 인증서가 바뀌는 동안 프록시 컨테이너의 시작 시각은 그대로였다.
+  - 그 시험에서 찾아 고친 결함 둘: `new-env.sh`가 쓰는 큰따옴표 값을 hook이 경로로 읽지 못해 첫 발급의 설치를 거절했다(hook이 그 꼴을 읽도록 고침, 시험 `test_reads_the_value_as_new_env_writes_it`). 다시 읽을 때 nginx가 stderr에 쓰는 알림을 certbot이 매 갱신 경고("ran with error output")로 남겼다(hook이 성공한 다시 읽기의 출력을 감추고, 실패할 때만 이유로 보임).
+- 시험하지 않은 것: systemd 타이머가 스스로 돈 예약 갱신(같은 `certbot renew`이고, 강제 갱신으로 같은 길을 확인했다), Docker Desktop의 손 갱신, DNS-01, 중계 서버(설치 문서 2.3절)를 지나는 확인.
 
 ## 기록
 

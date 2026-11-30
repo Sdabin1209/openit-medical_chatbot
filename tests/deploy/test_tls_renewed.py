@@ -31,6 +31,7 @@ if [[ "$1 $2" == "compose ps" ]]; then
     [[ ${FAKE_DOCKER_RUNNING:-yes} == yes ]] && echo "abc123"
     exit 0
 fi
+[[ -z ${FAKE_DOCKER_EXEC_STDERR:-} ]] || echo "$FAKE_DOCKER_EXEC_STDERR" >&2
 exit "${FAKE_DOCKER_EXEC_STATUS:-0}"
 """
 
@@ -137,6 +138,21 @@ def test_failed_reload_exits_non_zero_after_swapping(setup: Setup) -> None:
     assert result.returncode != 0
     assert (setup.tls / "tls.crt").read_text() == CERT
     assert "nginx -s reload" in result.stdout + result.stderr
+
+
+def test_a_good_reload_says_nothing_on_stderr(setup: Setup) -> None:
+    # nginx writes "[notice] … signal process started" to stderr on every reload; certbot logs
+    # any stderr of a hook as a WARNING ("ran with error output"), as on 2026-12-01.
+    result = setup.run(FAKE_DOCKER_EXEC_STDERR="2026/12/01 [notice] 1#1: signal process started")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert "nginx reloaded" in result.stdout
+
+
+def test_a_failed_reload_shows_nginx_reason(setup: Setup) -> None:
+    result = setup.run(FAKE_DOCKER_EXEC_STATUS="1", FAKE_DOCKER_EXEC_STDERR="key values mismatch")
+    assert result.returncode == 4
+    assert "key values mismatch" in result.stderr
 
 
 @pytest.mark.parametrize(
