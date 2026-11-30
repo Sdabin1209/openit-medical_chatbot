@@ -21,9 +21,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
 from playwright.async_api import Page, Response, async_playwright, expect
 
-from tests.deploy.compose_support import AUTH_DOMAIN, DOMAIN, Bundle, bundle
+from tests.deploy.compose_support import AUTH_DOMAIN, DOMAIN, Bundle, _certificate, bundle
 from tests.deploy.proxy_support import (
     ACCOUNT_CONSOLE,
     ADMIN_CONSOLE,
@@ -389,6 +391,176 @@ def test_http_refuses_everything_else(proxy: Proxy, method: str, host: str, path
 
     assert answer.status == 403 and answer.from_proxy
     assert not answer.all("Location")
+
+
+# --- The ACME challenge on port 80 (design 2026-12-01-tls-renewal) ---------------------
+
+_CHALLENGE: Final = "/.well-known/acme-challenge/"
+_TOKEN_NAME: Final = "token-abc_123"
+
+
+@pytest.fixture(scope="module")
+def challenge(running: Bundle) -> Iterator[Path]:
+    """The folder certbot's --webroot writes in, with a challenge file and symbolic links
+    to a file every user of the proxy's container may read, outside the folder (an
+    absolute one and a relative one). Removed again afterwards."""
+    webroot = Path(running.values["OPENIT_ACME_WEBROOT"])
+    folder = webroot / ".well-known" / "acme-challenge"
+    folder.mkdir(parents=True)
+    for made in (folder.parent, folder):
+        made.chmod(0o755)
+    token = folder / _TOKEN_NAME
+    token.write_bytes(f"{_TOKEN_NAME}.{uuid4().hex}".encode())
+    token.chmod(0o644)
+    (folder / "absolute").symlink_to("/etc/passwd")
+    (folder / "relative").symlink_to("../../../../../../etc/passwd")
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder.parent)
+
+
+@pytest.mark.parametrize("host", [DOMAIN, AUTH_DOMAIN])
+def test_a_challenge_file_comes_back_on_port_80(proxy: Proxy, challenge: Path, host: str) -> None:
+    path = f"{_CHALLENGE}{_TOKEN_NAME}"
+
+    answer = proxy.raw("GET", host, path, port=80)
+
+    assert answer.status == 200, answer.body
+    assert answer.body == (challenge / _TOKEN_NAME).read_bytes()
+    assert answer.all("Content-Type") == ["text/plain"]
+    assert not answer.all("Location")
+    _assert_security_headers(answer, hsts=False)
+    assert answer.all("Content-Security-Policy") == [_OWN_POLICY]
+    head = proxy.raw("HEAD", host, path, port=80)
+    assert (head.status, head.body) == (200, b"")
+
+
+def test_a_challenge_file_is_no_answer_for_a_host_of_no_server(
+    proxy: Proxy, challenge: Path
+) -> None:
+    with pytest.raises(ConnectionError):
+        proxy.raw("GET", "other.test", f"{_CHALLENGE}{_TOKEN_NAME}", port=80)
+
+
+@pytest.mark.parametrize("host", [DOMAIN, AUTH_DOMAIN])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", f"{_CHALLENGE}../../etc/passwd"),
+        ("GET", f"{_CHALLENGE}../../../etc/passwd"),
+        ("GET", f"{_CHALLENGE}..%2f..%2fetc%2fpasswd"),
+        ("GET", f"{_CHALLENGE}%2e%2e%2f%2e%2e%2fetc%2fpasswd"),
+        ("GET", f"{_CHALLENGE}%2e%2e%2f%2e%2e%2f%2e%2e%2fetc%2fpasswd"),
+        ("GET", f"{_CHALLENGE}%2e%2e/%2e%2e/etc/nginx/certs/tls.crt"),
+        ("GET", f"{_CHALLENGE}absolute"),
+        ("GET", f"{_CHALLENGE}relative"),
+        ("GET", _CHALLENGE),
+        ("GET", _CHALLENGE.rstrip("/")),
+        ("GET", "/.well-known/"),
+        ("GET", f"{_CHALLENGE}{_TOKEN_NAME}/"),
+        ("GET", f"{_CHALLENGE}{_TOKEN_NAME}.txt"),
+        ("GET", f"{_CHALLENGE}missing"),
+        ("POST", f"{_CHALLENGE}{_TOKEN_NAME}"),
+        ("PUT", f"{_CHALLENGE}{_TOKEN_NAME}"),
+        ("DELETE", f"{_CHALLENGE}{_TOKEN_NAME}"),
+        ("OPTIONS", f"{_CHALLENGE}{_TOKEN_NAME}"),
+    ],
+)
+def test_nothing_else_comes_from_the_challenge_folder(
+    proxy: Proxy, challenge: Path, host: str, method: str, path: str
+) -> None:
+    """No path out of the folder (`..`, encoded or not, a symbolic link), no listing of
+    it, no other method: nginx refuses by itself."""
+    answer = proxy.raw(method, host, path, port=80)
+
+    assert answer.status in (400, 403, 404) and answer.from_proxy, (answer.status, answer.body)
+    assert b"root:" not in answer.body and b"CERTIFICATE" not in answer.body
+    assert _TOKEN_NAME.encode() not in answer.body
+    assert not answer.all("Location")
+
+
+def test_the_challenge_leaves_nothing_in_the_log(
+    running: Bundle, proxy: Proxy, challenge: Path
+) -> None:
+    """Requirements §9: a refused link or a missing file would be an error line naming the
+    client's address and the request."""
+    marker = f"openit-marker-{uuid4().hex}"
+    for name in ("absolute", "relative", marker, _TOKEN_NAME):
+        proxy.raw("GET", DOMAIN, f"{_CHALLENGE}{name}", port=80)
+
+    logs = running.logs(["proxy"], tail=2000)
+
+    assert marker not in logs and "acme-challenge" not in logs, logs[-3000:]
+
+
+# --- A new certificate, by a reload ----------------------------------------------------
+
+
+def _served(proxy: Proxy, host: str, port: int = 443) -> bytes:
+    """The certificate the proxy presents for `host` on `port`, DER."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with (
+        socket.create_connection(("127.0.0.1", proxy.ports[port]), timeout=10) as plain,
+        context.wrap_socket(plain, server_hostname=host) as secured,
+    ):
+        served = secured.getpeercert(binary_form=True)
+    assert served is not None
+    return served
+
+
+def _der(certificate: bytes) -> bytes:
+    return x509.load_pem_x509_certificate(certificate).public_bytes(Encoding.DER)
+
+
+def _put(folder: Path, files: dict[str, bytes]) -> None:
+    """As a renewal does: each file written beside the old one, then renamed over it."""
+    for name, data in files.items():
+        beside = folder / f".{name}.new"
+        beside.write_bytes(data)
+        beside.chmod(0o600 if name == "tls.key" else 0o644)
+        beside.replace(folder / name)
+
+
+def _reload_until_served(running: Bundle, proxy: Proxy, certificate: bytes) -> None:
+    """`nginx -s reload` in the running container; then new connections, until they get
+    `certificate` (the old workers finish theirs first)."""
+    running.exec("proxy", "nginx", "-s", "reload")
+    deadline = time.monotonic() + 30
+    while _served(proxy, DOMAIN) != certificate:
+        assert time.monotonic() < deadline, running.logs(["proxy"])
+        time.sleep(0.2)
+
+
+def test_a_certificate_replaced_in_the_folder_is_served_after_a_reload(
+    running: Bundle, proxy: Proxy, tmp_path: Path
+) -> None:
+    """Design 2026-12-01-tls-renewal, goal 2: the files of the mounted folder replaced and
+    nginx told to reload; the same container presents the new certificate on every
+    listener. Put back the same way afterwards."""
+    folder = Path(running.values["OPENIT_TLS_DIR"])
+    first = {name: (folder / name).read_bytes() for name in ("tls.crt", "tls.key")}
+    before = running.containers()["proxy"]
+    assert _served(proxy, DOMAIN) == _der(first["tls.crt"])
+    _certificate(tmp_path)
+    second = {name: (tmp_path / name).read_bytes() for name in ("tls.crt", "tls.key")}
+    assert _der(second["tls.crt"]) != _der(first["tls.crt"])
+
+    try:
+        _put(folder, second)
+        _reload_until_served(running, proxy, _der(second["tls.crt"]))
+
+        for host, port in ((DOMAIN, 443), (AUTH_DOMAIN, 443), (AUTH_DOMAIN, 8443)):
+            assert _served(proxy, host, port) == _der(second["tls.crt"]), (host, port)
+        after = running.containers()["proxy"]
+        assert after["Id"] == before["Id"]
+        assert after["State"]["StartedAt"] == before["State"]["StartedAt"]
+        assert after["State"]["Running"] is True
+    finally:
+        _put(folder, first)
+        _reload_until_served(running, proxy, _der(first["tls.crt"]))
 
 
 # --- Methods and bodies -----------------------------------------------------------------

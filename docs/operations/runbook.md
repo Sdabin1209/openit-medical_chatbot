@@ -205,7 +205,7 @@ exit
 
 서버 밖에 둔 회차로 되살릴 때, 같은 서버든 새 서버든 이 순서로 한다. 이 절차는 시험하지 않았다. 시험은 백업 서비스가 그 자리에서 만든 회차만 썼다.
 
-1. 새 서버라면 설치 문서대로 설치하되, 설치 문서 4절의 `.env`를 새로 만들지 않고 서버 밖에 둔 옛 `.env`를 쓴다(`install -m 600 <옛 .env> .env`). `OPENIT_KEYCLOAK_CONFIG_SECRET`은 되살릴 회차의 것과 같아야 한다(4절). 이 서버의 경로(`OPENIT_BACKUP_DIR`, `OPENIT_TLS_CERT_FILE`, `OPENIT_TLS_KEY_FILE`, `OPENIT_PASSWORD_LIST`, `OPENIT_MODELS_DIR`)만 이 서버에 맞게 고친다. 첫 관리자(설치 문서 6절)는 만들지 않는다. 회차에 관리자가 들어 있다.
+1. 새 서버라면 설치 문서대로 설치하되, 설치 문서 4절의 `.env`를 새로 만들지 않고 서버 밖에 둔 옛 `.env`를 쓴다(`install -m 600 <옛 .env> .env`). `OPENIT_KEYCLOAK_CONFIG_SECRET`은 되살릴 회차의 것과 같아야 한다(4절). 이 서버의 경로(`OPENIT_BACKUP_DIR`, `OPENIT_TLS_DIR`, `OPENIT_ACME_WEBROOT`, `OPENIT_PASSWORD_LIST`, `OPENIT_MODELS_DIR`)만 이 서버에 맞게 고친다. 첫 관리자(설치 문서 6절)는 만들지 않는다. 회차에 관리자가 들어 있다.
 2. 회차를 되돌려 놓기 전에 백업 서비스를 멈춘다. 서비스가 돌고 있으면 다음 회차(정해진 회차나 시작 회차)가 성공한 뒤 되돌려 놓은 회차 가운데 14일 넘은 것을 지운다.
 
    ```

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from openit.interfaces.settings import AppSettings
 from tests.deploy.compose_support import (
@@ -79,6 +80,60 @@ def test_the_sample_shows_the_defaults_that_apply() -> None:
 def test_the_sample_says_how_to_recover_a_failed_first_start() -> None:
     sample = ENV_EXAMPLE.read_text(encoding="utf-8")
     assert f"docker volume rm {PROJECT}_postgres-data" in sample
+
+
+# The proxy's two folders (compose.yaml): the certificate and its key, and the files of
+# the ACME HTTP-01 challenge that certbot's --webroot writes (design 2026-12-01-tls-renewal).
+CERTS_TARGET = "/etc/nginx/certs"
+ACME_TARGET = "/srv/acme"
+# The settings the two folders replace; no install takes them any more.
+OLD_TLS_SETTINGS = ("OPENIT_TLS_CERT_FILE", "OPENIT_TLS_KEY_FILE")
+
+
+def _proxy_mounts() -> dict[str, dict[str, Any]]:
+    """The proxy's long-syntax volumes in compose.yaml, by target."""
+    model = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    volumes = model["services"]["proxy"]["volumes"]
+    return {volume["target"]: volume for volume in volumes if isinstance(volume, dict)}
+
+
+@pytest.mark.parametrize(
+    ("target", "setting"), [(CERTS_TARGET, "OPENIT_TLS_DIR"), (ACME_TARGET, "OPENIT_ACME_WEBROOT")]
+)
+def test_the_proxy_mounts_a_folder_of_the_operators_read_only(target: str, setting: str) -> None:
+    """A folder, not its files: a file replaced in it is what nginx reads at the next
+    reload, with no new container. Never made by Docker when missing."""
+    mount = _proxy_mounts()[target]
+
+    assert mount["type"] == "bind"
+    assert re.fullmatch(rf"\$\{{{setting}:\?[^}}]+\}}", mount["source"]), mount["source"]
+    assert mount["read_only"] is True
+    assert mount["bind"] == {"create_host_path": False}
+
+
+def test_the_proxy_mounts_no_single_certificate_file() -> None:
+    assert [target for target in _proxy_mounts() if target.startswith(f"{CERTS_TARGET}/")] == []
+
+
+def _old_tls_settings_in(paths: list[Path]) -> list[str]:
+    return [
+        f"{path.relative_to(ROOT)}: {name}"
+        for path in paths
+        for name in OLD_TLS_SETTINGS
+        if name in path.read_text(encoding="utf-8")
+    ]
+
+
+def test_the_old_certificate_settings_are_named_nowhere() -> None:
+    """Compose, the sample, the scripts, the tools and the documents of the current setup."""
+    paths = [COMPOSE_FILE, *sorted((ROOT / "deploy").rglob("*.sh"))]
+    paths += [ENV_EXAMPLE, *sorted((ROOT / "tools").rglob("*.py"))]
+    paths += [*sorted((ROOT / "docs" / "operations").glob("*.md"))]
+    paths += [ROOT / "docs" / "security" / "asvs-5-l2.md"]
+    paths += [*sorted((ROOT / "tests" / "deploy").glob("*_support.py"))]
+    assert all(path.is_file() for path in paths)
+
+    assert _old_tls_settings_in(paths) == []
 
 
 def test_the_filled_settings_file_cannot_be_committed() -> None:
@@ -310,3 +365,39 @@ def test_the_proxy_keeps_connections_to_the_services_by_its_own_settings(limits:
     for block, settings in _proxied(config):
         assert settings.get("proxy_http_version") == [["1.1"]], block.args
         assert ["Connection", '""'] in settings.get("proxy_set_header", []), block.args
+
+
+def _http_servers(config: list[_Directive]) -> dict[str, list[_Directive]]:
+    """The port-80 servers that have a name, by name: their directives."""
+    servers = {}
+    for directive in config:
+        body = directive.block or []
+        listens = [d.args for d in body if d.name == "listen"]
+        names = [d.args for d in body if d.name == "server_name"]
+        if directive.name == "server" and listens == [["80"]] and names:
+            servers[names[0][0]] = body
+    return servers
+
+
+@pytest.mark.parametrize("limits", ["on", "off"])
+def test_both_names_answer_the_acme_challenge_from_the_mounted_folder_only(limits: str) -> None:
+    """Design 2026-12-01-tls-renewal, goal 3: on port 80 a file under
+    /.well-known/acme-challenge/ comes from the mounted folder, by a name an ACME token can
+    have (base64url), never through a symbolic link; nothing else on port 80 changes."""
+    servers = _http_servers(_proxy_config(limits))
+    assert set(servers) == {"openit.test", "auth.openit.test"}
+
+    for name, body in servers.items():
+        found = [d for d in body if d.name == "location" and "acme-challenge" in " ".join(d.args)]
+        assert len(found) == 1, name
+        location = found[0]
+        assert location.args == ["~", '"^/\\.well-known/acme-challenge/[A-Za-z0-9_-]+$"'], name
+        settings = _settings(location.block or [], {})
+        assert settings.get("root") == [[ACME_TARGET]], name
+        assert settings.get("disable_symlinks") == [["on", "from=$document_root"]], name
+        assert settings.get("default_type") == [["text/plain"]], name
+        assert settings.get("error_log") == [["/var/log/nginx/error.log", "crit"]], name
+        assert "autoindex" not in settings and "alias" not in settings, name
+        assert [d for d in location.block or [] if d.block is not None] == [], name
+        # GET and HEAD only, as for the rest of port 80.
+        assert any(d.name == "if" and d.args == ["($openit_http_refuses)"] for d in body), name

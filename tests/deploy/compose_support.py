@@ -1,8 +1,9 @@
 """The bundle under test: `docker compose` over compose.yaml and tests/deploy/compose.test.yaml.
 
 `bundle(directory)` writes a throwaway install into `directory` (a `.env` with random
-secrets, a self-signed certificate for the two test domains, a password list, a weights
-directory without weights and an empty backup directory) under a project name of its own.
+secrets, a folder with a self-signed certificate for the two test domains, an empty ACME
+challenge folder, a password list, a weights directory without weights and an empty
+backup directory) under a project name of its own.
 `up()` starts it; leaving the `with` block (or `down()`) removes its containers, networks,
 volumes and app image, and the backups it wrote. proxy_support.py reaches its proxy.
 `root` names a copy of the repository to run the install from, for a test that changes
@@ -60,8 +61,8 @@ REQUIRED = (
     *SECRET_NAMES,
     "OPENIT_PASSWORD_LIST",
     "OPENIT_ADDRESS_LIMITS",
-    "OPENIT_TLS_CERT_FILE",
-    "OPENIT_TLS_KEY_FILE",
+    "OPENIT_TLS_DIR",
+    "OPENIT_ACME_WEBROOT",
     "OPENIT_BACKUP_DIR",
 )
 
@@ -125,7 +126,13 @@ def _model_folders(directory: Path) -> Path:
 
 
 def _default_values(directory: Path) -> dict[str, str]:
-    cert_file, key_file = _certificate(directory)
+    # The proxy mounts both folders; nginx's workers, another user, read the challenge's.
+    tls = directory / "tls"
+    tls.mkdir(mode=0o755, exist_ok=True)
+    _certificate(tls)
+    acme = directory / "acme"
+    acme.mkdir(exist_ok=True)
+    acme.chmod(0o755)
     # Keycloak runs as a user of its own, so the mounted list must be world-readable.
     password_list = _write(
         directory / "passwords.txt", b"passwordpassword\nqwertyuiopasdfgh\n", 0o644
@@ -141,9 +148,9 @@ def _default_values(directory: Path) -> dict[str, str]:
         "OPENIT_PASSWORD_LIST": str(password_list),
         # Docker Desktop shows every client as one address (ADR 0014).
         "OPENIT_ADDRESS_LIMITS": "off",
-        # The proxy's certificate and key.
-        "OPENIT_TLS_CERT_FILE": str(cert_file),
-        "OPENIT_TLS_KEY_FILE": str(key_file),
+        # The proxy's certificate and key (tls.crt, tls.key), and certbot's --webroot.
+        "OPENIT_TLS_DIR": str(tls),
+        "OPENIT_ACME_WEBROOT": str(acme),
         # Weights already on this computer, so models-fetch downloads nothing.
         "OPENIT_MODELS_DIR": str(models),
         "OPENIT_BACKUP_DIR": str(backups),

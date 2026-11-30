@@ -26,19 +26,23 @@
 #                                 VALUE letters, digits, ".", "_", ":" and "-"; repeatable
 #   prod only
 #     --domain NAME --auth-domain NAME           OPENIT_DOMAIN, OPENIT_AUTH_DOMAIN
-#     --tls-cert FILE --tls-key FILE             OPENIT_TLS_CERT_FILE, OPENIT_TLS_KEY_FILE
+#     --tls-dir DIR                              OPENIT_TLS_DIR, an existing absolute folder
+#                                                holding tls.crt (the full chain) and tls.key
+#     --acme-webroot DIR                         OPENIT_ACME_WEBROOT, the existing absolute
+#                                                folder certbot --webroot writes in
 #     --password-list FILE                       OPENIT_PASSWORD_LIST (world-readable)
 #
 # test mode names openit.localhost and auth.openit.localhost (RFC 6761: a browser on the
 # server takes both to 127.0.0.1 with no hosts file), makes a self-signed certificate for
-# both in test-tls/ (git ignores it), uses the repository's test password list, and adds a
-# COMPOSE_FILE line: every docker compose command run in the repository (the update
-# command, deploy/restore.sh, the backup and first-admin commands) then also reads
-# deploy/compose.loopback.yaml, which publishes the proxy on 127.0.0.1 only. Its
-# `ports: !override` needs Docker Compose 2.24.4 or later: test mode refuses an older one,
-# and refuses COMPOSE_FILE or COMPOSE_ENV_FILES set in the shell (either would replace the
-# line). Before the file is put in place, `docker compose config` renders it, and it is
-# refused unless every port published is on 127.0.0.1. Prod mode needs no docker.
+# both in test-tls/ (git ignores it) and the ACME challenge folder test-tls/acme, uses the
+# repository's test password list, and adds a COMPOSE_FILE line: every docker compose
+# command run in the repository (the update command, deploy/restore.sh, the backup and
+# first-admin commands) then also reads deploy/compose.loopback.yaml, which publishes the
+# proxy on 127.0.0.1 only. Its `ports: !override` needs Docker Compose 2.24.4 or later:
+# test mode refuses an older one, and refuses COMPOSE_FILE or COMPOSE_ENV_FILES set in the
+# shell (either would replace the line). Before the file is put in place, `docker compose
+# config` renders it, and it is refused unless every port published is on 127.0.0.1. Prod
+# mode needs no docker.
 #
 # The file is written to a temporary file beside it and linked into place only when it is
 # whole: a run that stops half-way leaves no .env.
@@ -60,7 +64,8 @@ readonly SAMPLE=$ROOT/deploy/openit.env.example
 readonly TARGET=$ROOT/.env
 readonly LOOPBACK=$ROOT/deploy/compose.loopback.yaml
 readonly TEST_PASSWORDS=$ROOT/deploy/keycloak/openit-common-passwords.txt
-readonly TLS_DIR=$ROOT/test-tls
+readonly TEST_TLS_DIR=$ROOT/test-tls
+readonly TEST_ACME_WEBROOT=$TEST_TLS_DIR/acme
 readonly TEST_DOMAIN=openit.localhost TEST_AUTH_DOMAIN=auth.openit.localhost
 readonly SECRETS=(
     OPENIT_POSTGRES_PASSWORD OPENIT_APP_DB_PASSWORD OPENIT_KEYCLOAK_DB_PASSWORD
@@ -69,8 +74,8 @@ readonly SECRETS=(
 )
 # Optional settings that have options of their own.
 readonly OWN_OPTION=" OPENIT_HF_REPO OPENIT_HF_REVISION OPENIT_HF_TOKEN OPENIT_MODELS_DIR "
-readonly VALUE_OPTIONS=" --address-limits --backup-dir --hf-repo --hf-revision --hf-token-file --models-dir --domain --auth-domain --tls-cert --tls-key --password-list "
-readonly PROD_ONLY=" --domain --auth-domain --tls-cert --tls-key --password-list "
+readonly VALUE_OPTIONS=" --address-limits --backup-dir --hf-repo --hf-revision --hf-token-file --models-dir --domain --auth-domain --tls-dir --acme-webroot --password-list "
+readonly PROD_ONLY=" --domain --auth-domain --tls-dir --acme-webroot --password-list "
 readonly DOMAIN_PATTERN='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 readonly REPO_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
 readonly REVISION_PATTERN='^[0-9a-f]{40}$'
@@ -146,6 +151,11 @@ check_path() {
 check_file() {
     check_path "$@"
     [[ -f $3 ]] || refuse "$1 ($2): $3 is not a file"
+}
+
+check_folder() {
+    check_path "$@"
+    [[ -d $3 ]] || refuse "$1 ($2): $3 is not a folder"
 }
 
 # The backup and weights directories go into compose's short volume syntax, split at ":".
@@ -239,12 +249,16 @@ read_prod() {
     [[ $REPLY != "${value[OPENIT_DOMAIN]}" ]] ||
         refuse "OPENIT_AUTH_DOMAIN (--auth-domain) must differ from OPENIT_DOMAIN"
     value[OPENIT_AUTH_DOMAIN]=$REPLY
-    ask --tls-cert "OPENIT_TLS_CERT_FILE, the certificate's full chain for both names (PEM file)"
-    check_file OPENIT_TLS_CERT_FILE --tls-cert "$REPLY"
-    value[OPENIT_TLS_CERT_FILE]=$REPLY
-    ask --tls-key "OPENIT_TLS_KEY_FILE, its key (PEM file)"
-    check_file OPENIT_TLS_KEY_FILE --tls-key "$REPLY"
-    value[OPENIT_TLS_KEY_FILE]=$REPLY
+    local file
+    ask --tls-dir "OPENIT_TLS_DIR, the folder holding tls.crt (the full chain for both names) and tls.key"
+    check_folder OPENIT_TLS_DIR --tls-dir "$REPLY"
+    for file in tls.crt tls.key; do
+        [[ -f $REPLY/$file ]] || refuse "OPENIT_TLS_DIR (--tls-dir): $REPLY holds no $file"
+    done
+    value[OPENIT_TLS_DIR]=$REPLY
+    ask --acme-webroot "OPENIT_ACME_WEBROOT, the folder certbot --webroot writes the ACME challenge in"
+    check_folder OPENIT_ACME_WEBROOT --acme-webroot "$REPLY"
+    value[OPENIT_ACME_WEBROOT]=$REPLY
     ask --password-list "OPENIT_PASSWORD_LIST, the file of refused passwords (docs/operations/install.md 9)"
     check_file OPENIT_PASSWORD_LIST --password-list "$REPLY"
     [[ -r $REPLY && -s $REPLY ]] ||
@@ -315,8 +329,8 @@ read_values() {
         [[ $ROOT != *:* ]] || refuse "the repository's path holds \":\", which COMPOSE_FILE cannot hold"
         value[OPENIT_DOMAIN]=$TEST_DOMAIN
         value[OPENIT_AUTH_DOMAIN]=$TEST_AUTH_DOMAIN
-        value[OPENIT_TLS_CERT_FILE]=$TLS_DIR/tls.crt
-        value[OPENIT_TLS_KEY_FILE]=$TLS_DIR/tls.key
+        value[OPENIT_TLS_DIR]=$TEST_TLS_DIR
+        value[OPENIT_ACME_WEBROOT]=$TEST_ACME_WEBROOT
         [[ -f $TEST_PASSWORDS && -s $TEST_PASSWORDS ]] || failed "$TEST_PASSWORDS is missing"
         (($(stat -L -c '0%a' -- "$TEST_PASSWORDS") & 4)) ||
             refuse "OPENIT_PASSWORD_LIST: every user must be able to read $TEST_PASSWORDS (chmod -R a+rX deploy, docs/operations/install.md 3)"
@@ -389,19 +403,21 @@ fill_sample() {
     done
 }
 
-# A self-signed certificate for both test names, in test-tls/.
+# A self-signed certificate for both test names, in test-tls/, and the ACME challenge
+# folder under it. Both folders 0755 (the script's umask is 077): nginx's workers, another
+# user, read the challenge's.
 make_certificate() {
-    mkdir -p -- "$TLS_DIR"
-    chmod 755 -- "$TLS_DIR"
-    tls_temp=$(mktemp -d "$TLS_DIR/.new.XXXXXX") || failed "cannot write in $TLS_DIR"
+    mkdir -p -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
+    chmod 755 -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
+    tls_temp=$(mktemp -d "$TEST_TLS_DIR/.new.XXXXXX") || failed "cannot write in $TEST_TLS_DIR"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
         -subj "/CN=$TEST_DOMAIN" -addext "subjectAltName=DNS:$TEST_DOMAIN,DNS:$TEST_AUTH_DOMAIN" \
         -keyout "$tls_temp/tls.key" -out "$tls_temp/tls.crt" >/dev/null 2>&1 ||
         failed "openssl could not make the test certificate"
     chmod 600 -- "$tls_temp/tls.key"
     chmod 644 -- "$tls_temp/tls.crt"
-    mv -f -- "$tls_temp/tls.key" "$TLS_DIR/tls.key"
-    mv -f -- "$tls_temp/tls.crt" "$TLS_DIR/tls.crt"
+    mv -f -- "$tls_temp/tls.key" "$TEST_TLS_DIR/tls.key"
+    mv -f -- "$tls_temp/tls.crt" "$TEST_TLS_DIR/tls.crt"
     rmdir -- "$tls_temp"
     tls_temp=
 }
@@ -452,7 +468,7 @@ next_steps() {
     local backups=${value[OPENIT_BACKUP_DIR]}
     echo "Wrote $TARGET (mode 0600) for a $mode install."
     if [[ $mode == test ]]; then
-        echo "Its certificate, $TLS_DIR/tls.crt, is self-signed for $TEST_DOMAIN and $TEST_AUTH_DOMAIN."
+        echo "Its certificate, $TEST_TLS_DIR/tls.crt, is self-signed for $TEST_DOMAIN and $TEST_AUTH_DOMAIN."
     fi
     if [[ -n ${SUDO_USER:-} ]]; then
         echo "It is root's (run with sudo): run docker compose with sudo too."

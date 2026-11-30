@@ -78,7 +78,7 @@ GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9
 
 - 공인 인증 기관이 낸 인증서를 쓴다. 묶음은 공인 인증서인지 확인하지 않는다.
 - 인증서 하나에 두 이름이 모두 들어 있어야 한다. 프록시는 두 이름에 같은 파일을 쓴다.
-- 파일은 PEM이다. `OPENIT_TLS_CERT_FILE`은 중간 인증서까지 든 전체 체인, `OPENIT_TLS_KEY_FILE`은 키다. 키는 그 주인만 읽을 수 있어도 된다(nginx의 root 프로세스가 읽는다).
+- 파일은 PEM이다. 폴더 `OPENIT_TLS_DIR`에 중간 인증서까지 든 전체 체인을 `tls.crt`로, 키를 `tls.key`로 둔다. 키는 그 주인만 읽을 수 있어도 된다(nginx의 root 프로세스가 읽는다). 그 폴더에는 이 두 파일만 둔다. ACME 확인 파일 폴더는 `OPENIT_ACME_WEBROOT`다.
 
 **갱신.** 포트 80은 화면 주소를 https로 넘기는 일만 하고, 나머지는 거절한다. 그래서 ACME의 HTTP-01 확인은 프록시를 지나지 못한다. 다음 가운데 하나를 쓴다.
 
@@ -141,7 +141,7 @@ Docker를 쓸 수 있는 사람(root, `docker` 그룹)은 서버의 root와 같�
 ```
 # 운영: 두 이름, 공인 인증서, 운영 차단 목록(9절)
 deploy/new-env.sh prod --domain openit.example.org --auth-domain auth.openit.example.org \
-  --tls-cert /etc/ssl/openit/fullchain.pem --tls-key /etc/ssl/openit/privkey.pem \
+  --tls-dir /etc/ssl/openit --acme-webroot /var/www/openit-acme \
   --password-list /etc/openit/passwords.txt \
   --address-limits on --backup-dir /srv/openit-backups --models-dir /srv/openit-models
 

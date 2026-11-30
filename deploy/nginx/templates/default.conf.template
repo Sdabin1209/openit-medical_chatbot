@@ -141,12 +141,25 @@ server {
 }
 
 # --- Plain HTTP: a screen is sent to https, everything else is refused (ASVS 4.1.2) -----
+#
+# But for the ACME HTTP-01 challenge (design 2026-12-01-tls-renewal): a file certbot's
+# --webroot wrote in the mounted folder (compose.yaml, OPENIT_ACME_WEBROOT), by a name a
+# token can have (base64url, RFC 8555 8.1). Anything else under the path, the folder
+# itself, or a name that leaves it, goes to `location /`. No symbolic link is followed.
+# Scanners ask for such paths; what they get leaves nothing in the log.
 
 server {
     listen 80;
     server_name ${OPENIT_DOMAIN};
     if ($openit_http_refuses) { return 403; }
 
+    location ~ "^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$" {
+        root /srv/acme;
+        disable_symlinks on from=$document_root;
+        default_type text/plain;
+        # A missing or refused file would be an error line with the client's address.
+        error_log /var/log/nginx/error.log crit;
+    }
     location / { return 403; }
     location = / { return 308 https://${OPENIT_DOMAIN}$request_uri; }
     location = /keys { return 308 https://${OPENIT_DOMAIN}$request_uri; }
@@ -158,6 +171,13 @@ server {
     server_name ${OPENIT_AUTH_DOMAIN};
     if ($openit_http_refuses) { return 403; }
 
+    location ~ "^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$" {
+        root /srv/acme;
+        disable_symlinks on from=$document_root;
+        default_type text/plain;
+        # A missing or refused file would be an error line with the client's address.
+        error_log /var/log/nginx/error.log crit;
+    }
     location / { return 403; }
     location = /realms/openit/account { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }
     location = /realms/openit/account/ { return 308 https://${OPENIT_AUTH_DOMAIN}$request_uri; }

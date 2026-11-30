@@ -107,6 +107,23 @@ def test_compose_refuses_a_missing_install_value(unstarted: Bundle, name: str, h
     assert re.search(rf"required variable {name} is missing a value", result.stderr), result.stderr
 
 
+def test_compose_refuses_the_settings_of_an_install_before_the_certificate_folder(
+    unstarted: Bundle,
+) -> None:
+    """Design 2026-12-01-tls-renewal: the two file settings are not taken any more; a
+    `.env` that has them and not the folder stops, naming the folder's setting."""
+    values = dict(unstarted.values)
+    folder = Path(values.pop("OPENIT_TLS_DIR"))
+    values["OPENIT_TLS_CERT_FILE"] = str(folder / "tls.crt")
+    values["OPENIT_TLS_KEY_FILE"] = str(folder / "tls.key")
+    unstarted.write_env(values)
+
+    result = unstarted.compose("config", "--quiet", override=False, check=False)
+
+    assert result.returncode != 0
+    assert "required variable OPENIT_TLS_DIR is missing a value" in result.stderr, result.stderr
+
+
 def test_only_the_proxy_publishes_and_only_it_leads_outside(unstarted: Bundle) -> None:
     model = _model(unstarted)
     services = model["services"]

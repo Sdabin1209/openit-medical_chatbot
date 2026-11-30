@@ -398,16 +398,20 @@ services:
     volumes:
       - ./deploy/nginx:/etc/nginx/openit:ro
       - ./deploy/nginx/templates:/etc/nginx/templates:ro
-      # Read by nginx's root process, so the key may be readable by its owner only.
+      # The certificate (tls.crt, the full chain) and its key (tls.key), as a folder: a file
+      # replaced in it is what nginx reads at its next reload (`nginx -s reload`), in the
+      # same container. Read by nginx's root process, so the key may be its owner's only.
       - type: bind
-        source: ${OPENIT_TLS_CERT_FILE:?the TLS certificate chain, PEM}
-        target: /etc/nginx/certs/tls.crt
+        source: ${OPENIT_TLS_DIR:?the folder holding tls.crt and tls.key}
+        target: /etc/nginx/certs
         read_only: true
         bind:
           create_host_path: false
+      # certbot's --webroot: the ACME HTTP-01 challenge files it writes under
+      # .well-known/acme-challenge/, served on port 80 (deploy/nginx/templates).
       - type: bind
-        source: ${OPENIT_TLS_KEY_FILE:?the TLS certificate's key, PEM}
-        target: /etc/nginx/certs/tls.key
+        source: ${OPENIT_ACME_WEBROOT:?the folder certbot --webroot writes the ACME challenge in}
+        target: /srv/acme
         read_only: true
         bind:
           create_host_path: false

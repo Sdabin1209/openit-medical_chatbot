@@ -241,25 +241,29 @@ def _test_args(tmp_path: Path, *extra: str) -> list[str]:
 
 @dataclass(frozen=True)
 class ProdFiles:
-    cert: Path
-    key: Path
+    tls: Path  # holding tls.crt and tls.key
+    acme: Path
     passwords: Path
     models: Path
 
 
 def _prod_files(directory: Path) -> ProdFiles:
     directory.mkdir(parents=True, exist_ok=True)
-    cert, key = _certificate(directory)
+    tls = directory / "tls"
+    tls.mkdir(mode=0o755)
+    _certificate(tls)
+    acme = directory / "acme"
+    acme.mkdir(mode=0o755)
     passwords = directory / "passwords.txt"
     passwords.write_text("passwordpassword\n", encoding="utf-8")
     passwords.chmod(0o644)
-    return ProdFiles(cert, key, passwords, _model_folders(directory / "models"))
+    return ProdFiles(tls, acme, passwords, _model_folders(directory / "models"))
 
 
 def _prod_args(files: ProdFiles, *extra: str, backups: str = "/srv/openit-backups") -> list[str]:
     return [
         "prod", "--domain", "openit.example.org", "--auth-domain", "auth.openit.example.org",
-        "--tls-cert", str(files.cert), "--tls-key", str(files.key),
+        "--tls-dir", str(files.tls), "--acme-webroot", str(files.acme),
         "--password-list", str(files.passwords), "--address-limits", "off",
         "--backup-dir", backups, "--models-dir", str(files.models), *extra,
     ]  # fmt: skip
@@ -323,15 +327,27 @@ def test_test_mode_makes_a_certificate_for_both_names(tmp_path: Path) -> None:
     made = _make(tmp_path, *_test_args(tmp_path))
 
     assert made.returncode == 0, made.output
-    values = made.values()
-    cert_file, key_file = Path(values["OPENIT_TLS_CERT_FILE"]), Path(values["OPENIT_TLS_KEY_FILE"])
-    assert cert_file.parent == made.repo.resolve() / "test-tls"
+    folder = Path(made.values()["OPENIT_TLS_DIR"])
+    assert folder == made.repo.resolve() / "test-tls"
+    cert_file, key_file = folder / "tls.crt", folder / "tls.key"
     certificate = x509.load_pem_x509_certificate(cert_file.read_bytes())
     names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     assert set(names.get_values_for_type(x509.DNSName)) == {TEST_DOMAIN, TEST_AUTH_DOMAIN}
     assert certificate.subject.rfc4514_string() == f"CN={TEST_DOMAIN}"
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     assert b"PRIVATE KEY" in key_file.read_bytes()
+
+
+def test_test_mode_makes_the_acme_challenge_folder(tmp_path: Path) -> None:
+    """Under test-tls/, readable by nginx's workers although the script runs with umask 077."""
+    made = _make(tmp_path, *_test_args(tmp_path))
+
+    assert made.returncode == 0, made.output
+    webroot = Path(made.values()["OPENIT_ACME_WEBROOT"])
+    assert webroot == made.repo.resolve() / "test-tls" / "acme"
+    assert webroot.is_dir()
+    assert stat.S_IMODE(webroot.stat().st_mode) == 0o755
+    assert stat.S_IMODE(webroot.parent.stat().st_mode) == 0o755
 
 
 def test_prod_mode_fills_every_required_setting_from_the_options(tmp_path: Path) -> None:
@@ -343,8 +359,8 @@ def test_prod_mode_fills_every_required_setting_from_the_options(tmp_path: Path)
     assert {name for name in _required() if values.get(name)} == set(_required())
     assert values["OPENIT_DOMAIN"] == "openit.example.org"
     assert values["OPENIT_AUTH_DOMAIN"] == "auth.openit.example.org"
-    assert values["OPENIT_TLS_CERT_FILE"] == str(files.cert)
-    assert values["OPENIT_TLS_KEY_FILE"] == str(files.key)
+    assert values["OPENIT_TLS_DIR"] == str(files.tls)
+    assert values["OPENIT_ACME_WEBROOT"] == str(files.acme)
     assert values["OPENIT_PASSWORD_LIST"] == str(files.passwords)
     assert values["OPENIT_ADDRESS_LIMITS"] == "off"
     assert values["OPENIT_MODELS_DIR"] == str(files.models)
@@ -441,14 +457,15 @@ def test_special_characters_in_a_path_are_written_safely(tmp_path: Path) -> None
 
     assert made.returncode == 0, made.output
     values = made.values()
-    assert values["OPENIT_TLS_CERT_FILE"] == str(files.cert)
+    assert values["OPENIT_TLS_DIR"] == str(files.tls)
+    assert values["OPENIT_ACME_WEBROOT"] == str(files.acme)
     assert values["OPENIT_BACKUP_DIR"] == backups
     # compose config writes a "$" as "$$", so that its output reads back the same.
     model = json.loads(json.dumps(_config(made)).replace("$$", "$"))
     assert model["services"]["backup"]["environment"]["OPENIT_BACKUP_DIR"] == backups
     bound = {mount["target"]: mount["source"] for mount in model["services"]["proxy"]["volumes"]}
-    assert bound["/etc/nginx/certs/tls.crt"] == str(files.cert)
-    assert bound["/etc/nginx/certs/tls.key"] == str(files.key)
+    assert bound["/etc/nginx/certs"] == str(files.tls)
+    assert bound["/srv/acme"] == str(files.acme)
 
 
 # --- What it refuses ----------------------------------------------------------------------
@@ -489,6 +506,8 @@ def test_without_the_address_limits_choice_and_no_terminal_it_refuses(tmp_path: 
         (("--set", "OPENIT_BACKUP_TIME=03:00 #x"), "OPENIT_BACKUP_TIME"),
         (("--set", "OPENIT_HF_TOKEN=hf_x"), "OPENIT_HF_TOKEN"),
         (("--domain", "openit.example.org"), "--domain"),
+        (("--tls-dir", "/srv"), "--tls-dir"),
+        (("--acme-webroot", "/srv"), "--acme-webroot"),
         (("--hf-token", "hf_x"), "--hf-token"),
         (("--models-dir", "/srv"), "OPENIT_MODELS_DIR"),
     ],
@@ -517,9 +536,10 @@ def test_a_bad_test_mode_value_is_refused_by_name(
         ("--domain", "localhost", "OPENIT_DOMAIN"),
         ("--auth-domain", "auth_openit.example.org", "OPENIT_AUTH_DOMAIN"),
         ("--auth-domain", "openit.example.org", "OPENIT_AUTH_DOMAIN"),
-        ("--tls-cert", "/nonexistent/tls.crt", "OPENIT_TLS_CERT_FILE"),
-        ("--tls-key", "/", "OPENIT_TLS_KEY_FILE"),
-        ("--tls-key", "tls.key", "OPENIT_TLS_KEY_FILE"),
+        ("--tls-dir", "/nonexistent/tls", "OPENIT_TLS_DIR"),
+        ("--tls-dir", "tls", "OPENIT_TLS_DIR"),
+        ("--acme-webroot", "/nonexistent/acme", "OPENIT_ACME_WEBROOT"),
+        ("--acme-webroot", "acme", "OPENIT_ACME_WEBROOT"),
         ("--password-list", "/nonexistent", "OPENIT_PASSWORD_LIST"),
         ("--models-dir", "/nonexistent/models", "OPENIT_MODELS_DIR"),
     ],
@@ -533,6 +553,42 @@ def test_a_bad_prod_mode_value_is_refused_by_name(
 
     assert made.returncode == 2, made.output
     assert named in made.output
+    assert not made.env_file.exists()
+
+
+@pytest.mark.parametrize("missing", ["tls.crt", "tls.key"])
+def test_a_certificate_folder_without_both_files_is_refused_by_option_name(
+    tmp_path: Path, missing: str
+) -> None:
+    files = _prod_files(tmp_path / "files")
+    (files.tls / missing).unlink()
+    made = _make(tmp_path, *_prod_args(files))
+
+    assert made.returncode == 2, made.output
+    assert "--tls-dir" in made.output and "OPENIT_TLS_DIR" in made.output
+    assert missing in made.output
+    assert not made.env_file.exists()
+
+
+@pytest.mark.parametrize("option", ["--tls-dir", "--acme-webroot"])
+def test_a_file_for_a_folder_is_refused_by_option_name(tmp_path: Path, option: str) -> None:
+    files = _prod_files(tmp_path / "files")
+    args = _prod_args(files)
+    args[args.index(option) + 1] = str(files.tls / "tls.crt")
+    made = _make(tmp_path, *args)
+
+    assert made.returncode == 2, made.output
+    assert option in made.output
+    assert not made.env_file.exists()
+
+
+@pytest.mark.parametrize("option", ["--tls-cert", "--tls-key"])
+def test_the_old_certificate_options_are_unknown(tmp_path: Path, option: str) -> None:
+    files = _prod_files(tmp_path / "files")
+    made = _make(tmp_path, *_prod_args(files, option, str(files.tls / "tls.crt")))
+
+    assert made.returncode == 2, made.output
+    assert f"unknown option {option}" in made.output
     assert not made.env_file.exists()
 
 
@@ -952,7 +1008,7 @@ def _the_localhost_names_lead_through_the_proxy(install: Bundle, values: Mapping
     in TLS and `Host`, like curl's --resolve) are checked against the written certificate,
     and the login redirect, Keycloak's acceptance of it and both issuers carry the names."""
     proxy = Proxy(install)
-    proxy.certificate = Path(values["OPENIT_TLS_CERT_FILE"])
+    assert proxy.certificate == Path(values["OPENIT_TLS_DIR"]) / "tls.crt"
     app, auth = f"https://{TEST_DOMAIN}", f"https://{TEST_AUTH_DOMAIN}"
     with proxy.client() as client:
         start = client.get(f"{app}/auth/login")
