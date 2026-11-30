@@ -11,7 +11,27 @@ export const STATUS_TEXT: Record<SessionStatus, string> = {
 };
 
 /**
- * The link from the list and the result page to the conversation screen, where a finished item can be
+ * The line under the brand bar on the session screens and the start screen (the mockup's way of
+ * saying it). Only an ended session has finished its answers; the others say what stopped them.
+ */
+export const STATUS_LINE: Record<SessionStatus, string> = {
+  active: "생활 습관을 함께 확인하고 있어요",
+  ended: "답변 정리를 마쳤어요",
+  aborted: "문진이 중단되었어요",
+  closed: "문진이 닫혔어요",
+};
+
+/** The same line on the start screen, before any session. */
+export const READY_LINE = "문진을 시작할 준비가 되었어요";
+
+/**
+ * The list's link to an ended session's conversation. The list cannot tell whether an item can
+ * still be answered again (the version may no longer be active); the result page can, and says so.
+ */
+export const CONVERSATION_LINK_TEXT = "대화 보기";
+
+/**
+ * The link from the result page to the conversation screen, where a finished item can be
  * answered again (Q97). An ended session has no "이어 하기", so this is its way back.
  */
 export const REVISIT_LINK_TEXT = "대화 보기·다시 답하기";

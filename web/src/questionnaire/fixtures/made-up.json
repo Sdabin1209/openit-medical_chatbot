@@ -3,6 +3,10 @@
   "status": "active",
   "title": "Made-up form",
   "current_item": "b1",
+  "progress": {
+    "done": 3,
+    "total": 14
+  },
   "items": [
     {
       "id": "a1",

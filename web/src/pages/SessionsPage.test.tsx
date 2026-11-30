@@ -64,10 +64,14 @@ describe("SessionsPage", () => {
     const [active, ended, aborted, closed] = rows();
     expect(within(active!).getByRole("link", { name: /이어 하기/ })).toHaveAttribute("href", "/sessions/a");
     expect(within(active!).getByRole("link", { name: /문진표 보기/ })).toHaveAttribute("href", "/sessions/a/form");
-    expect(within(active!).queryByRole("link", { name: /대화 보기·다시 답하기/ })).not.toBeInTheDocument();
-    expect(within(ended!).getByRole("link", { name: /대화 보기·다시 답하기/ })).toHaveAttribute("href", "/sessions/b");
+    expect(within(active!).queryByRole("link", { name: /대화 보기/ })).not.toBeInTheDocument();
+    // The list cannot tell whether an item can still be answered again; the result page can (Q97).
+    const conversation = within(ended!).getByRole("link", { name: /대화 보기/ });
+    expect(conversation).toHaveAttribute("href", "/sessions/b");
+    expect(conversation).toHaveAccessibleName(/^대화 보기 ?\(/);
+    expect(conversation).not.toHaveTextContent(/다시 답하기/);
     for (const row of [aborted, closed]) {
-      expect(within(row!).queryByRole("link", { name: /대화 보기·다시 답하기/ })).not.toBeInTheDocument();
+      expect(within(row!).queryByRole("link", { name: /대화 보기/ })).not.toBeInTheDocument();
     }
     for (const [row, id, word] of [[ended, "b", "끝남"], [aborted, "c", "중단"], [closed, "d", "닫힘"]] as const) {
       expect(within(row!).getByText(word)).toBeVisible();
@@ -75,6 +79,33 @@ describe("SessionsPage", () => {
       expect(within(row!).getByRole("link", { name: /문진표 보기/ })).toHaveAttribute("href", `/sessions/${id}/form`);
       expect(within(row!).getByRole("button", { name: /삭제/ })).toBeVisible();
     }
+  });
+
+  it("opens on the start screen: the counselor, the product's title, what it does, the start button", async () => {
+    show([summary("a")]);
+    await screen.findAllByRole("listitem");
+    const title = screen.getByRole("heading", { level: 1, name: "건강 문진 도우미" });
+    const start = title.closest(".start")!;
+    expect(start).not.toBeNull();
+    expect(start.querySelector("svg.bot-icon")).toHaveAttribute("aria-hidden", "true");
+    expect(within(start as HTMLElement).getByText(/AI와 대화하며 생활 습관 문진을 작성해요/)).toBeVisible();
+    expect(within(start as HTMLElement).getByRole("button", { name: "새 문진 시작" })).toBeVisible();
+    expect(screen.getByText("문진을 시작할 준비가 되었어요")).toBeVisible();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("lists the earlier sessions below the start screen, under their own heading", async () => {
+    show([summary("a")]);
+    await screen.findAllByRole("listitem");
+    const headings = screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent]);
+    expect(headings).toEqual([
+      ["H1", "건강 문진 도우미"],
+      ["H2", "문진 목록"],
+    ]);
+    const list = screen.getByRole("list");
+    expect(screen.getByRole("heading", { name: "문진 목록" }).compareDocumentPosition(list)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
   it("says so when there is nothing, and when the list cannot be read", async () => {

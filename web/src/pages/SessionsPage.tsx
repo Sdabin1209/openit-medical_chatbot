@@ -3,16 +3,22 @@ import { Link } from "react-router";
 import { ApiProblem, api } from "../api/client";
 import type { SessionSummary } from "../api/types";
 import { useSession } from "../auth";
+import { BotIcon } from "../brand/BotIcon";
 import { NewSessionButton } from "../chat/NewSessionButton";
+import { SessionStrip } from "../chat/SessionStrip";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { PageTitle } from "../PageTitle";
-import { REVISIT_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
+import { CONVERSATION_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
 import { kst } from "../time";
 import "./pages.css";
 
 type Load = { kind: "loading" } | { kind: "ready"; sessions: SessionSummary[] } | { kind: "failed" };
 
-/** The patient's sessions: start a new one, continue, go back to an ended one's conversation, look at the form, delete. */
+/**
+ * The start screen (the mockup's: the counselor, the title, what it does, a large start button) and
+ * below it the patient's sessions: continue, go back to an ended one's conversation, look at the
+ * form, delete.
+ */
 export function SessionsPage() {
   const { csrf } = useSession();
   const [load, setLoad] = useState<Load>({ kind: "loading" });
@@ -62,10 +68,20 @@ export function SessionsPage() {
   return (
     <>
       <PageTitle name="문진 목록" />
-      <h1 ref={heading} tabIndex={-1}>
+      <SessionStrip status={null} />
+      <div className="start">
+        <BotIcon className="start-icon" size={88} />
+        <h1 className="start-title">건강 문진 도우미</h1>
+        <p className="start-text">
+          AI와 대화하며 생활 습관 문진을 작성해요.
+          <br />
+          말하듯 편하게 답해 주세요.
+        </p>
+        <NewSessionButton className="button--start" />
+      </div>
+      <h2 ref={heading} tabIndex={-1}>
         문진 목록
-      </h1>
-      <NewSessionButton />
+      </h2>
       {deleteFailed && <p role="alert">문진을 삭제하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.</p>}
       {load.kind === "loading" && <p role="status">불러오는 중입니다.</p>}
       {load.kind === "failed" && <p role="alert">문진 목록을 불러오지 못했습니다. 잠시 뒤에 페이지를 새로고침해 주세요.</p>}
@@ -93,7 +109,7 @@ export function SessionsPage() {
                   )}
                   {session.status === "ended" && (
                     <Link className="button button--quiet" to={`/sessions/${encodeURIComponent(session.id)}`}>
-                      {REVISIT_LINK_TEXT}
+                      {CONVERSATION_LINK_TEXT}
                       {hidden}
                     </Link>
                   )}

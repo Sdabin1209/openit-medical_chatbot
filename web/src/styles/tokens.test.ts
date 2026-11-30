@@ -53,7 +53,8 @@ const PAIRS: [fg: string, bg: string, minimum: number, use: string][] = [
   ["--color-accent-text", "--color-accent", TEXT, "buttons, patient bubbles, the new-reply tag"],
   ["--color-border", "--color-background", NON_TEXT, "edges of text boxes, table lines, tags"],
   ["--color-border", "--color-surface", NON_TEXT, "table lines beside headings, disabled button edges"],
-  ["--color-accent", "--color-background", NON_TEXT, "the chosen tab, the current row's outline"],
+  ["--color-accent", "--color-background", NON_TEXT, "the chosen tab, the current row's outline, the status dot"],
+  ["--color-accent", "--color-line", NON_TEXT, "the progress bar's fill on its track"],
   ["--color-focus", "--color-background", NON_TEXT, "the focus ring, an invalid text box, the warning's edge"],
   ["--color-focus", "--color-surface", NON_TEXT, "the focus ring in the header and the rows"],
 ];
@@ -65,7 +66,18 @@ const DECORATIVE: Record<string, string> = {
 };
 
 /** The rules that may draw with --color-line: each one a separator or a frame, none a control. */
-const LINE_SELECTORS = [".shell-header", ".tab-list", ".chat-log", ".bubble", ".row", ".confirm"];
+const LINE_SELECTORS = [
+  ".shell-header",
+  ".brand-divider",
+  ".brand-title",
+  ".tab-list",
+  ".chat-log",
+  ".bubble",
+  ".row",
+  ".confirm",
+  ".progress-bar",
+  ".progress-bar::-webkit-progress-bar",
+];
 
 describe("colour tokens", () => {
   it.each(PAIRS)("%s on %s reaches %s:1 (%s)", (fg, bg, minimum) => {

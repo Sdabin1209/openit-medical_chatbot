@@ -46,6 +46,32 @@
   --font-size-bubble-narrow: 1rem;
   --line-height-bubble: 1.55;
 
+  /* The top bar (mockup .top, .brandset, .who): its height, the seal 40px / 32px, the OpenIt logo
+     26px / 21px high (each second value below 560px), the title 15px. */
+  --shell-bar-height: 4.5rem;
+  --brand-seal-size: 2.5rem;
+  --brand-seal-size-narrow: 2rem;
+  --brand-logo-height: 1.625rem;
+  --brand-logo-height-narrow: 1.3125rem;
+  --font-size-brand: 0.9375rem;
+
+  /* The progress bar (mockup .bar): 220px wide, 120px below 900px, the rest of its row below 560px. */
+  --progress-width: 13.75rem;
+  --progress-width-narrow: 7.5rem;
+  --progress-height: 0.5rem;
+
+  /* The start screen (mockup .mid, .big, .desc, .bigb, .av.lg); each second value below 560px. */
+  --start-icon-size: 5.5rem;
+  --start-icon-size-narrow: 4.5rem;
+  --font-size-start-title: 2.75rem;
+  --font-size-start-title-narrow: 2rem;
+  --font-size-start-text: 1.125rem;
+  --font-size-start-text-narrow: 0.9375rem;
+  --font-size-start-button: 1.5rem;
+  --font-size-start-button-narrow: 1.25rem;
+  --line-height-start-title: 1.25;
+  --line-height-start-text: 1.7;
+
   /* Buttons and cards (mockup 8px), text boxes (10px), bubbles and dialogs (14px). */
   --radius: 0.5rem;
   --radius-field: 0.625rem;
@@ -61,8 +87,9 @@
      900px  below it the conversation and the form stack (SIDE_BY_SIDE in SessionPage.tsx);
      560px  below it a phone layout (the brand bar and the start screen tighten). */
 
-  /* The questionnaire screen fills the window below the header (and the tabs). */
-  --session-height: calc(100dvh - 6rem);
-  --session-height-tabs: calc(100dvh - 13rem);
+  /* The questionnaire screen fills the window below the top bar and the progress strip (and the
+     tabs). Below 900px the bar and the strip may take two rows each. */
+  --session-height: calc(100dvh - 9rem);
+  --session-height-tabs: calc(100dvh - 16rem);
   --session-min-height: 20rem;
 }

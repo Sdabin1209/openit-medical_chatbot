@@ -1,4 +1,68 @@
 /* The session list and the API key screens. */
+
+/* The start screen above the list (mockup .mid, .av.lg, .big, .desc, .bigb). */
+.start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 0;
+  text-align: center;
+}
+
+.start-icon {
+  width: var(--start-icon-size);
+  height: var(--start-icon-size);
+}
+
+.start-title {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--font-size-start-title);
+  line-height: var(--line-height-start-title);
+}
+
+.start-text {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-start-text);
+  line-height: var(--line-height-start-text);
+}
+
+.button--start {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-bubble);
+  font-size: var(--font-size-start-button);
+  font-weight: var(--font-weight-strong);
+}
+
+/* 560px: tokens.css. */
+@media (width < 560px) {
+  .start {
+    padding: var(--space-4) 0;
+  }
+
+  .start-icon {
+    width: var(--start-icon-size-narrow);
+    height: var(--start-icon-size-narrow);
+  }
+
+  .start-title {
+    font-size: var(--font-size-start-title-narrow);
+  }
+
+  .start-text {
+    font-size: var(--font-size-start-text-narrow);
+  }
+
+  .button--start {
+    width: 100%;
+    padding: var(--space-3);
+    font-size: var(--font-size-start-button-narrow);
+  }
+}
 .rows {
   display: grid;
   gap: var(--space-3);

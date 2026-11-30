@@ -7,3 +7,70 @@
 .bot-icon-face {
   fill: var(--color-accent-text);
 }
+
+/* The left of the top bar (mockup .brandset, .who): the seal, a line, the OpenIt logo, the title. */
+.brand-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.brand-logos {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.brand-seal {
+  width: var(--brand-seal-size);
+  height: var(--brand-seal-size);
+  object-fit: contain;
+}
+
+.brand-logo {
+  width: auto;
+  height: var(--brand-logo-height);
+}
+
+.brand-divider {
+  width: 1px;
+  height: var(--brand-logo-height);
+  background: var(--color-line);
+}
+
+.brand-title {
+  min-width: 0;
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--color-line);
+  font-size: var(--font-size-brand);
+  font-weight: var(--font-weight-strong);
+}
+
+/* 560px: tokens.css. */
+@media (width < 560px) {
+  .brand-bar,
+  .brand-logos {
+    gap: var(--space-2);
+  }
+
+  .brand-seal {
+    width: var(--brand-seal-size-narrow);
+    height: var(--brand-seal-size-narrow);
+  }
+
+  .brand-logo {
+    height: var(--brand-logo-height-narrow);
+  }
+
+  .brand-divider {
+    height: var(--brand-logo-height-narrow);
+  }
+
+  .brand-title {
+    padding-left: var(--space-2);
+    font-size: var(--font-size-small);
+  }
+}
