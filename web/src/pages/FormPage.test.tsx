@@ -41,6 +41,29 @@ describe("FormPage", () => {
     expect(screen.queryByRole("main")).not.toBeInTheDocument();
   });
 
+  it.each(["ended", "active"] as const)(
+    "links a %s session to its conversation when an item can be answered again",
+    async (status) => {
+      const body = {
+        ...madeUp,
+        status,
+        items: madeUp.items.map((item) => (item.id === "a1" ? { ...item, revisitable: true } : item)),
+      };
+      renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+      expect(await screen.findByRole("link", { name: "대화 보기·다시 답하기" })).toHaveAttribute(
+        "href",
+        "/sessions/abc",
+      );
+    },
+  );
+
+  it("has no such link when nothing can be answered again", async () => {
+    const body = { ...madeUp, status: "ended" };
+    renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+    expect(await screen.findByRole("heading", { name: "Made-up form" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /다시 답하기/ })).not.toBeInTheDocument();
+  });
+
   it("says so when the form cannot be read", async () => {
     renderAt(vi.fn().mockResolvedValue(new Response("nope", { status: 500 })));
     expect(await screen.findByRole("alert")).toBeVisible();

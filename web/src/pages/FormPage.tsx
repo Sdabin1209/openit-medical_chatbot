@@ -5,7 +5,7 @@ import type { QuestionnairePage } from "../api/types";
 import { SessionGone } from "../chat/SessionGone";
 import { PageTitle } from "../PageTitle";
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
-import { STATUS_TEXT } from "../sessionStatus";
+import { REVISIT_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
 
 const NOTHING: Set<string> = new Set();
 
@@ -52,6 +52,12 @@ export function FormPage() {
       <p>
         상태: <strong>{STATUS_TEXT[state.page.status]}</strong>
       </p>
+      {/* Answering again happens in the conversation (Q97); the server says which items allow it. */}
+      {state.page.items.some((item) => item.revisitable) && (
+        <p>
+          <Link to={`/sessions/${encodeURIComponent(sessionId ?? "")}`}>{REVISIT_LINK_TEXT}</Link>
+        </p>
+      )}
       <QuestionnaireForm page={state.page} highlight={NOTHING} showCurrent={false} />
     </>
   );
