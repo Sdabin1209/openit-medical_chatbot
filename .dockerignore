@@ -6,6 +6,9 @@
 .claude
 **/.env
 **/.env.*
+tls
+tls-acme
+test-tls
 NoneCommit
 tests
 docs
