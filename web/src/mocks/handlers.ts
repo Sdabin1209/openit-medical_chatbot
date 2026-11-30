@@ -4,12 +4,13 @@
  * breaks `npm run typecheck` here. A turn's reply streams as server-sent events, as
  * `src/api/turns.ts` reads them.
  */
-import { http, HttpResponse, type RequestHandler, type SharedOptions } from "msw";
+import { http, HttpResponse, passthrough, type RequestHandler, type SharedOptions } from "msw";
 import type { components } from "../api/schema";
 import type {
   AccountSessionInfo,
   ApiKeyView,
   DoneData,
+  ErrorData,
   IssuedKey,
   Message,
   QuestionnairePage,
@@ -18,9 +19,10 @@ import type {
   SessionSummary,
   TokenData,
   TurnRequest,
+  WaitingData,
 } from "../api/types";
 import { session } from "./scenarios";
-import type { MockSession, MockState } from "./state";
+import type { MockSession, MockState, TurnWay } from "./state";
 import { loadState, saveState } from "./store";
 
 type NewApiKey = components["schemas"]["NewApiKey"];
@@ -28,8 +30,26 @@ type NewApiKey = components["schemas"]["NewApiKey"];
 /** A request no handler answers fails, and the console says which (MSW's "error" strategy). */
 export const onUnhandledFrame = "error" satisfies SharedOptions["onUnhandledFrame"];
 
+/** A page load (a reload, the login link, the page after logout), not a call of the app's. */
+export function isPageLoad(request: Request): boolean {
+  return request.mode === "navigate" || (request.headers.get("accept") ?? "").includes("text/html");
+}
+
+/**
+ * The browser's worker sees page loads too: they are the dev server's to answer, not errors. It runs
+ * before `handlers` (browser.ts). It matches page loads alone: a handler that matched a request
+ * counts as handling it, so a match on every GET would hide the ones the fake API does not answer.
+ */
+export const pageLoads = http.get(({ request }) => isPageLoad(request), () => passthrough());
+
 /** The pause before each piece of a streamed reply. */
 const PIECE_MS = 30;
+
+/** How long a turn waits in the queue (scenario `queued`) before its reply starts. */
+const QUEUE_MS = 1500;
+
+/** How long a failing turn (scenario `failed-turn`) takes before its `error` event. */
+const FAIL_MS = 300;
 
 const now = (): string => new Date().toISOString();
 
@@ -60,12 +80,21 @@ function wrongToken(state: MockState, request: Request): Response | null {
   return request.headers.get("X-CSRF-Token") === state.csrf ? null : problem(403, "csrf");
 }
 
+/** The stored state; a login past its end is logged out, as the server forgets it then. */
+function liveState(): MockState {
+  const state = loadState();
+  if (state.endsAt === null || Date.now() < state.endsAt) return state;
+  const out: MockState = { ...state, account: "out", endsAt: null };
+  saveState(out);
+  return out;
+}
+
 /**
  * Reads the state and lets `answer` change it, then saves it unless the request was a GET. Nothing
  * waits in between, so two requests cannot save over each other: read a body before.
  */
 function withState(request: Request, answer: (state: MockState) => Response): Response {
-  const state = loadState();
+  const state = liveState();
   const refusal = refused(state, request);
   if (refusal !== null) return refusal;
   const response = answer(state);
@@ -92,28 +121,52 @@ const lastSeq = (found: MockSession): number => found.messages.at(-1)?.seq ?? 0;
 const GREETING = "안녕하세요. 건강 문진을 시작하겠습니다. 요즘 몸 상태는 어떠세요?";
 const ANSWERED = "말씀 감사합니다. 다음 질문으로 넘어가겠습니다. 평소에 운동은 얼마나 하시나요?";
 
-/**
- * The reply, one character per `token` event, then `done`. The turn is saved just before `done`,
- * as the server saves it before it says so; a stream the browser leaves early saves nothing.
- */
-function replyStream(id: string, utterance: string | null, reply: string): Response {
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type TurnEvent = ["waiting", WaitingData] | ["token", TokenData] | ["done", DoneData] | ["error", ErrorData];
+
+/** The events as server-sent events, each sent when the reader asks for the next. */
+function eventStream(events: AsyncGenerator<TurnEvent>): Response {
   const encoder = new TextEncoder();
-  const frame = (event: string, data: unknown) => encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  const pieces = Array.from(reply);
-  let sent = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      await new Promise((resolve) => setTimeout(resolve, PIECE_MS));
-      if (sent < pieces.length) {
-        controller.enqueue(frame("token", { text: pieces[sent++]! } satisfies TokenData));
+      const next = await events.next();
+      if (next.done === true) {
+        controller.close();
         return;
       }
-      const status = saveTurn(id, utterance, reply);
-      controller.enqueue(frame("done", { reply, status } satisfies DoneData));
-      controller.close();
+      const [event, data] = next.value;
+      controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+    },
+    async cancel() {
+      await events.return(undefined);
     },
   });
   return new HttpResponse(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+}
+
+/**
+ * A turn's events as the scenario has them: the reply one character per `token`, then `done`
+ * (after `waiting` and a pause in the queue); or an `error` that saves nothing. The turn is saved
+ * just before `done`, as the server saves it before it says so; a stream the browser leaves early
+ * saves nothing.
+ */
+async function* turnEvents(id: string, utterance: string | null, reply: string, way: TurnWay): AsyncGenerator<TurnEvent> {
+  if (way === "fail") {
+    await pause(FAIL_MS);
+    yield ["error", { kind: "server_error", retryable: true, counted: true, failure_streak: 1, status: "active" }];
+    return;
+  }
+  if (way === "queue") {
+    yield ["waiting", {}];
+    await pause(QUEUE_MS);
+  }
+  for (const piece of Array.from(reply)) {
+    await pause(PIECE_MS);
+    yield ["token", { text: piece }];
+  }
+  await pause(PIECE_MS);
+  yield ["done", { reply, status: saveTurn(id, utterance, reply) }];
 }
 
 function saveTurn(id: string, utterance: string | null, reply: string): SessionSummary["status"] {
@@ -135,25 +188,36 @@ const base = "/account/sessions/:id";
 
 export const handlers: RequestHandler[] = [
   http.get("/auth/session", () => {
-    const state = loadState();
+    const state = liveState();
     if (state.account === "out") return problem(401, "not-authenticated");
     return json<SessionInfo>({ csrf_token: state.csrf });
   }),
 
   http.post("/auth/logout", ({ request }) => {
-    const state = loadState();
+    const state = liveState();
     if (state.account === "out") return problem(401, "not-authenticated");
     const refusal = wrongToken(state, request);
     if (refusal !== null) return refusal;
-    saveState({ ...state, account: "out" });
+    saveState({ ...state, account: "out", endsAt: null });
     return empty();
   }),
 
-  // Also the login's extension (`SessionWarning`): reading it again counts as activity.
+  // Also the login's extension (`SessionWarning`): reading it again counts as activity. The
+  // login's maximum age counts from its first reading.
   http.get("/account/session", ({ request }) =>
-    withState(request, (state) =>
-      json<AccountSessionInfo>({ csrf_token: state.csrf, account_console_url: null, ...state.lifetime }),
-    ),
+    withState(request, (state) => {
+      const at = Date.now();
+      if (state.endsAt === null) {
+        state.endsAt = at + state.lifetime.expires_in_seconds * 1000;
+        saveState(state);
+      }
+      return json<AccountSessionInfo>({
+        csrf_token: state.csrf,
+        account_console_url: null,
+        idle_timeout_seconds: state.lifetime.idle_timeout_seconds,
+        expires_in_seconds: Math.max(0, Math.floor((state.endsAt - at) / 1000)),
+      });
+    }),
   ),
 
   http.get("/account/sessions", ({ request }) =>
@@ -194,25 +258,26 @@ export const handlers: RequestHandler[] = [
 
   http.post<Params>(`${base}/turns`, async ({ request, params }) => {
     const sent = (await request.json()) as TurnRequest;
-    return withSession(request, params.id, (found) => {
+    return withSession(request, params.id, (found, state) => {
       if (found.summary.status !== "active") return problem(409, "session-not-active");
       if (sent.after_seq !== undefined && sent.after_seq !== null && sent.after_seq !== lastSeq(found)) {
         return problem(409, "turn-out-of-date");
       }
       const utterance = sent.utterance ?? null;
-      return replyStream(params.id, utterance, utterance === null ? GREETING : ANSWERED);
+      return eventStream(turnEvents(params.id, utterance, utterance === null ? GREETING : ANSWERED, state.turns));
     });
   }),
 
   http.post<Params>(`${base}/revisit`, async ({ request, params }) => {
     const sent = (await request.json()) as RevisitRequest;
-    return withSession(request, params.id, (found) => {
+    return withSession(request, params.id, (found, state) => {
       const { status } = found.summary;
       if (status !== "active" && status !== "ended") return problem(409, "session-not-active");
       if (sent.after_seq !== lastSeq(found)) return problem(409, "turn-out-of-date");
       const item = found.page.items.find((i) => i.id === sent.item_id);
       if (item?.revisitable !== true) return problem(409, "item-not-revisitable");
-      return replyStream(params.id, item.revisit_utterance, `다시 여쭙겠습니다. ${item.text}`);
+      const reply = `다시 여쭙겠습니다. ${item.text}`;
+      return eventStream(turnEvents(params.id, item.revisit_utterance, reply, state.turns));
     });
   }),
 

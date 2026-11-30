@@ -6,21 +6,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import installedWorker from "msw/mockServiceWorker.js?raw";
 import { build } from "vite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import committedWorker from "../../mock-public/mockServiceWorker.js?raw";
 
 const WEB = decodeURIComponent(new URL("../..", import.meta.url).pathname);
 const MOCK = /msw|mockServiceWorker/i;
 
 describe("the production build", () => {
-  // Written to disk: Vite copies the public folder only when it writes the build.
-  it("has no file named or holding msw or mockServiceWorker", async () => {
+  // Written to disk: Vite copies the public folder only when it writes the build. Also in mode
+  // mock: `vite build --mode mock` is still a build, and the mock mode is the dev server's alone.
+  // NODE_ENV as `vite build` has it (Vitest sets "test", which would make it a development build).
+  it.each(["production", "mock"])("has no file named or holding msw or mockServiceWorker (mode %s)", async (mode) => {
+    vi.stubEnv("NODE_ENV", "production");
     const outDir = await mkdtemp(join(tmpdir(), "openit-web-build-"));
     try {
       await build({
         root: WEB,
         configFile: `${WEB}vite.config.ts`,
-        mode: "production",
+        mode,
         logLevel: "silent",
         build: { outDir, emptyOutDir: true },
       });
@@ -35,6 +38,7 @@ describe("the production build", () => {
       }
       expect(holding).toEqual([]);
     } finally {
+      vi.unstubAllEnvs();
       await rm(outDir, { recursive: true, force: true });
     }
   }, 120_000);
@@ -45,7 +49,8 @@ describe("the production build", () => {
 });
 
 describe("the mock mode's service worker", () => {
-  // `npx msw init mock-public` again after msw is updated (web/.npmrc blocks msw's own postinstall).
+  // Nothing refreshes the committed copy: after msw is updated, the worker drifts until someone
+  // runs `npx msw init mock-public` again, and this test says so.
   it("is the one of the installed msw", () => {
     expect(committedWorker).toBe(installedWorker);
   });

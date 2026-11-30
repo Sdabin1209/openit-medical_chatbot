@@ -7,8 +7,9 @@ import "./styles/base.css";
 import { router } from "./routes";
 
 // `npm run dev:mock` only: the fake API starts before the first request (MSW's documented pattern).
-// Vite replaces MODE, so a production build drops the block and never bundles the mock layer.
-if (import.meta.env.MODE === "mock") {
+// Vite replaces DEV and MODE, so a build (even `vite build --mode mock`) drops the block and never
+// bundles the mock layer.
+if (import.meta.env.DEV && import.meta.env.MODE === "mock") {
   const { startMock } = await import("./mocks/browser");
   await startMock();
 }

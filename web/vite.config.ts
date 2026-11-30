@@ -6,10 +6,18 @@ import { LOGIN_MARK } from "./src/mocks/loginMark.ts";
 // In development the app (default port 8000) answers the cookie routes.
 const APP = "http://127.0.0.1:8000";
 
-/** `next` when it is a path of this site, without a fragment; else `/` (no redirect elsewhere). */
+/**
+ * `next` when it is a path of this site, without a fragment; else `/` (no redirect elsewhere). Read
+ * as a browser reads it: "/\t/evil.example" is "//evil.example" once the tab is dropped.
+ */
 function inside(next: string | null): string {
-  const path = next?.split("#")[0] ?? "";
-  return path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : "/";
+  if (next === null || !next.startsWith("/")) return "/";
+  try {
+    const url = new URL(next, "http://x");
+    return url.origin === "http://x" ? url.pathname + url.search : "/";
+  } catch {
+    return "/";
+  }
 }
 
 /**
@@ -35,9 +43,10 @@ export function mockLogin(): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => {
-  // `npm run dev:mock`: the fake API (src/mocks) instead of the app, and its service worker.
-  const mock = mode === "mock";
+export default defineConfig(({ mode, command }) => {
+  // `npm run dev:mock`: the fake API (src/mocks) instead of the app, and its service worker. The dev
+  // server's only: `vite build --mode mock` is a build like any other.
+  const mock = mode === "mock" && command === "serve";
   return {
     plugins: mock ? [react(), mockLogin()] : [react()],
     ...(mock ? { publicDir: "mock-public" } : {}),

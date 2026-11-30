@@ -34,10 +34,11 @@ export function resetState(): void {
 
 /**
  * The page the dev server's `/auth/login` sent the browser back to: the visitor is logged in now,
- * with the scenario's data, and the mark leaves the address before the app reads it.
+ * a new login with the scenario's data and time limits, and the mark leaves the address before
+ * the app reads it.
  */
 export function takeLogin(): void {
   if (window.location.hash !== LOGIN_MARK) return;
-  saveState({ ...loadState(), account: "in" });
+  saveState({ ...loadState(), account: "in", endsAt: null });
   window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
 }

@@ -1,0 +1,36 @@
+/* The mock mode's picker: small, in a corner, above the app. Tokens only, like every sheet. */
+.mock-picker {
+  position: fixed;
+  inset-block-end: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: 10;
+  max-width: calc(100vw - 2 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: var(--font-size-small);
+}
+
+.mock-picker summary {
+  min-height: var(--target-size-minimum);
+  cursor: pointer;
+}
+
+.mock-picker-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  padding-block: var(--space-2);
+}
+
+.mock-picker-form select {
+  min-height: var(--target-size);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+  color: var(--color-text);
+  font: inherit;
+}

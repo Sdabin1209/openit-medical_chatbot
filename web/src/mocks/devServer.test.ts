@@ -2,10 +2,16 @@
 import type { ConfigEnv, Connect, Plugin, ViteDevServer } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import config, { mockLogin } from "../../vite.config";
+import { LOGIN_MARK } from "./loginMark";
 import { scenarios } from "./scenarios";
 import { loadState, resetState, saveState, takeLogin } from "./store";
 
-const env = (mode: string): ConfigEnv => ({ mode, command: "serve", isSsrBuild: false, isPreview: false });
+const env = (mode: string, command: ConfigEnv["command"] = "serve"): ConfigEnv => ({
+  mode,
+  command,
+  isSsrBuild: false,
+  isPreview: false,
+});
 const APP = "http://127.0.0.1:8000";
 
 describe("the Vite config", () => {
@@ -21,6 +27,13 @@ describe("the Vite config", () => {
     expect(other.server?.proxy).toEqual({ "/account": APP, "/auth": APP });
     expect(other.publicDir).toBeUndefined();
     expect((other.plugins as Plugin[]).map((plugin) => plugin.name)).not.toContain("openit-mock-login");
+  });
+
+  // `vite build --mode mock` is a production build: no worker copied, no login middleware.
+  it("in mode mock for a build: no mock parts", () => {
+    const built = config(env("mock", "build"));
+    expect(built.publicDir).toBeUndefined();
+    expect((built.plugins as Plugin[]).map((plugin) => plugin.name)).not.toContain("openit-mock-login");
   });
 });
 
@@ -75,10 +88,18 @@ describe("the login page navigation in mode mock", () => {
     expect(window.location.pathname + window.location.hash).toBe("/");
   });
 
-  it.each(["//evil.example/x", "https://evil.example/", "sessions", ""])("lands on / for a `next` that is not a path here: %s", (next) => {
+  // "/\t/evil.example": browsers drop the tab and read "//evil.example", another site.
+  it.each(["//evil.example/x", "//evil.example", "/\t/evil.example", "/\\evil.example", "//[", "https://evil.example/", "sessions", ""])("lands on / for a `next` that is not a path here: %s", (next) => {
     const answer = ask("GET", `/auth/login?next=${encodeURIComponent(next)}`);
     expect(answer.status).toBe(302);
-    expect(new URL(answer.location!, "http://localhost").pathname).toBe("/");
+    // The header itself: a browser reading "/\t/…" as a URL would already have left the site.
+    expect(answer.location).toBe(`/${LOGIN_MARK}`);
+  });
+
+  it("keeps the path and query of a `next` here, without its fragment", () => {
+    expect(ask("GET", `/auth/login?next=${encodeURIComponent("/sessions/s1?tab=form#x")}`).location).toBe(
+      `/sessions/s1?tab=form${LOGIN_MARK}`,
+    );
   });
 
   it("leaves every other request to the dev server", () => {
