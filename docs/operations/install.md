@@ -139,13 +139,22 @@ deploy/new-env.sh test --address-limits on --backup-dir /srv/openit-backups \
 - 백업 디렉터리 `--backup-dir`는 저장소 밖의 절대 경로다. 명령은 그 안에 쓰지 않는다. 없으면 만드는 명령(4.6절)을 다음 할 일에 보여 준다.
 - 가중치(4.7절)는 `--hf-repo`, `--hf-revision`과 토큰, 또는 `--models-dir` 가운데 하나다. 토큰은 명령줄에 두지 않는다. `--hf-token-file`의 첫 줄에서 읽거나, 화면에 보이지 않게 묻는다.
 - `--set NAME=VALUE`는 견본에서 `# OPENIT_`로 시작하는 선택 설정만 받는다. 값은 영문자, 숫자, `.`, `_`, `:`, `-`만 된다. 범위(4.8절)는 앱과 compose가 확인한다.
-- **시험(`test`)** 은 이름을 `openit.test`와 `auth.openit.test`로 하고, 두 이름의 자체 서명 인증서를 저장소의 `test-tls/`(git이 무시한다)에 만들고, 차단 목록은 저장소의 시험 목록(4.4절)을 쓴다. `.env`에 `COMPOSE_FILE` 줄을 넣어, 저장소 루트의 모든 `docker compose` 명령(5절의 설치, 갱신, 복원 명령 `deploy/restore.sh`, 백업과 첫 관리자 명령)이 `deploy/compose.loopback.yaml`을 함께 읽게 한다. 그 파일은 프록시를 서버의 127.0.0.1에만 게시한다. 다른 컴퓨터에서는 SSH 터널(`ssh -N -L 443:127.0.0.1:443 -L 8443:127.0.0.1:8443 <user>@<server>`)로 들어오고, 그 컴퓨터의 hosts 파일에서 두 이름을 127.0.0.1로 둔다. 설치 명령에 `-f`로 주지 않는 까닭은, 그러면 복원 명령이 다시 띄울 때(`docker compose up -d --build --force-recreate`) 덮어쓰기가 빠져 80과 443이 모든 주소에 게시되기 때문이다.
+- **시험(`test`)** 은 이름을 `openit.localhost`와 `auth.openit.localhost`로 하고, 두 이름의 자체 서명 인증서를 저장소의 `test-tls/`(git이 무시한다)에 만들고, 차단 목록은 저장소의 시험 목록(4.4절)을 쓴다. `.env`에 `COMPOSE_FILE` 줄을 넣어, 저장소 루트의 모든 `docker compose` 명령(5절의 설치, 갱신, 복원 명령 `deploy/restore.sh`, 백업과 첫 관리자 명령)이 `deploy/compose.loopback.yaml`을 함께 읽게 한다. 그 파일은 프록시를 서버의 127.0.0.1에만 게시한다. `.localhost`로 끝나는 이름은 브라우저가 hosts 파일 없이 127.0.0.1로 보내므로(RFC 6761), 서버의 브라우저에서 바로 열린다(아래 "시험 설치 열기"). 설치 명령에 `-f`로 주지 않는 까닭은, 그러면 복원 명령이 다시 띄울 때(`docker compose up -d --build --force-recreate`) 덮어쓰기가 빠져 80과 443이 모든 주소에 게시되기 때문이다.
 - 시험 모드는 Docker Compose 2.24.4 이상이어야 한다(덮어쓰기의 `ports: !override`). 더 낮은 판이면 찾은 판을 말하며 거절한다. 셸에 `COMPOSE_FILE`이나 `COMPOSE_ENV_FILES`가 있어도 거절한다(`.env`의 줄을 대신하게 된다). 파일을 제자리에 두기 전에 `docker compose config`로 펼쳐 보고, 게시하는 포트가 하나라도 127.0.0.1 밖이면 거절한다. 운영 모드는 docker를 쓰지 않는다.
 - `--hf-token-file`을 그룹이나 다른 사용자가 읽을 수 있으면 경고만 한다(`chmod 600`).
 - 종료 코드: 0 썼다, 2 인자나 값이 틀렸거나 빠졌다, 3 `.env`가 이미 있다, 4 도구가 없거나 낮은 판이거나 실패했다(시험 모드에서 127.0.0.1 밖에 게시하게 되는 경우 포함), 또는 견본에 이 명령이 채우지 않는 필수 설정이 있다. 0이 아니면 `.env`는 없다. 도중에 끊겨도 `.env`는 다 쓴 뒤에야 생긴다.
 - `sudo`로 실행하면 `.env`가 root의 것이 되어, `docker compose`도 `sudo`로 실행해야 한다.
 
-시험(`tests/deploy/test_new_env.py`)이 이 명령이 견본의 모든 필수 설정을 채우는지, 시험 설치가 127.0.0.1에만 게시하는지(`docker compose config`), 시험 설치의 `.env`로 묶음이 뜨는지(가짜 모델) 본다. 견본에 필수 설정이 새로 생기면 명령이 그 이름을 말하며 거절하므로, 명령을 고치기 전에는 시험이 실패한다. 실제 GPU 서버에서는 아직 이 명령으로 설치해 보지 않았다.
+**시험 설치 열기.** 시험 설치는 서버 자신에서 연다.
+
+1. `deploy/new-env.sh test …`, 5절의 `docker compose up -d --build --force-recreate`, 6절의 첫 관리자 명령을 차례로 실행한다(`new-env.sh`가 끝에 이 순서를 보여 준다).
+2. 서버의 브라우저에서 관리자용 사생활 보호 창으로 `https://auth.openit.localhost/admin/openit/console/`을 열고, 첫 관리자의 아이디와 임시 비밀번호로 로그인한다(6절의 첫 로그인).
+3. 환자 화면 `https://openit.localhost/`은 보통 창이나 다른 브라우저에서 연다. 한 브라우저의 사생활 보호 창들은 로그인을 함께 쓰므로, 관리자와 환자를 같은 쪽에서 쓰면 관리 화면이 로그인을 거절한다(6절).
+4. 인증서는 자체 서명이라 브라우저가 이름마다 경고한다. 받아들이고 넘어간다. master 관리 화면은 `https://auth.openit.localhost:8443/admin/master/console/`이다(7절).
+
+프록시는 서버의 `127.0.0.1:443`과 `127.0.0.1:8443`에서만 듣는다. 다른 컴퓨터에서 이 두 포트에 닿는 방법은 운영자가 정한다.
+
+시험(`tests/deploy/test_new_env.py`)이 이 명령이 견본의 모든 필수 설정을 채우는지, 시험 설치가 127.0.0.1에만 게시하는지(`docker compose config`), 시험 설치의 `.env`로 묶음이 뜨는지(가짜 모델), 그 묶음의 프록시에 두 `.localhost` 이름으로 보낸 요청(TLS와 `Host`에 이름을 싣고 loopback 포트로)이 인증서 확인을 지나고 로그인 이동과 두 realm의 issuer에 그 이름이 실리는지 본다. 견본에 필수 설정이 새로 생기면 명령이 그 이름을 말하며 거절하므로, 명령을 고치기 전에는 시험이 실패한다. 실제 GPU 서버에서는 아직 이 명령으로 설치해 보지 않았다.
 
 **손으로 만들기.** 처음부터 주인만 읽게 만든다.
 
@@ -313,7 +322,7 @@ docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <us
 
 master realm과 그 관리 화면은 인터넷에서 열리지 않는다. 프록시가 서버 자신의 `127.0.0.1:8443`에만 연다. 주소는 `https://<OPENIT_AUTH_DOMAIN>:8443/admin/master/console/`이다.
 
-- 서버에서 브라우저를 쓰면 서버의 hosts 파일에 `127.0.0.1 <OPENIT_AUTH_DOMAIN>`을 적고 연다.
+- 서버에서 브라우저를 쓰면 서버의 hosts 파일에 `127.0.0.1 <OPENIT_AUTH_DOMAIN>`을 적고 연다. 시험 설치의 `auth.openit.localhost`는 hosts 줄 없이 열린다(4.1절).
 - 다른 컴퓨터에서 쓰면 SSH 터널로 8443을 넘기고, 그 컴퓨터의 hosts 파일에 같은 줄을 적는다.
 
   ```

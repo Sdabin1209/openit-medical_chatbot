@@ -535,6 +535,7 @@ docker compose logs app | grep cleanup:
 - 실제 24GB GPU 한 장에서의 기동과 그 KV 캐시(48GB 카드에서 비율로 흉내 냈다). GPU가 없을 때의 시작.
 - Compose 2.40.3, v5.7.1과 Engine 28.5.1, 29.9.3 밖의 판.
 - 실제 서버의 80, 443, 8443(시험은 loopback의 빈 포트에 게시했다)과, 실제 리눅스 서버에서 바깥 기기들로 본 주소별 제한 `on`.
+- 시험 설치의 두 `.localhost` 이름(설치 문서 4.1절)을 서버의 실제 브라우저로 여는 것. 묶음 시험은 이름을 TLS와 `Host`에 실어 loopback 포트로 보냈다.
 - 갱신한 TLS 인증서를 갱신 명령이나 `up -d --no-deps --force-recreate proxy`가 쓰게 하는지.
 - 앱이 실패한 채로 `up -d --no-deps proxy`로 프록시만 띄우는 것(7절).
 - 갱신 되돌리기(1절).
