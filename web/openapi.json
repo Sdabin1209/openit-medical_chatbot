@@ -460,6 +460,25 @@
         "title": "OptionView",
         "type": "object"
       },
+      "Progress": {
+        "description": "Finished items out of the items that apply now.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "Progress",
+        "type": "object"
+      },
       "QuestionnairePage": {
         "description": "The page carries no counselor words (Q15).",
         "properties": {
@@ -480,6 +499,9 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
           },
           "sections": {
             "items": {
@@ -507,7 +529,8 @@
           "items",
           "title",
           "current_item",
-          "sections"
+          "sections",
+          "progress"
         ],
         "title": "QuestionnairePage",
         "type": "object"

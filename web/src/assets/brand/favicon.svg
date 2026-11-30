@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-7 -7 38 38">
+  <!-- BotIcon.tsx drawn in --color-accent and --color-accent-text (tokens.css): a favicon cannot read CSS. -->
+  <circle cx="12" cy="12" r="19" fill="#002878"/>
+  <g fill="#ffffff">
+    <circle cx="12" cy="2.2" r="1.2"/>
+    <rect x="11.2" y="2.2" width="1.6" height="3"/>
+    <rect x="3" y="5" width="18" height="13" rx="5"/>
+    <path d="M8 18 6.5 21.2 11 18Z"/>
+  </g>
+  <circle cx="9" cy="11.5" r="1.5" fill="#002878"/>
+  <circle cx="15" cy="11.5" r="1.5" fill="#002878"/>
+</svg>

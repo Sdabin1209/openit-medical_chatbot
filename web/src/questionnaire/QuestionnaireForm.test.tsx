@@ -352,6 +352,51 @@ describe("QuestionnaireForm: revisiting a finished item", () => {
     expect(confirmation()).toBeNull();
   });
 
+  it("says why the buttons wait, and nothing once they work again", async () => {
+    // Neutral: the buttons also wait after an abort and while the outcome is read, not only during a turn.
+    const reason = "지금은 누를 수 없습니다.";
+    const onRevisit = vi.fn(() => true);
+    const { rerender } = render(form(revisitable("a1", "c1"), true, onRevisit));
+    await userEvent.click(toggle("1번 Apple"));
+    expect(toggle("1번 Apple")).not.toHaveAccessibleDescription();
+    expect(confirmButton()).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+
+    rerender(form(revisitable("a1", "c1"), false, onRevisit));
+    expect(toggle("1번 Apple")).toHaveAccessibleDescription(reason);
+    expect(toggle("3번 Length")).toHaveAccessibleDescription(reason);
+    expect(confirmButton()).toHaveAccessibleDescription(reason);
+    // The confirmation shows it too; on the rows it is only for screen readers (no room).
+    expect(within(confirmation()!).getByText(reason)).toBeVisible();
+
+    rerender(form(revisitable("a1", "c1"), true, onRevisit));
+    expect(toggle("3번 Length")).not.toHaveAccessibleDescription();
+    expect(confirmButton()).not.toHaveAccessibleDescription();
+  });
+
+  it("brings the focus to the form when a new reading takes away the confirmation that held it", async () => {
+    const onRevisit = vi.fn(() => true);
+    const { rerender } = render(form(revisitable("a1", "c1"), true, onRevisit));
+    await userEvent.click(toggle("1번 Apple"));
+    await userEvent.tab();
+    expect(confirmButton()).toHaveFocus();
+    rerender(form(revisitable("c1"), true, onRevisit));
+    expect(confirmation()).toBeNull();
+    expect(screen.getByRole("article", { name: "Made-up form" })).toHaveFocus();
+    // The form is no tab stop of its own: the focus only lands there.
+    expect(screen.getByRole("article", { name: "Made-up form" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("leaves the focus where it is when the confirmation that goes away did not hold it", async () => {
+    const onRevisit = vi.fn(() => true);
+    const { rerender } = render(form(revisitable("a1", "c1"), true, onRevisit));
+    await userEvent.click(toggle("1번 Apple"));
+    toggle("3번 Length").focus();
+    rerender(form(revisitable("c1"), true, onRevisit));
+    expect(confirmation()).toBeNull();
+    expect(toggle("3번 Length")).toHaveFocus();
+  });
+
   it("closes a confirmation whose item is no longer revisitable", async () => {
     const onRevisit = vi.fn(() => true);
     const { rerender } = render(form(revisitable("a1"), true, onRevisit));

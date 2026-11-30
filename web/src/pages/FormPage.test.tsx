@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import axe from "axe-core";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import madeUp from "../questionnaire/fixtures/made-up.json";
@@ -36,9 +37,46 @@ describe("FormPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Made-up form" })).toBeVisible();
     expect(fetchMock.mock.calls[0]![0]).toBe("/account/sessions/abc/questionnaire");
-    expect(screen.getByText("끝남")).toBeVisible();
+    expect(screen.getByText("답변 정리를 마쳤어요")).toBeVisible();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("main")).not.toBeInTheDocument();
+  });
+
+  it("shows how far the session got in the strip above the form: 완료 only when it ended", async () => {
+    const page = (status: string) => ({ ...madeUp, status, progress: { done: 12, total: 31 } });
+    renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(page("ended")), { status: 200 })));
+    const bar = await screen.findByRole("progressbar", { name: "문진 진행" });
+    expect(screen.getByText("완료")).toBeVisible();
+    expect(bar).toHaveAttribute("value", "31");
+    expect(bar).toHaveAttribute("max", "31");
+    // The strip sits between the page's heading and the form.
+    expect(screen.getByRole("heading", { level: 1, name: "문진표" }).compareDocumentPosition(bar)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(bar.compareDocumentPosition(screen.getByRole("heading", { name: "Made-up form" }))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it.each([
+    ["aborted", "문진이 중단되었어요"],
+    ["closed", "문진이 닫혔어요"],
+    ["active", "문진을 함께 작성하고 있어요"],
+  ])("shows only the count for a %s session", async (status, line) => {
+    const body = { ...madeUp, status, progress: { done: 12, total: 31 } };
+    renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+    expect(await screen.findByText("12 / 31 항목")).toBeVisible();
+    expect(screen.queryByText("완료")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "문진 진행" })).toHaveAttribute("value", "12");
+    expect(screen.getByText(line)).toBeVisible();
+  });
+
+  it("has no axe violations", async () => {
+    const body = { ...madeUp, status: "ended" };
+    const { container } = renderAt(vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+    await screen.findByRole("heading", { name: "Made-up form" });
+    const found = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(found.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
   it.each(["ended", "active"] as const)(

@@ -3,15 +3,16 @@ import { Link, useParams } from "react-router";
 import { api, isNotFound } from "../api/client";
 import type { QuestionnairePage } from "../api/types";
 import { SessionGone } from "../chat/SessionGone";
+import { SessionStrip } from "../session/SessionStrip";
 import { PageTitle } from "../PageTitle";
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
-import { REVISIT_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
+import { REVISIT_LINK_TEXT } from "../sessionStatus";
 
 const NOTHING: Set<string> = new Set();
 
 type State = { kind: "loading" } | { kind: "ready"; page: QuestionnairePage } | { kind: "failed" } | { kind: "gone" };
 
-/** The result screen: the filled form alone, with the session's status (Q63). */
+/** The result screen: the filled form alone, with the session's status and progress (Q63, Q98). */
 export function FormPage() {
   const { sessionId } = useParams();
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -49,9 +50,8 @@ export function FormPage() {
     <>
       {title}
       <h1>문진표</h1>
-      <p>
-        상태: <strong>{STATUS_TEXT[state.page.status]}</strong>
-      </p>
+      {/* The session's status, in the same strip as on the conversation screen. */}
+      <SessionStrip status={state.page.status} progress={state.page.progress} />
       {/* Answering again happens in the conversation (Q97); the server says which items allow it. */}
       {state.page.items.some((item) => item.revisitable) && (
         <p>

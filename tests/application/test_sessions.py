@@ -14,7 +14,7 @@ from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.application.errors import SessionBusy, SessionNotFound
 from openit.application.questionnaires import QuestionnaireService
 from openit.application.sessions import SessionService
-from openit.domain.ports import ReadQuestionnaire, UnitOfWorkFactory
+from openit.domain.ports import QuestionnaireReader, ReadQuestionnaire, UnitOfWorkFactory
 from openit.domain.types import (
     PatientId,
     QuestionnaireContent,
@@ -45,11 +45,11 @@ class SteppingClock:
 
 
 class Setup:
-    def __init__(self) -> None:
+    def __init__(self, reader: QuestionnaireReader | None = None) -> None:
         self.factory: UnitOfWorkFactory = memory_uow_factory()
         self.clock = SteppingClock()
         self.questionnaires = QuestionnaireService(
-            self.factory, DataQuestionnaireReader(), self.clock
+            self.factory, reader or DataQuestionnaireReader(), self.clock
         )
         self.service = SessionService(self.factory, self.questionnaires, self.clock)
         self.read: ReadQuestionnaire
@@ -500,3 +500,77 @@ async def test_huge_split_value_sends_no_blanks(value: SavedValue) -> None:
     fields = await _fields(s, saved={"Q8_1.days": 3, "Q8_2.duration_minutes": value})
 
     assert fields["Q8_2.duration_minutes"].blanks == []
+
+
+async def test_page_progress_counts_enabled_items_and_the_closed_among_them() -> None:
+    s = await Setup().open()
+    fresh = await s.put()
+    midway = await s.put(saved={"Q4.answer": True}, closed=frozenset({"Q4", "Q3"}))
+
+    first = (await s.service.page(PATIENT, fresh.id)).progress
+    second = (await s.service.page(PATIENT, midway.id)).progress
+
+    items = {i.id: i.applicability for i in (await s.service.page(PATIENT, fresh.id)).items}
+    assert (first.done, first.total) == (0, sum(a == "enabled" for a in items.values()))
+    assert first.total > 0
+    assert (second.done, second.total) == (2, first.total + 1)  # Q4_1 turns on
+
+
+@pytest.mark.parametrize("status", [SessionStatus.ENDED, SessionStatus.ABORTED])
+async def test_page_progress_of_a_finished_session_counts_the_same_way(
+    status: SessionStatus,
+) -> None:
+    s = await Setup().open()
+    stored = await s.put(status=status, closed=frozenset({"Q3"}))
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    assert page.progress.done == 1
+    assert page.progress.total == sum(i.applicability == "enabled" for i in page.items)
+
+
+async def test_page_progress_leaves_a_turned_off_item_out_of_both_counts() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q6.answer": False}, closed=frozenset({"Q6", "Q6_1"}))
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    by_id = {i.id: i.applicability for i in page.items}
+    assert by_id["Q6_1"] == "not_applicable"
+    assert page.progress.done == 1
+    assert page.progress.total == sum(a == "enabled" for a in by_id.values())
+
+
+class ShorterNewerReader:
+    """Reads the national form; its version `SHORTER` keeps only the first `KEPT` items, so a
+    count taken from that version differs from one taken from the form a session started on."""
+
+    SHORTER = "9.9.9"
+    KEPT = 2
+
+    def __init__(self) -> None:
+        self.inner = DataQuestionnaireReader()
+
+    def read(self, content: QuestionnaireContent) -> ReadQuestionnaire:
+        read = self.inner.read(content)
+        questionnaire = read.questionnaire
+        if questionnaire.version != self.SHORTER:
+            return read
+        kept = questionnaire.model_copy(update={"items": questionnaire.items[: self.KEPT]})
+        return replace(read, questionnaire=kept)
+
+
+async def test_page_progress_counts_on_the_sessions_own_version() -> None:
+    """An ended session stays on its version when a newer one is activated: its page, and so
+    its progress, comes from that version, not from the newer active one."""
+    s = await Setup(ShorterNewerReader()).open()
+    stored = await s.put(status=SessionStatus.ENDED, closed=frozenset({"Q3"}))
+    before = (await s.service.page(PATIENT, stored.id)).progress
+
+    await s.questionnaires.activate(questionnaire_content(version=ShorterNewerReader.SHORTER))
+    assert len(s.questionnaires.active.read.questionnaire.items) == ShorterNewerReader.KEPT
+    page = await s.service.page(PATIENT, stored.id)
+
+    assert before.total > ShorterNewerReader.KEPT
+    assert (page.progress.done, page.progress.total) == (before.done, before.total)
+    assert page.progress.total == sum(i.applicability == "enabled" for i in page.items)

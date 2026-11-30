@@ -36,3 +36,14 @@ def close_filled_items(state: SessionState, questionnaire: Questionnaire) -> Ses
         and enablement(item, questionnaire, state.saved) is Enablement.ENABLED
     )
     return state.model_copy(update={"closed": state.closed | filled})
+
+
+def progress_counts(state: SessionState, questionnaire: Questionnaire) -> tuple[int, int]:
+    """`(done, total)` for the progress bar: the items that apply now (ENABLED) and, of those,
+    the closed ones. An item turned off leaves both counts, even if it was closed earlier."""
+    applicable = [
+        item.id
+        for item in questionnaire.items
+        if enablement(item, questionnaire, state.saved) is Enablement.ENABLED
+    ]
+    return sum(1 for item_id in applicable if item_id in state.closed), len(applicable)

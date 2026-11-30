@@ -329,6 +329,33 @@ describe("KeysPage", () => {
     await screen.findByText("SECRET-VALUE");
   });
 
+  it("says why the issue button waits: the list loads, then the key is made", async () => {
+    let list: (r: Response) => void = () => {};
+    let made: (r: Response) => void = () => {};
+    const listed = new Promise<Response>((resolve) => (list = resolve));
+    const making = new Promise<Response>((resolve) => (made = resolve));
+    show([], (call) => (call.method === "GET" ? (listed as unknown as Response) : (making as unknown as Response)));
+    const button = screen.getByRole("button", { name: "키 발급" });
+    expect(button).toHaveAccessibleDescription("키 목록을 불러오는 중입니다.");
+    list(json([]));
+    await screen.findByText("발급한 키가 없습니다.");
+    expect(button).not.toHaveAccessibleDescription();
+
+    await issue("내 키");
+    expect(button).toHaveAccessibleDescription("키를 만드는 중입니다.");
+    made(json(issued, 201));
+    await screen.findByText("SECRET-VALUE");
+    expect(button).not.toHaveAccessibleDescription();
+  });
+
+  it("says why the issue button waits when the list could not be read", async () => {
+    show([], (call) => (call.method === "GET" ? problem(500, "/problems/internal") : undefined));
+    await screen.findByText(/키 목록을 불러오지 못했습니다/);
+    expect(screen.getByRole("button", { name: "키 발급" })).toHaveAccessibleDescription(
+      "키 목록을 불러오지 못해 발급할 수 없습니다.",
+    );
+  });
+
   it("has no axe violations, with the secret and the dialog showing", async () => {
     const { container } = show([key("k1", "첫 키")], issueOk);
     const check = async () =>

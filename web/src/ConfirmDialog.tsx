@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, type ReactNode } from "react";
 import { SessionWarningContext } from "./sessionWarningContext";
+import "./ConfirmDialog.css";
 
 interface Props {
   title: string;
@@ -69,11 +70,29 @@ export function ConfirmDialog({ title, confirmLabel, busy, onConfirm, onCancel, 
     >
       <h2 id={`${id}-title`}>{title}</h2>
       <div id={`${id}-body`}>{children}</div>
+      {/* Why the buttons wait; each button points here while they do. */}
+      {busy && (
+        <p id={`${id}-busy`} className="confirm-busy">
+          처리하는 중입니다.
+        </p>
+      )}
       <div className="confirm-actions">
-        <button type="button" className="button button--quiet" aria-disabled={busy} onClick={() => !busy && onCancel()}>
+        <button
+          type="button"
+          className="button button--quiet"
+          aria-disabled={busy}
+          aria-describedby={busy ? `${id}-busy` : undefined}
+          onClick={() => !busy && onCancel()}
+        >
           취소
         </button>
-        <button type="button" className="button" aria-disabled={busy} onClick={() => !busy && onConfirm()}>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={busy}
+          aria-describedby={busy ? `${id}-busy` : undefined}
+          onClick={() => !busy && onConfirm()}
+        >
           {confirmLabel}
         </button>
       </div>

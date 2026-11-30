@@ -1,13 +1,64 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { BotIcon } from "../brand/BotIcon";
 import { isAtBottom } from "./follow";
 import type { PendingTurn, Turn } from "./useConversation";
 
-function Bubble({ who, text }: { who: "patient" | "counselor"; text: string }) {
+/**
+ * The counselor's face and name beside what it says. Both are for the eye: the face is decoration
+ * and the name repeats the hidden speaker label, so neither is read.
+ */
+function FromCounselor({ children }: { children: ReactNode }) {
   return (
-    <li className={`bubble bubble--${who}`}>
-      <span className="visually-hidden">{who === "patient" ? "나: " : "상담원: "}</span>
-      {text}
+    <>
+      <BotIcon className="speaker-avatar" />
+      <div className="speaker-words">
+        <p className="speaker-name" aria-hidden="true">
+          문진 도우미
+        </p>
+        {children}
+      </div>
+    </>
+  );
+}
+
+function Bubble({ who, text }: { who: "patient" | "counselor"; text: string }) {
+  const label = <span className="visually-hidden">{who === "patient" ? "나: " : "상담원: "}</span>;
+  if (who === "patient") {
+    return (
+      <li className="bubble bubble--patient">
+        {label}
+        {text}
+      </li>
+    );
+  }
+  return (
+    <li className="speaker">
+      <FromCounselor>
+        <div className="bubble bubble--counselor">
+          {label}
+          {text}
+        </div>
+      </FromCounselor>
     </li>
+  );
+}
+
+/**
+ * Three dots in the counselor's place until its words come, and under them the same in words, shown
+ * and read where they stand (no live region). In the queue the status line says 대기 중 instead.
+ */
+function Typing({ words }: { words: boolean }) {
+  return (
+    <div className="speaker speaker--typing">
+      <FromCounselor>
+        <div className="typing" aria-hidden="true">
+          <span className="typing-dot" />
+          <span className="typing-dot" />
+          <span className="typing-dot" />
+        </div>
+        {words && <p className="typing-words">답을 기다리는 중입니다.</p>}
+      </FromCounselor>
+    </div>
   );
 }
 
@@ -69,12 +120,10 @@ export function ChatLog({ turns, pending, visible, logRef }: Props) {
           {pending !== null && pending.utterance !== null && <Bubble who="patient" text={pending.utterance} />}
           {pending !== null && pending.reply !== "" && <Bubble who="counselor" text={pending.reply} />}
         </ol>
+        {pending !== null && pending.reply === "" && <Typing words={!pending.waiting} />}
         <p className="chat-status" role="status">
           {pending?.waiting === true ? "대기 중" : ""}
         </p>
-        {pending !== null && !pending.waiting && pending.reply === "" && (
-          <p className="chat-status">답을 기다리는 중입니다.</p>
-        )}
       </div>
       {left !== null && said > left && (
         <button

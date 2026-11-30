@@ -1,5 +1,6 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGate, SessionContext } from "../auth";
@@ -40,6 +41,26 @@ describe("Shell", () => {
     expect(screen.queryByRole("link", { name: "계정 설정" })).not.toBeInTheDocument();
   });
 
+  it("puts the brand and the menu in the page's banner, the page in its main region", () => {
+    renderShell("https://auth.example/account");
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByRole("img", { name: "연세대학교" })).toBeVisible();
+    expect(within(banner).getByRole("img", { name: "오픈잇" })).toBeVisible();
+    expect(within(banner).getByText("건강 문진 도우미")).toBeVisible();
+    const menu = within(banner).getByRole("navigation", { name: "주 메뉴" });
+    expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "문진 목록",
+      "API 키",
+      "계정 설정",
+    ]);
+    expect(within(menu).getByRole("button", { name: "로그아웃" })).toBeVisible();
+    expect(within(screen.getByRole("main")).getByRole("heading", { name: "본문" })).toBeVisible();
+  });
+
+  it("has no axe violations", async () => {
+    const { container } = renderShell("https://auth.example/account");
+    expect((await axe.run(container)).violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
 });
 
 const INFO = { csrf_token: "tok", account_console_url: null, idle_timeout_seconds: 1800, expires_in_seconds: 43200 };

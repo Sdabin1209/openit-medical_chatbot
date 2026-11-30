@@ -561,6 +561,16 @@ export interface components {
             selected: boolean;
         };
         /**
+         * Progress
+         * @description Finished items out of the items that apply now.
+         */
+        Progress: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * QuestionnairePage
          * @description The page carries no counselor words (Q15).
          */
@@ -569,6 +579,7 @@ export interface components {
             current_item: string | null;
             /** Items */
             items: components["schemas"]["ItemView"][];
+            progress: components["schemas"]["Progress"];
             /** Sections */
             sections: components["schemas"]["SectionView"][];
             /**

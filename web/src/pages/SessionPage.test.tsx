@@ -46,7 +46,13 @@ async function open(server: Server = fakeServer()) {
 const box = () => screen.getByRole("textbox", { name: "보낼 말" });
 const sendButton = () => screen.getByRole("button", { name: "보내기" });
 const log = () => screen.getByRole("region", { name: "대화 내용" });
-const bubbles = () => within(log()).queryAllByRole("listitem").map((item) => item.textContent);
+/** What a screen reader reads of each bubble: the counselor's face and visible name are hidden from it. */
+function heard(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => part.remove());
+  return copy.textContent ?? "";
+}
+const bubbles = () => within(log()).queryAllByRole("listitem").map(heard);
 const announcer = () => screen.getByTestId("announcer");
 
 async function turnNumber(server: Server, index: number): Promise<SentTurn> {
@@ -1090,6 +1096,80 @@ describe("SessionPage: revisiting an item", () => {
     expect(box()).toHaveFocus();
     await emit(() => turn.done("다시 여쭐게요."));
     expect(bubbles().at(-1)).toBe("상담원: 다시 여쭐게요.");
+  });
+});
+
+describe("SessionPage: the progress strip", () => {
+  const bar = () => screen.getByRole("progressbar", { name: "문진 진행" });
+  const progressed = (done: number, total: number, ids: string[] = []) => {
+    const page = revisitPage(...ids);
+    page.progress = { done, total };
+    return page;
+  };
+
+  it("shows the server's count and the status line above the conversation and the form", async () => {
+    await open(fakeServer({ page: progressed(3, 14) }));
+    expect(screen.getByText("3 / 14 항목")).toBeVisible();
+    expect(bar()).toHaveAttribute("value", "3");
+    expect(bar()).toHaveAttribute("max", "14");
+    expect(screen.getByText("문진을 함께 작성하고 있어요")).toBeVisible();
+    expect(bar().compareDocumentPosition(log())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("moves with every reading of the form after a turn, down too, and says 완료 when the session ends", async () => {
+    const server = fakeServer({ page: progressed(3, 14) });
+    await open(server);
+    const turn = await say(server, "말");
+    server.page = progressed(5, 14);
+    await emit(() => turn.done("답"));
+    await waitFor(() => expect(bar()).toHaveAttribute("value", "5"));
+    expect(screen.getByText("5 / 14 항목")).toBeVisible();
+
+    // A child item turned off: both counts drop (the server's rule).
+    const second = await say(server, "아니요");
+    server.page = progressed(4, 12);
+    await emit(() => second.done("답"));
+    await waitFor(() => expect(screen.getByText("4 / 12 항목")).toBeVisible());
+
+    const last = await say(server, "끝");
+    server.page = progressed(12, 12);
+    await emit(() => last.done("마칩니다", "ended"));
+    await waitFor(() => expect(screen.getByText("완료")).toBeVisible());
+    expect(bar()).toHaveAttribute("value", "12");
+    expect(screen.getByText("답변 정리를 마쳤어요")).toBeVisible();
+  });
+
+  it("moves after a revisit too", async () => {
+    const server = fakeServer({ page: progressed(6, 14, ["a1"]), status: "ended" });
+    await open(server);
+    expect(screen.getByText("완료")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1번 Apple 다시 답하기" }));
+    await userEvent.click(screen.getByRole("button", { name: "이 문항 다시 답하기" }));
+    const turn = await turnNumber(server, 0);
+    server.page = progressed(5, 14);
+    await emit(() => turn.done("Apple을 다시 여쭐게요.", "active"));
+    await waitFor(() => expect(screen.getByText("5 / 14 항목")).toBeVisible());
+    expect(screen.queryByText("완료")).not.toBeInTheDocument();
+  });
+
+  it("shows only the count, never 완료, when the session stops", async () => {
+    const server = fakeServer({ page: progressed(3, 14) });
+    await open(server);
+    const turn = await say(server, "말");
+    await emit(() => turn.error({ status: "aborted", retryable: false, failure_streak: 3 }));
+    await waitFor(() => expect(screen.getByText("문진이 중단되었어요")).toBeVisible());
+    expect(screen.getByText("3 / 14 항목")).toBeVisible();
+    expect(screen.queryByText("완료")).not.toBeInTheDocument();
+  });
+
+  it("stands above the tabs on a narrow screen and stays in sight on either tab", async () => {
+    stubWidth(false);
+    await open(fakeServer({ page: progressed(3, 14) }));
+    expect(bar().compareDocumentPosition(screen.getByRole("tablist"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(bar()).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: /문진표/ }));
+    expect(bar()).toBeVisible();
+    expect(screen.getByText("3 / 14 항목")).toBeVisible();
   });
 });
 

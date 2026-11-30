@@ -4,6 +4,7 @@ import { useSession } from "../auth";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FormPanel } from "../chat/FormPanel";
 import { SessionGone } from "../chat/SessionGone";
+import { SessionStrip } from "../session/SessionStrip";
 import { SessionTabs } from "../chat/SessionTabs";
 import { useConversation } from "../chat/useConversation";
 import { PageTitle } from "../PageTitle";
@@ -56,6 +57,8 @@ function Session({ sessionId }: { sessionId: string }) {
     <div className="session">
       {title}
       <h1 className="visually-hidden">문진</h1>
+      {/* Above the tabs on a narrow screen, so either tab shows it. It moves with each reading of the form. */}
+      <SessionStrip status={talk.status} progress={talk.page?.progress ?? null} />
       {wide ? (
         <div className="session-columns">
           <section aria-label="대화" className="session-column">
