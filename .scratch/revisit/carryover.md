@@ -17,3 +17,8 @@ Sources: the reviews of the revisit work (branch `revisit`, spec `docs/superpowe
 
 - **R12 observation.** When a revisit turns a child item off (Q4 answered "아니요"), its values stay stored and hidden (Q79). If that item is another item's reference item in `phrases.yaml` (`reference_items`, e.g. `Q5_1: [Q4_1]`), its values still reach A's `state` as ANSWERED. Fixed by `tests/domain/turn/test_interpreter_input.py::test_a_turned_off_reference_items_kept_values_still_reach_a`; the rule was not changed. See whether it blurs A's output on the real model.
 - **Correction-scenario measurement.** With `tools/real_visit.py revisit ITEM`, run 20 to 30 correction scenarios (an earlier item, not the current one; an ended session; a correction that turns a child item off; a re-answer that also talks about another item). Measure the share of corrections that reach the saved values, the share of B's questions that ask the right item, and the time to the first token. If they are low, revisit ADR 0017 (its "다음 GPU 실행에서 잴 것").
+
+## From the final re-review (2026-11-30)
+
+- The session list's ended-row link "대화 보기·다시 답하기" also shows for ended sessions of a questionnaire version that is no longer active, where nothing can be re-answered. Fix in the design overhaul: the list link says only "대화 보기"; the full text stays on the result page, which knows `revisitable`.
+- The phase 6 web spec (ended rows: "문진표 보기" only) is older than this change; ADR 0017 records the new link.
