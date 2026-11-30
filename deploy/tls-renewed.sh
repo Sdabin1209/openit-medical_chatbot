@@ -58,6 +58,25 @@ if [[ -r $ROOT/.env ]]; then
         [[ $line == OPENIT_TLS_DIR=* ]] && dir=${line#OPENIT_TLS_DIR=}
     done <"$ROOT/.env"
 fi
+# The value as compose reads it: deploy/new-env.sh writes it in double quotes with "\", '"'
+# and "$" escaped by a backslash; a hand-written line may be single-quoted or bare. It is
+# text, never run.
+dir=${dir%$'\r'}
+if [[ ${#dir} -ge 2 && $dir == \"*\" ]]; then
+    quoted=${dir:1:${#dir}-2}
+    dir=
+    while [[ -n $quoted ]]; do
+        if [[ $quoted == \\?* ]]; then
+            dir+=${quoted:1:1}
+            quoted=${quoted:2}
+        else
+            dir+=${quoted:0:1}
+            quoted=${quoted:1}
+        fi
+    done
+elif [[ ${#dir} -ge 2 && $dir == \'*\' ]]; then
+    dir=${dir:1:${#dir}-2}
+fi
 [[ -n $dir ]] || refuse "OPENIT_TLS_DIR is not set in $ROOT/.env"
 [[ $dir == /* ]] || refuse "OPENIT_TLS_DIR in $ROOT/.env is not an absolute path"
 [[ -d $dir && -w $dir ]] || refuse "OPENIT_TLS_DIR ($dir) is not a writable folder"
