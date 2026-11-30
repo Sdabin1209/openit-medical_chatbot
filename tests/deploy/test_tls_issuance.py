@@ -250,13 +250,14 @@ def _wait_until_served(
     proxy: Proxy, places: Sequence[tuple[int, str]], context: ssl.SSLContext, expected: bytes
 ) -> None:
     """Each (port, name) presents `expected` and `context` verifies it: nginx's new workers
-    take over a moment after the reload."""
+    take over a moment after the reload. A connection reset or refused meanwhile, or a
+    handshake failing (ssl.SSLError is an OSError), is tried again."""
     for port, name in places:
         until = time.monotonic() + _SERVED_TIMEOUT_S
         while True:
             try:
                 presented = _presented(proxy.ports[port], name, context)
-            except ssl.SSLError:
+            except OSError:
                 presented = b""
             if presented == expected:
                 break
