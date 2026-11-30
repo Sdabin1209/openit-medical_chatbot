@@ -44,8 +44,8 @@ describe("Shell", () => {
   it("puts the brand and the menu in the page's banner, the page in its main region", () => {
     renderShell("https://auth.example/account");
     const banner = screen.getByRole("banner");
-    expect(within(banner).getByRole("img", { name: "연세대학교" })).toBeVisible();
-    expect(within(banner).getByRole("img", { name: "오픈잇" })).toBeVisible();
+    expect(within(banner).getByRole("img", { name: "연세대학교 미래캠퍼스 누리집" })).toBeVisible();
+    expect(within(banner).getByRole("img", { name: "오픈잇 누리집" })).toBeVisible();
     expect(within(banner).getByText("건강 문진 도우미")).toBeVisible();
     const menu = within(banner).getByRole("navigation", { name: "주 메뉴" });
     expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual([

@@ -23,6 +23,13 @@
   gap: var(--space-3);
 }
 
+/* Each logo is a link (Q99): at least the minimum target height, no underline under an image. */
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-size-minimum);
+}
+
 .brand-seal {
   width: var(--brand-seal-size);
   height: var(--brand-seal-size);
