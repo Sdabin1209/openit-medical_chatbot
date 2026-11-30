@@ -55,7 +55,7 @@ export function Composer({ draft, canSend, onChange, onSend, boxRef }: Props) {
       <p id={`${id}-count`} className="composer-count">
         {`${count(length)} / ${count(MAX_LENGTH)}자${tooLong ? " (너무 깁니다)" : ""}`}
       </p>
-      <button type="submit" className="button" disabled={!canSend}>
+      <button type="submit" className="button composer-send" disabled={!canSend}>
         보내기
       </button>
     </form>

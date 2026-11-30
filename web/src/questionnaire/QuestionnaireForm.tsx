@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { QuestionnairePage } from "../api/types";
 import { FieldCell } from "./fields";
 import { toBlocks, type Part, type SectionBlocks, type Unit } from "./layout";
@@ -197,17 +197,34 @@ function firstRows(sections: SectionBlocks[]): Map<string, string> {
 }
 
 /** The revisit buttons of the form: which item's confirmation is open, and where the focus goes. */
-function useRowRevisits(page: QuestionnairePage, sections: SectionBlocks[], revisits: Revisits | undefined) {
+function useRowRevisits(
+  page: QuestionnairePage,
+  sections: SectionBlocks[],
+  revisits: Revisits | undefined,
+  form: RefObject<HTMLElement | null>,
+) {
   const id = useId();
   const [open, setOpen] = useState<string | null>(null);
+  /** Counts the confirmations a new reading took away; the focus one held needs a place. */
+  const [dropped, setDropped] = useState(0);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const items = new Map(page.items.map((item) => [item.id, item]));
   const offered = (itemId: string): ItemView | null => {
     const item = items.get(itemId);
     return revisits !== undefined && item?.revisitable === true ? item : null;
   };
-  // An item that is no longer offered (the page was read again) takes its confirmation with it.
-  if (open !== null && offered(open) === null) setOpen(null);
+  // An item that is no longer offered (the page was read again) takes its confirmation with it,
+  // and its button: the focus that was in the confirmation goes to the form, near where it was.
+  if (open !== null && offered(open) === null) {
+    setOpen(null);
+    setDropped((count) => count + 1);
+  }
+  useLayoutEffect(() => {
+    if (dropped === 0) return;
+    // Only a focus that fell with the confirmation; one elsewhere stays where it is.
+    const active = document.activeElement;
+    if (active === null || active === document.body) form.current?.focus({ preventScroll: true });
+  }, [dropped, form]);
   if (revisits === undefined) return null;
 
   const first = firstRows(sections);
@@ -274,8 +291,9 @@ function BlockParts({ prefix, children }: { prefix: string; children: ReactNode 
 export function QuestionnaireForm({ page, highlight, showCurrent, revisits }: Props) {
   const root = useRef<HTMLElement>(null);
   const id = useId();
+  const titleId = useId();
   const sections = toBlocks(page);
-  const rowRevisits = useRowRevisits(page, sections, revisits);
+  const rowRevisits = useRowRevisits(page, sections, revisits, root);
 
   useEffect(() => {
     if (!showCurrent) return;
@@ -286,8 +304,11 @@ export function QuestionnaireForm({ page, highlight, showCurrent, revisits }: Pr
   }, [showCurrent, page.current_item]);
 
   return (
-    <article className="paper" ref={root}>
-      <h2 className="paper-title">{page.title}</h2>
+    // Not a tab stop: the focus lands here only when what held it goes away.
+    <article className="paper" ref={root} tabIndex={-1} aria-labelledby={titleId}>
+      <h2 id={titleId} className="paper-title">
+        {page.title}
+      </h2>
       {sections.map((section) => (
         <section key={section.id} aria-labelledby={`${id}-${section.id}`} className="paper-section">
           <h3 id={`${id}-${section.id}`}>{section.title}</h3>

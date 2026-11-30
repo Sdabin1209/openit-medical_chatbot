@@ -20,4 +20,19 @@ describe("chat layout", () => {
     expect(declarations(".tab-list")).toMatch(/background:/);
     expect(declarations(".session-panel--form [data-current]")).toMatch(/scroll-margin-block:/);
   });
+
+  // WCAG 2.3.3: the dots blink only for those who have not asked the system for less motion.
+  it("stops the waiting dots for reduced motion", () => {
+    expect(declarations(".typing-dot")).toMatch(/animation:/);
+    const reduced = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?\})\s*\}/.exec(rules)?.[1] ?? "";
+    expect(reduced).toMatch(/\.typing-dot\s*\{[^}]*animation:\s*none/);
+  });
+
+  // The send button stands beside the box (mockup), the count under them.
+  it("puts the send button beside the box", () => {
+    expect(declarations(".composer")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/);
+    expect(declarations(".composer-box")).toMatch(/grid-area:\s*box/);
+    expect(declarations(".composer-send")).toMatch(/grid-area:\s*send/);
+    expect(declarations(".composer-count")).toMatch(/grid-area:\s*count/);
+  });
 });

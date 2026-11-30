@@ -14,6 +14,9 @@ const NOTHING = new Set<string>();
 /** The item as the paper shows it: its number and its text. */
 const nameOf = (item: ItemView): string => `${item.prefix}번 ${item.text}`;
 
+/** Why the buttons wait: a turn or a revisit runs, or its outcome is still being read. */
+const WAIT_REASON = "진행 중인 대화가 끝나면 누를 수 있습니다.";
+
 interface ButtonProps {
   item: ItemView;
   /** Its confirmation is open. */
@@ -30,18 +33,28 @@ interface ButtonProps {
  * return to. Its name says which item, for a screen reader that hears it apart from the row.
  */
 export function RevisitButton({ item, expanded, controls, enabled, onPress, buttonRef }: ButtonProps) {
+  const reason = useId();
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className="button button--quiet revisit-button"
-      aria-expanded={expanded}
-      aria-controls={expanded ? controls : undefined}
-      aria-disabled={!enabled}
-      onClick={onPress}
-    >
-      <span className="visually-hidden">{nameOf(item)}</span> 다시 답하기
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="button button--quiet revisit-button"
+        aria-expanded={expanded}
+        aria-controls={expanded ? controls : undefined}
+        aria-disabled={!enabled}
+        aria-describedby={enabled ? undefined : reason}
+        onClick={onPress}
+      >
+        <span className="visually-hidden">{nameOf(item)}</span> 다시 답하기
+      </button>
+      {/* The row has no room for it: only the button's description reads it. */}
+      {!enabled && (
+        <span id={reason} hidden>
+          {WAIT_REASON}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -90,8 +103,19 @@ export function RevisitConfirm({ item, id, enabled, onConfirm, onClose }: Confir
         ))}
       </ul>
       <p className="revisit-note">상담원이 이 문항을 다시 묻습니다. 답하고 나면 남은 문항으로 이어집니다.</p>
+      {!enabled && (
+        <p id={`${own}-wait`} className="revisit-wait">
+          {WAIT_REASON}
+        </p>
+      )}
       <div className="revisit-actions">
-        <button type="button" className="button" aria-disabled={!enabled} onClick={() => enabled && onConfirm()}>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={!enabled}
+          aria-describedby={enabled ? undefined : `${own}-wait`}
+          onClick={() => enabled && onConfirm()}
+        >
           이 문항 다시 답하기
         </button>
         <button type="button" className="button button--quiet" onClick={onClose}>

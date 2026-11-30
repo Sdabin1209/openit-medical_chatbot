@@ -46,9 +46,22 @@ export function LogoutUnconfirmedPage({ csrf, stale }: Props) {
           새로고침
         </button>
       ) : (
-        <button type="button" className="button" aria-disabled={trying} onClick={() => !trying && void again()}>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={trying}
+          aria-describedby={trying ? "logout-trying" : undefined}
+          onClick={() => !trying && void again()}
+        >
           다시 로그아웃
         </button>
+      )}
+      {/* Why the retry waits: it keeps its focus, so it says so. Outside the choice above, so that
+          the one button element stays and keeps the focus when it turns into 새로고침. */}
+      {!reload && trying && (
+        <span id="logout-trying" hidden>
+          로그아웃하는 중입니다.
+        </span>
       )}
     </main>
   );

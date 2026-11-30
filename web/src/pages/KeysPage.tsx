@@ -170,6 +170,15 @@ export function KeysPage() {
     }
   }
 
+  /** Why the issue button waits (it keeps its focus, so it says why), or null while it works. */
+  const issueWait = issuing
+    ? "키를 만드는 중입니다."
+    : load.kind === "loading"
+      ? "키 목록을 불러오는 중입니다."
+      : load.kind === "failed"
+        ? "키 목록을 불러오지 못해 발급할 수 없습니다."
+        : null;
+
   return (
     <>
       <PageTitle name="API 키" />
@@ -199,9 +208,19 @@ export function KeysPage() {
           aria-describedby={problem !== null ? "key-problem" : returned ? "key-returned" : undefined}
           onChange={(event) => setLabel(event.target.value)}
         />
-        <button type="submit" className="button" aria-disabled={issuing || load.kind !== "ready"}>
+        <button
+          type="submit"
+          className="button"
+          aria-disabled={issueWait !== null}
+          aria-describedby={issueWait === null ? undefined : "key-issue-wait"}
+        >
           키 발급
         </button>
+        {issueWait !== null && (
+          <span id="key-issue-wait" hidden>
+            {issueWait}
+          </span>
+        )}
       </form>
       {problem !== null && (
         <p id="key-problem" role="alert">

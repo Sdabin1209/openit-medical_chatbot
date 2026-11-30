@@ -46,7 +46,13 @@ async function open(server: Server = fakeServer()) {
 const box = () => screen.getByRole("textbox", { name: "보낼 말" });
 const sendButton = () => screen.getByRole("button", { name: "보내기" });
 const log = () => screen.getByRole("region", { name: "대화 내용" });
-const bubbles = () => within(log()).queryAllByRole("listitem").map((item) => item.textContent);
+/** What a screen reader reads of each bubble: the counselor's face and visible name are hidden from it. */
+function heard(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => part.remove());
+  return copy.textContent ?? "";
+}
+const bubbles = () => within(log()).queryAllByRole("listitem").map(heard);
 const announcer = () => screen.getByTestId("announcer");
 
 async function turnNumber(server: Server, index: number): Promise<SentTurn> {

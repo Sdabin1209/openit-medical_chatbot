@@ -204,6 +204,12 @@
   font-size: var(--font-size-small);
 }
 
+/* Why the button below waits. */
+.revisit-wait {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
 .revisit-actions {
   display: flex;
   flex-wrap: wrap;

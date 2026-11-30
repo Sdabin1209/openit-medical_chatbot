@@ -151,24 +151,3 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
-
-.confirm {
-  box-sizing: border-box;
-  max-width: min(var(--page-width-narrow), calc(100% - 2 * var(--space-3)));
-  padding: var(--space-4);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-bubble);
-  color: var(--color-text);
-}
-
-.confirm::backdrop {
-  background: var(--color-backdrop);
-}
-
-.confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}

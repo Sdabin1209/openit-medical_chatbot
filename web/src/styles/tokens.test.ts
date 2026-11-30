@@ -57,12 +57,17 @@ const PAIRS: [fg: string, bg: string, minimum: number, use: string][] = [
   ["--color-accent", "--color-line", NON_TEXT, "the progress bar's fill on its track"],
   ["--color-focus", "--color-background", NON_TEXT, "the focus ring, an invalid text box, the warning's edge"],
   ["--color-focus", "--color-surface", NON_TEXT, "the focus ring in the header and the rows"],
+  ["--color-error-text", "--color-error-surface", TEXT, "the words of the error strip"],
+  ["--color-accent", "--color-error-surface", TEXT, "the quiet button in the error strip, its words and edge"],
+  ["--color-border", "--color-error-surface", NON_TEXT, "the edge of that button while it waits"],
+  ["--color-focus", "--color-error-surface", NON_TEXT, "the focus ring in the error strip"],
 ];
 
 /** Colours that carry no information, so no contrast minimum applies (WCAG 1.4.11 "not required"). */
 const DECORATIVE: Record<string, string> = {
   "--color-line": "separators and frames around content; never the edge of a control",
   "--color-backdrop": "the veil behind a modal dialog",
+  "--color-error-line": "the frame of the error strip, whose words and colour carry the message",
 };
 
 /** The rules that may draw with --color-line: each one a separator or a frame, none a control. */
@@ -73,6 +78,7 @@ const LINE_SELECTORS = [
   ".tab-list",
   ".chat-log",
   ".bubble",
+  ".typing",
   ".row",
   ".confirm",
   ".progress-bar",

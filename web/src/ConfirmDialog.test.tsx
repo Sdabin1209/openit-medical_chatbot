@@ -65,3 +65,20 @@ describe("the warning and the tab row", () => {
     expect(body).toMatch(/position:\s*static/);
   });
 });
+
+describe("buttons that wait", () => {
+  it("say why while the work runs, and nothing once it is done", () => {
+    const { rerender } = render(ask("none", true, vi.fn()));
+    for (const name of ["취소", "삭제"]) {
+      const button = screen.getByRole("button", { name, hidden: true });
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAccessibleDescription("처리하는 중입니다.");
+    }
+    expect(screen.getByText("처리하는 중입니다.")).toBeVisible();
+    rerender(ask("none", false, vi.fn()));
+    for (const name of ["취소", "삭제"]) {
+      expect(screen.getByRole("button", { name, hidden: true })).not.toHaveAccessibleDescription();
+    }
+    expect(screen.queryByText("처리하는 중입니다.")).not.toBeInTheDocument();
+  });
+});

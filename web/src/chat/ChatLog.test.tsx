@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { describe, expect, it } from "vitest";
 import { ChatLog } from "./ChatLog";
 import type { PendingTurn, Turn } from "./useConversation";
@@ -9,6 +10,16 @@ const turns: Turn[] = [
   { seq: 2, utterance: "내 말", reply: "둘째 답" },
 ];
 const pending = (reply: string): PendingTurn => ({ utterance: "셋째 말", item: null, reply, waiting: false });
+
+/** What a screen reader reads of an element: its text without the parts hidden from it. */
+function heard(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => part.remove());
+  return copy.textContent ?? "";
+}
+
+/** The three dots that stand for a reply on its way (decoration; the status words speak). */
+const dots = (container: HTMLElement) => container.querySelector(".typing");
 
 /** jsdom does no layout: give the log a height and a scroll position. */
 function sizeLog(scrollTop: number) {
@@ -29,8 +40,53 @@ function sizeLog(scrollTop: number) {
 describe("ChatLog", () => {
   it("shows each turn as the patient's words and the counselor's reply, without a patient bubble for the first", () => {
     render(<ChatLog turns={turns} pending={null} visible />);
-    const bubbles = screen.getAllByRole("listitem").map((item) => item.textContent);
+    const bubbles = screen.getAllByRole("listitem").map(heard);
     expect(bubbles).toEqual(["상담원: 첫 인사", "나: 내 말", "상담원: 둘째 답"]);
+  });
+
+  it("puts the bot's face and the name 문진 도우미 beside the counselor's words, and nothing beside the patient's", () => {
+    const { container } = render(<ChatLog turns={turns} pending={null} visible />);
+    const [first, mine, second] = screen.getAllByRole("listitem");
+    for (const counselor of [first!, second!]) {
+      expect(within(counselor).getByText("문진 도우미")).toBeVisible();
+      // The face is decoration and the name says what the hidden label says: neither is read.
+      expect(counselor.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      expect(within(counselor).getByText("문진 도우미").closest("[aria-hidden='true']")).not.toBeNull();
+    }
+    expect(within(mine!).queryByText("문진 도우미")).toBeNull();
+    expect(mine!.querySelector("svg")).toBeNull();
+    // The bubble itself holds the speaker label and the words only (the browser test finds it so).
+    expect([...container.querySelectorAll(".bubble--counselor")].map((b) => b.textContent)).toEqual([
+      "상담원: 첫 인사",
+      "상담원: 둘째 답",
+    ]);
+    expect(container.querySelector(".bubble--patient")).toHaveTextContent("나: 내 말");
+  });
+
+  it("shows three dots while the reply is on its way, outside the list, and keeps the words for screen readers", () => {
+    const { container, rerender } = render(<ChatLog turns={turns} pending={pending("")} visible />);
+    expect(dots(container)).not.toBeNull();
+    expect(dots(container)!.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(dots(container)!.closest("ol")).toBeNull();
+    expect(screen.getByText("답을 기다리는 중입니다.")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map(heard)).toEqual(["상담원: 첫 인사", "나: 내 말", "상담원: 둘째 답", "나: 셋째 말"]);
+
+    // Waiting in the queue: the dots stay and the status says so.
+    rerender(<ChatLog turns={turns} pending={{ ...pending(""), waiting: true }} visible />);
+    expect(dots(container)).not.toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("대기 중");
+
+    rerender(<ChatLog turns={turns} pending={pending("답")} visible />);
+    expect(dots(container)).toBeNull();
+    expect(screen.queryByText("답을 기다리는 중입니다.")).not.toBeInTheDocument();
+    rerender(<ChatLog turns={turns} pending={null} visible />);
+    expect(dots(container)).toBeNull();
+  });
+
+  it("has no accessibility violations, with the dots showing", async () => {
+    const { container } = render(<ChatLog turns={turns} pending={pending("")} visible />);
+    const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(result.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
   it("follows new text while at the bottom", () => {

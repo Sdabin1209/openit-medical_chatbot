@@ -1,0 +1,42 @@
+/* A question before something is lost (mockup .modal .box): a white card with rounded corners on a
+   veil, its words and buttons in the middle. */
+.confirm {
+  box-sizing: border-box;
+  min-width: min(var(--dialog-min-width), calc(100% - 2 * var(--space-3)));
+  max-width: min(var(--page-width-narrow), calc(100% - 2 * var(--space-3)));
+  padding: var(--dialog-padding-block) var(--dialog-padding-inline);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-bubble);
+  color: var(--color-text);
+  text-align: center;
+}
+
+.confirm::backdrop {
+  background: var(--color-backdrop);
+}
+
+.confirm h2 {
+  margin: 0 0 var(--space-3);
+  color: var(--color-accent);
+  font-size: var(--font-size-dialog-title);
+}
+
+.confirm-busy {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* 560px: tokens.css. */
+@media (width < 560px) {
+  .confirm {
+    padding: var(--dialog-padding-block-narrow) var(--dialog-padding-inline-narrow);
+  }
+}
