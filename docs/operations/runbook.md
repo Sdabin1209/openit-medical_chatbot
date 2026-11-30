@@ -125,7 +125,7 @@ deploy/restore.sh <round> --yes    # 묻지 않는다
 
 `<round>`는 `YYYYMMDD-HHMMSS` 꼴의 회차 이름이다. 서버 밖 사본에서 되살리거나 새 서버로 옮길 때는 2.4절의 순서를 따른다.
 
-실행하기 전에 셸에 `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES`가 없어야 한다(있으면 스크립트가 거절한다). `COMPOSE_PROFILES`, `DOCKER_HOST`, `DOCKER_CONTEXT`는 스크립트가 확인하지 않으므로 직접 지운다(`unset`). 이들이 있으면 다른 설치를 가리킬 수 있다.
+실행하기 전에 셸에 `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES`가 없어야 한다(있으면 스크립트가 거절한다). 시험 설치의 `.env` 안에 있는 `COMPOSE_FILE` 줄(설치 문서 4.1절)은 셸의 것이 아니므로 거절되지 않고, 복원 중의 모든 compose 명령이 그대로 쓴다. `COMPOSE_PROFILES`, `DOCKER_HOST`, `DOCKER_CONTEXT`는 스크립트가 확인하지 않으므로 직접 지운다(`unset`). 이들이 있으면 다른 설치를 가리킬 수 있다.
 
 하는 일, 차례대로:
 

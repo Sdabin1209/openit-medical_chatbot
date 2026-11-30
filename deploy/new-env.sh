@@ -1,0 +1,506 @@
+#!/bin/bash
+# Writes the install's settings file, .env at the repository root (mode 0600), from
+# deploy/openit.env.example: every setting the sample requires, the sample's comments kept
+# (docs/superpowers/specs/2026-11-30-env-maker-design.md). It only writes the file; the
+# install is then the standard command, docker compose up -d --build --force-recreate.
+#
+#   deploy/new-env.sh test|prod [options]
+#   deploy/new-env.sh --help
+#
+# The secrets (the three database passwords, the two client secrets, the session secret,
+# the config client's secret and the model servers' key) are new random letters and digits
+# from openssl, never shown. What a person decides comes from the options or, when one is
+# missing and stdin is a terminal, from a question; with no terminal a missing one is
+# refused. A value is checked before anything is written, and refused by its setting's name.
+#
+#   both modes
+#     --address-limits on|off     OPENIT_ADDRESS_LIMITS (no default, Q92)
+#     --backup-dir PATH           OPENIT_BACKUP_DIR, absolute, outside the repository. It is
+#                                 not made or written to here; if missing, the next steps say
+#                                 how to make it.
+#     the weights, one of:
+#       --hf-repo OWNER/NAME --hf-revision HASH (40 hex digits) and the token, from
+#       --hf-token-file PATH (its first line) or asked without echo; never an option itself
+#       --models-dir PATH         OPENIT_MODELS_DIR, an existing absolute directory
+#     --set NAME=VALUE            an optional setting of the sample (a "# OPENIT_" line),
+#                                 VALUE letters, digits, ".", "_", ":" and "-"; repeatable
+#   prod only
+#     --domain NAME --auth-domain NAME           OPENIT_DOMAIN, OPENIT_AUTH_DOMAIN
+#     --tls-cert FILE --tls-key FILE             OPENIT_TLS_CERT_FILE, OPENIT_TLS_KEY_FILE
+#     --password-list FILE                       OPENIT_PASSWORD_LIST (world-readable)
+#
+# test mode names openit.test and auth.openit.test, makes a self-signed certificate for
+# both in test-tls/ (git ignores it), uses the repository's test password list, and adds a
+# COMPOSE_FILE line: every docker compose command run in the repository (the update
+# command, deploy/restore.sh, the backup and first-admin commands) then also reads
+# deploy/compose.loopback.yaml, which publishes the proxy on 127.0.0.1 only. Its
+# `ports: !override` needs Docker Compose 2.24.4 or later: test mode refuses an older one,
+# and refuses COMPOSE_FILE or COMPOSE_ENV_FILES set in the shell (either would replace the
+# line). Before the file is put in place, `docker compose config` renders it, and it is
+# refused unless every port published is on 127.0.0.1. Prod mode needs no docker.
+#
+# The file is written to a temporary file beside it and linked into place only when it is
+# whole: a run that stops half-way leaves no .env.
+#
+# Exit status:
+#   0  .env written
+#   2  wrong arguments, a value refused or missing: nothing was written
+#   3  .env exists already (it holds the install's secrets): nothing was written
+#   4  a tool is missing, too old or failed (test mode: docker compose, or a port it would
+#      publish beyond 127.0.0.1), or the sample has a required setting this script does
+#      not fill: nothing was written
+set -euo pipefail
+export LC_ALL=C
+umask 077
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+readonly ROOT
+readonly SAMPLE=$ROOT/deploy/openit.env.example
+readonly TARGET=$ROOT/.env
+readonly LOOPBACK=$ROOT/deploy/compose.loopback.yaml
+readonly TEST_PASSWORDS=$ROOT/deploy/keycloak/openit-common-passwords.txt
+readonly TLS_DIR=$ROOT/test-tls
+readonly TEST_DOMAIN=openit.test TEST_AUTH_DOMAIN=auth.openit.test
+readonly SECRETS=(
+    OPENIT_POSTGRES_PASSWORD OPENIT_APP_DB_PASSWORD OPENIT_KEYCLOAK_DB_PASSWORD
+    OPENIT_WEB_CLIENT_SECRET OPENIT_BACKEND_CLIENT_SECRET OPENIT_SESSION_SECRET
+    OPENIT_KEYCLOAK_CONFIG_SECRET OPENIT_VLLM_API_KEY
+)
+# Optional settings that have options of their own.
+readonly OWN_OPTION=" OPENIT_HF_REPO OPENIT_HF_REVISION OPENIT_HF_TOKEN OPENIT_MODELS_DIR "
+readonly VALUE_OPTIONS=" --address-limits --backup-dir --hf-repo --hf-revision --hf-token-file --models-dir --domain --auth-domain --tls-cert --tls-key --password-list "
+readonly PROD_ONLY=" --domain --auth-domain --tls-cert --tls-key --password-list "
+readonly DOMAIN_PATTERN='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+readonly REPO_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+readonly REVISION_PATTERN='^[0-9a-f]{40}$'
+readonly SET_VALUE_PATTERN='^[A-Za-z0-9._:-]+$'
+# Over `docker compose config --format yaml`: a line for each port published anywhere but
+# on 127.0.0.1, or one when no port is found (the output could not be read).
+readonly PORTS_AWK='
+/^[^ ]/ { section = $0; ports = 0; next }
+section != "services:" { next }
+/^  [^ ]/ { service = $1; sub(/:$/, "", service); ports = 0; next }
+/^    [^ ]/ { ports = ($0 == "    ports:"); next }
+ports && /^      - / { n++; host[n] = ""; port[n] = "?"; name[n] = service }
+ports && /^      (- |  )published: / { q = $0; sub(/^.*published: /, "", q); gsub(/"/, "", q); port[n] = q }
+ports && /^      (- |  )host_ip: / { h = $0; sub(/^.*host_ip: /, "", h); gsub(/"/, "", h); host[n] = h }
+END {
+    if (n == 0) { print "no published port was found in it"; exit }
+    for (i = 1; i <= n; i++)
+        if (host[i] != "127.0.0.1")
+            print name[i] " would publish port " port[i] " on " (host[i] == "" ? "every address" : host[i])
+}'
+
+mode=
+declare -A given=()  # option -> its value
+declare -A value=()  # setting -> the value written
+sets=()
+temp=
+tls_temp=
+
+usage() {
+    echo "usage: deploy/new-env.sh test|prod [options]   (deploy/new-env.sh --help)" >&2
+    exit 2
+}
+
+# A refused value or a missing one: exit 2, before anything is written.
+refuse() {
+    echo "new-env: $*; nothing was written" >&2
+    exit 2
+}
+
+failed() {
+    echo "new-env: $*; nothing was written" >&2
+    exit 4
+}
+
+cleanup() {
+    [[ -z $temp ]] || rm -f -- "$temp"
+    [[ -z $tls_temp ]] || rm -rf -- "$tls_temp"
+}
+
+# The option's value, or the answer to a question on the terminal.
+ask() {
+    local option=$1 question=$2
+    if [[ -n ${given[$option]+set} ]]; then
+        REPLY=${given[$option]}
+        return 0
+    fi
+    [[ -t 0 ]] || refuse "$option is missing, and there is no terminal to ask on"
+    printf '%s: ' "$question" >&2
+    IFS= read -r REPLY || refuse "no answer for $option"
+}
+
+is_given() {
+    [[ -n ${given[$1]+set} ]]
+}
+
+# A path written into .env: absolute, one line.
+check_path() {
+    local name=$1 option=$2 path=$3
+    [[ $path == /* ]] || refuse "$name ($option) must be an absolute path"
+    [[ $path != *[[:cntrl:]]* ]] || refuse "$name ($option) holds a control character"
+}
+
+check_file() {
+    check_path "$@"
+    [[ -f $3 ]] || refuse "$1 ($2): $3 is not a file"
+}
+
+# The backup and weights directories go into compose's short volume syntax, split at ":".
+check_directory_path() {
+    check_path "$@"
+    [[ $3 != *:* ]] || refuse "$1 ($2) must not hold \":\""
+    [[ $3 != "$ROOT" && $3 != "$ROOT"/* ]] || refuse "$1 ($2) must be outside this repository"
+}
+
+check_domain() {
+    local name=$1 option=$2 domain=$3
+    ((${#domain} <= 253)) && [[ $domain =~ $DOMAIN_PATTERN ]] ||
+        refuse "$name ($option) must be a domain name in lower case, such as openit.example.org, without https://"
+}
+
+explain_address_limits() {
+    cat >&2 <<'EOF'
+OPENIT_ADDRESS_LIMITS: limits by client address, in the proxy and the app. No default:
+  on   where the proxy sees each client's own address (Docker Engine on Linux)
+  off  where every client shows the same address (Docker Desktop, also with WSL2):
+       with "on" there, one attacker could use up the limit for everyone
+EOF
+}
+
+read_arguments() {
+    (($# >= 1)) || usage
+    case $1 in
+    -h | --help)
+        (($# == 1)) || usage
+        sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
+        exit 0
+        ;;
+    test | prod) mode=$1 ;;
+    *) usage ;;
+    esac
+    shift
+    while (($#)); do
+        if [[ $VALUE_OPTIONS == *" $1 "* ]]; then
+            (($# >= 2)) || refuse "$1 needs a value"
+            ! is_given "$1" || refuse "$1 is given twice"
+            if [[ $mode == test && $PROD_ONLY == *" $1 "* ]]; then
+                refuse "$1 is for prod only: test mode uses $TEST_DOMAIN, $TEST_AUTH_DOMAIN, its own certificate and the test password list"
+            fi
+            given[$1]=$2
+            shift 2
+        elif [[ $1 == --set ]]; then
+            (($# >= 2)) || refuse "--set needs NAME=VALUE"
+            sets+=("$2")
+            shift 2
+        else
+            # Only an option's name is shown: a stray value might be a secret.
+            if [[ $1 == --* ]]; then
+                echo "new-env: unknown option ${1%%=*}" >&2
+            else
+                echo "new-env: unexpected argument" >&2
+            fi
+            usage
+        fi
+    done
+}
+
+# The sample's optional settings (its "# OPENIT_...=" lines), one per line.
+optional_settings() {
+    sed -n 's/^# \(OPENIT_[A-Z0-9_]*\)=.*/\1/p' "$SAMPLE"
+}
+
+read_sets() {
+    local entry name setting known
+    known=$(optional_settings)
+    for entry in "${sets[@]}"; do
+        [[ $entry == *=* ]] || refuse "--set needs NAME=VALUE"
+        name=${entry%%=*}
+        setting=${entry#*=}
+        [[ $name =~ ^OPENIT_[A-Z0-9_]+$ ]] && grep -qx -- "$name" <<<"$known" ||
+            refuse "$name (--set) is not an optional setting of deploy/openit.env.example"
+        [[ $OWN_OPTION != *" $name "* ]] ||
+            refuse "$name (--set) has an option of its own (deploy/new-env.sh --help)"
+        [[ -z ${value[$name]+set} ]] || refuse "$name (--set) is given twice"
+        [[ $setting =~ $SET_VALUE_PATTERN ]] ||
+            refuse "the value of $name (--set) may hold only letters, digits, \".\", \"_\", \":\" and \"-\""
+        value[$name]=$setting
+    done
+}
+
+read_prod() {
+    ask --domain "OPENIT_DOMAIN, the service's domain name (such as openit.example.org)"
+    check_domain OPENIT_DOMAIN --domain "$REPLY"
+    value[OPENIT_DOMAIN]=$REPLY
+    ask --auth-domain "OPENIT_AUTH_DOMAIN, the login server's domain name (such as auth.openit.example.org)"
+    check_domain OPENIT_AUTH_DOMAIN --auth-domain "$REPLY"
+    [[ $REPLY != "${value[OPENIT_DOMAIN]}" ]] ||
+        refuse "OPENIT_AUTH_DOMAIN (--auth-domain) must differ from OPENIT_DOMAIN"
+    value[OPENIT_AUTH_DOMAIN]=$REPLY
+    ask --tls-cert "OPENIT_TLS_CERT_FILE, the certificate's full chain for both names (PEM file)"
+    check_file OPENIT_TLS_CERT_FILE --tls-cert "$REPLY"
+    value[OPENIT_TLS_CERT_FILE]=$REPLY
+    ask --tls-key "OPENIT_TLS_KEY_FILE, its key (PEM file)"
+    check_file OPENIT_TLS_KEY_FILE --tls-key "$REPLY"
+    value[OPENIT_TLS_KEY_FILE]=$REPLY
+    ask --password-list "OPENIT_PASSWORD_LIST, the file of refused passwords (docs/operations/install.md 9)"
+    check_file OPENIT_PASSWORD_LIST --password-list "$REPLY"
+    [[ -r $REPLY && -s $REPLY ]] ||
+        refuse "OPENIT_PASSWORD_LIST (--password-list): $REPLY is empty or you cannot read it"
+    (($(stat -L -c '0%a' -- "$REPLY") & 4)) ||
+        refuse "OPENIT_PASSWORD_LIST (--password-list): every user must be able to read it (chmod 644)"
+    value[OPENIT_PASSWORD_LIST]=$REPLY
+}
+
+read_token() {
+    local file token=
+    if is_given --hf-token-file; then
+        file=${given[--hf-token-file]}
+        [[ -f $file && -r $file ]] || refuse "--hf-token-file: that is not a file you can read"
+        IFS= read -r token <"$file" || true
+        token=${token%$'\r'}
+        [[ $token =~ ^[[:graph:]]+$ ]] ||
+            refuse "OPENIT_HF_TOKEN: the first line of --hf-token-file is empty or holds spaces"
+        if (($(stat -L -c '0%a' -- "$file") & 044)); then
+            echo "new-env: warning: --hf-token-file can be read by others than its owner (chmod 600 it, or delete it once the install is up)" >&2
+        fi
+    else
+        [[ -t 0 ]] ||
+            refuse "OPENIT_HF_TOKEN is missing (--hf-token-file), and there is no terminal to ask on"
+        IFS= read -rs -p "OPENIT_HF_TOKEN, a token that may read the repository (not shown): " token ||
+            refuse "no answer for OPENIT_HF_TOKEN"
+        echo >&2
+        [[ $token =~ ^[[:graph:]]+$ ]] || refuse "OPENIT_HF_TOKEN: empty or holds spaces"
+    fi
+    value[OPENIT_HF_TOKEN]=$token
+}
+
+read_weights() {
+    local source
+    if is_given --models-dir && { is_given --hf-repo || is_given --hf-revision || is_given --hf-token-file; }; then
+        refuse "OPENIT_MODELS_DIR (--models-dir) and the OPENIT_HF_ settings are two sources of the weights: give one"
+    elif is_given --models-dir; then
+        source=dir
+    elif is_given --hf-repo || is_given --hf-revision || is_given --hf-token-file; then
+        source=hf
+    else
+        [[ -t 0 ]] || refuse "the weights are missing: --hf-repo, --hf-revision and --hf-token-file, or --models-dir"
+        printf 'The weights: hf or dir (download from Hugging Face, or a directory on this server): ' >&2
+        IFS= read -r source || refuse "no answer for the weights"
+        [[ $source == hf || $source == dir ]] || refuse "the weights: hf or dir"
+    fi
+    if [[ $source == dir ]]; then
+        ask --models-dir "OPENIT_MODELS_DIR, the absolute path of the directory with both model folders"
+        check_directory_path OPENIT_MODELS_DIR --models-dir "$REPLY"
+        [[ -d $REPLY ]] || refuse "OPENIT_MODELS_DIR (--models-dir): $REPLY is not a directory"
+        value[OPENIT_MODELS_DIR]=$REPLY
+        return 0
+    fi
+    ask --hf-repo "OPENIT_HF_REPO, the Hugging Face repository (owner/name)"
+    [[ $REPLY =~ $REPO_PATTERN ]] || refuse "OPENIT_HF_REPO (--hf-repo) must be owner/name"
+    value[OPENIT_HF_REPO]=$REPLY
+    ask --hf-revision "OPENIT_HF_REVISION, the full commit hash to serve (40 hex digits)"
+    [[ $REPLY =~ $REVISION_PATTERN ]] ||
+        refuse "OPENIT_HF_REVISION (--hf-revision) must be a full commit hash, 40 hex digits in lower case, not a branch or tag"
+    value[OPENIT_HF_REVISION]=$REPLY
+    read_token
+}
+
+read_values() {
+    if [[ $mode == prod ]]; then
+        read_prod
+    else
+        [[ $ROOT != *:* ]] || refuse "the repository's path holds \":\", which COMPOSE_FILE cannot hold"
+        value[OPENIT_DOMAIN]=$TEST_DOMAIN
+        value[OPENIT_AUTH_DOMAIN]=$TEST_AUTH_DOMAIN
+        value[OPENIT_TLS_CERT_FILE]=$TLS_DIR/tls.crt
+        value[OPENIT_TLS_KEY_FILE]=$TLS_DIR/tls.key
+        [[ -f $TEST_PASSWORDS && -s $TEST_PASSWORDS ]] || failed "$TEST_PASSWORDS is missing"
+        (($(stat -L -c '0%a' -- "$TEST_PASSWORDS") & 4)) ||
+            refuse "OPENIT_PASSWORD_LIST: every user must be able to read $TEST_PASSWORDS (chmod -R a+rX deploy, docs/operations/install.md 3)"
+        value[OPENIT_PASSWORD_LIST]=$TEST_PASSWORDS
+    fi
+    is_given --address-limits || [[ ! -t 0 ]] || explain_address_limits
+    ask --address-limits "OPENIT_ADDRESS_LIMITS, on or off"
+    [[ $REPLY == on || $REPLY == off ]] || refuse "OPENIT_ADDRESS_LIMITS (--address-limits) must be on or off"
+    value[OPENIT_ADDRESS_LIMITS]=$REPLY
+    ask --backup-dir "OPENIT_BACKUP_DIR, the absolute path of the backup directory (such as /srv/openit-backups)"
+    check_directory_path OPENIT_BACKUP_DIR --backup-dir "$REPLY"
+    [[ ! -e $REPLY || -d $REPLY ]] || refuse "OPENIT_BACKUP_DIR (--backup-dir): $REPLY is not a directory"
+    value[OPENIT_BACKUP_DIR]=$REPLY
+    read_weights
+    read_sets
+}
+
+make_secrets() {
+    local name secret
+    command -v openssl >/dev/null || failed "openssl is not installed"
+    for name in "${SECRETS[@]}"; do
+        secret=$(openssl rand -hex 32 2>/dev/null) || failed "openssl rand failed"
+        [[ $secret =~ ^[0-9a-f]{64}$ ]] || failed "openssl rand gave no secret"
+        value[$name]=$secret
+    done
+}
+
+# $1 as a double-quoted value of compose's .env: "\", '"' and "$" escaped.
+quoted() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//\$/\\\$}
+    printf -v REPLY '"%s"' "$text"
+}
+
+# The sample with every value filled in, into $content. Exit 4 when the sample requires a
+# setting with no value here, or a value has no line in the sample.
+fill_sample() {
+    local line name missing=() name_used
+    declare -A used=()
+    content="# Written by deploy/new-env.sh $mode on $(date -u +%Y-%m-%d). Never commit it."$'\n'
+    if [[ $mode == test ]]; then
+        quoted "$ROOT/compose.yaml:$LOOPBACK"
+        content+="# A test install: every docker compose command in the repository also reads"$'\n'
+        content+="# deploy/compose.loopback.yaml, which publishes the proxy on 127.0.0.1 only."$'\n'
+        content+="COMPOSE_FILE=$REPLY"$'\n\n'
+    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line =~ ^(OPENIT_[A-Z0-9_]+)=$ ]]; then
+            name=${BASH_REMATCH[1]}
+            if [[ -z ${value[$name]:-} ]]; then
+                missing+=("$name")
+                continue
+            fi
+        elif [[ $line =~ ^#\ (OPENIT_[A-Z0-9_]+)= && -n ${value[${BASH_REMATCH[1]}]+set} ]]; then
+            name=${BASH_REMATCH[1]}
+        else
+            content+=$line$'\n'
+            continue
+        fi
+        quoted "${value[$name]}"
+        content+="$name=$REPLY"$'\n'
+        used[$name]=yes
+    done <"$SAMPLE"
+    ((${#missing[@]} == 0)) ||
+        failed "deploy/openit.env.example requires ${missing[*]}, which this script does not fill: add it here"
+    for name_used in "${!value[@]}"; do
+        [[ -n ${used[$name_used]:-} ]] || failed "$name_used has no line in deploy/openit.env.example"
+    done
+}
+
+# A self-signed certificate for both test names, in test-tls/.
+make_certificate() {
+    mkdir -p -- "$TLS_DIR"
+    chmod 755 -- "$TLS_DIR"
+    tls_temp=$(mktemp -d "$TLS_DIR/.new.XXXXXX") || failed "cannot write in $TLS_DIR"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+        -subj "/CN=$TEST_DOMAIN" -addext "subjectAltName=DNS:$TEST_DOMAIN,DNS:$TEST_AUTH_DOMAIN" \
+        -keyout "$tls_temp/tls.key" -out "$tls_temp/tls.crt" >/dev/null 2>&1 ||
+        failed "openssl could not make the test certificate"
+    chmod 600 -- "$tls_temp/tls.key"
+    chmod 644 -- "$tls_temp/tls.crt"
+    mv -f -- "$tls_temp/tls.key" "$TLS_DIR/tls.key"
+    mv -f -- "$tls_temp/tls.crt" "$TLS_DIR/tls.crt"
+    rmdir -- "$tls_temp"
+    tls_temp=
+}
+
+# Test mode: Compose that understands deploy/compose.loopback.yaml's `ports: !override`.
+check_compose_version() {
+    local found version
+    found=$(docker compose version --short </dev/null 2>/dev/null) ||
+        failed "test mode needs docker compose (Docker Compose 2.24.4 or later), which did not answer"
+    found=${found%%$'\n'*}
+    version=${found#v}
+    if [[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+        local -i major=10#${BASH_REMATCH[1]} minor=10#${BASH_REMATCH[2]} patch=10#${BASH_REMATCH[3]}
+        ((major > 2 || (major == 2 && (minor > 24 || (minor == 24 && patch >= 4))))) && return 0
+    fi
+    failed "test mode needs Docker Compose 2.24.4 or later (deploy/compose.loopback.yaml's ports: !override); docker compose version --short says $found"
+}
+
+# Test mode: the written file, rendered by Compose as every command in the repository will
+# read it (its COMPOSE_FILE line included), publishes on 127.0.0.1 only. The rendering holds
+# the secrets: it goes to awk through a pipe, and nowhere else.
+check_published() {
+    local verdict
+    verdict=$(docker compose --project-directory "$ROOT" --env-file "$temp" config --format yaml \
+        </dev/null | awk "$PORTS_AWK") ||
+        failed "docker compose config refused the written file (above)"
+    [[ -z $verdict ]] || failed "with the written file, $(tr '\n' ';' <<<"$verdict" | sed 's/;$//; s/;/; /g'), not on 127.0.0.1 only"
+}
+
+write_file() {
+    temp=$(mktemp "$ROOT/.env.new.XXXXXX") || failed "cannot write in $ROOT"
+    chmod 600 -- "$temp"
+    printf '%s' "$content" >"$temp" || failed "cannot write $temp"
+    [[ $mode != test ]] || check_published
+    # A hard link: in place at once and whole, and never over a file that appeared meanwhile.
+    if ! ln -T -- "$temp" "$TARGET" 2>/dev/null; then
+        [[ ! -e $TARGET ]] || {
+            echo "new-env: $TARGET appeared meanwhile; it was left alone" >&2
+            exit 3
+        }
+        failed "cannot write $TARGET"
+    fi
+    rm -f -- "$temp"
+    temp=
+}
+
+next_steps() {
+    local backups=${value[OPENIT_BACKUP_DIR]}
+    echo "Wrote $TARGET (mode 0600) for a $mode install."
+    if [[ $mode == test ]]; then
+        echo "Its certificate, $TLS_DIR/tls.crt, is self-signed for $TEST_DOMAIN and $TEST_AUTH_DOMAIN."
+    fi
+    if [[ -n ${SUDO_USER:-} ]]; then
+        echo "It is root's (run with sudo): run docker compose with sudo too."
+    fi
+    echo
+    echo "Next, in $ROOT (docs/operations/install.md 5 and 6):"
+    if [[ ! -d $backups ]]; then
+        echo "  sudo install -d -m 700 $backups    # the backup directory, before the first start"
+    fi
+    echo "  docker compose up -d --build --force-recreate"
+    echo "  docker compose ps --all"
+    echo "  docker compose exec backup /opt/openit/backup.sh now"
+    echo "  docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>"
+    if [[ $mode == test ]]; then
+        echo
+        echo "The proxy answers on this server's 127.0.0.1 only. From your own computer:"
+        echo "  ssh -N -L 443:127.0.0.1:443 -L 8443:127.0.0.1:8443 <user>@<this server>"
+        echo "  (port 443 there needs administrator rights), and in its hosts file the line"
+        echo "  127.0.0.1 $TEST_DOMAIN $TEST_AUTH_DOMAIN"
+        echo "then open https://$TEST_DOMAIN/ and accept the self-signed certificate."
+    fi
+}
+
+main() {
+    read_arguments "$@"
+    if [[ $mode == test ]]; then
+        local setting
+        for setting in COMPOSE_FILE COMPOSE_ENV_FILES; do
+            [[ -z ${!setting+set} ]] ||
+                refuse "$setting is set in this shell; it would replace the COMPOSE_FILE line test mode writes. Unset $setting"
+        done
+    fi
+    if [[ -e $TARGET || -L $TARGET ]]; then
+        echo "new-env: $TARGET exists already; it holds the install's secrets and was left alone (changing a secret: docs/operations/runbook.md 4)" >&2
+        exit 3
+    fi
+    [[ -f $SAMPLE ]] || failed "$SAMPLE is missing"
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    [[ $mode != test ]] || check_compose_version
+    read_values
+    make_secrets
+    fill_sample
+    [[ $mode != test ]] || make_certificate
+    write_file
+    next_steps
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

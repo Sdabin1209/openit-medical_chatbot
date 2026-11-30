@@ -117,7 +117,37 @@ Docker를 쓸 수 있는 사람(root, `docker` 그룹)은 서버의 root와 같�
 
 ### 4.1 파일 만들기
 
-설정은 `.env` 하나다. 견본 `deploy/openit.env.example`에 모든 설정과 그 뜻이 있다. 처음부터 주인만 읽게 만든다.
+설정은 `.env` 하나다. 견본 `deploy/openit.env.example`에 모든 설정과 그 뜻이 있다.
+
+**명령으로 만들기.** `deploy/new-env.sh`가 견본으로 `.env`(0600)를 쓴다. 비밀값 여덟 개는 새 난수(영문자와 숫자)로 채우고 보여 주지 않는다. 사람이 정할 값은 옵션으로 주고, 빠진 것은 터미널에서 묻는다(터미널이 없으면 거절한다). 값은 쓰기 전에 확인하고, 틀리면 그 설정 이름을 말하며 아무것도 쓰지 않는다. 이미 `.env`가 있으면 거절한다. 다 쓰고 나면 다음에 할 일(5, 6절)을 보여 준다. 옵션 전체는 `deploy/new-env.sh --help`에 있다.
+
+```
+# 운영: 두 이름, 공인 인증서, 운영 차단 목록(9절)
+deploy/new-env.sh prod --domain openit.example.org --auth-domain auth.openit.example.org \
+  --tls-cert /etc/ssl/openit/fullchain.pem --tls-key /etc/ssl/openit/privkey.pem \
+  --password-list /etc/openit/passwords.txt \
+  --address-limits on --backup-dir /srv/openit-backups --models-dir /srv/openit-models
+
+# 시험: 비공개 Hugging Face 저장소에서 가중치를 받고, 선택 설정 하나를 바꾼다
+deploy/new-env.sh test --address-limits on --backup-dir /srv/openit-backups \
+  --hf-repo Sdabin1209/OpenitModel --hf-revision <전체 커밋 해시 40자> \
+  --hf-token-file <토큰 한 줄만 든 파일> \
+  --set OPENIT_VLLM_GPU_MEMORY_UTILIZATION=0.225
+```
+
+- 주소별 제한 `--address-limits`는 기본값이 없다(4.5절). 빠지면 설명을 보이고 묻는다.
+- 백업 디렉터리 `--backup-dir`는 저장소 밖의 절대 경로다. 명령은 그 안에 쓰지 않는다. 없으면 만드는 명령(4.6절)을 다음 할 일에 보여 준다.
+- 가중치(4.7절)는 `--hf-repo`, `--hf-revision`과 토큰, 또는 `--models-dir` 가운데 하나다. 토큰은 명령줄에 두지 않는다. `--hf-token-file`의 첫 줄에서 읽거나, 화면에 보이지 않게 묻는다.
+- `--set NAME=VALUE`는 견본에서 `# OPENIT_`로 시작하는 선택 설정만 받는다. 값은 영문자, 숫자, `.`, `_`, `:`, `-`만 된다. 범위(4.8절)는 앱과 compose가 확인한다.
+- **시험(`test`)** 은 이름을 `openit.test`와 `auth.openit.test`로 하고, 두 이름의 자체 서명 인증서를 저장소의 `test-tls/`(git이 무시한다)에 만들고, 차단 목록은 저장소의 시험 목록(4.4절)을 쓴다. `.env`에 `COMPOSE_FILE` 줄을 넣어, 저장소 루트의 모든 `docker compose` 명령(5절의 설치, 갱신, 복원 명령 `deploy/restore.sh`, 백업과 첫 관리자 명령)이 `deploy/compose.loopback.yaml`을 함께 읽게 한다. 그 파일은 프록시를 서버의 127.0.0.1에만 게시한다. 다른 컴퓨터에서는 SSH 터널(`ssh -N -L 443:127.0.0.1:443 -L 8443:127.0.0.1:8443 <user>@<server>`)로 들어오고, 그 컴퓨터의 hosts 파일에서 두 이름을 127.0.0.1로 둔다. 설치 명령에 `-f`로 주지 않는 까닭은, 그러면 복원 명령이 다시 띄울 때(`docker compose up -d --build --force-recreate`) 덮어쓰기가 빠져 80과 443이 모든 주소에 게시되기 때문이다.
+- 시험 모드는 Docker Compose 2.24.4 이상이어야 한다(덮어쓰기의 `ports: !override`). 더 낮은 판이면 찾은 판을 말하며 거절한다. 셸에 `COMPOSE_FILE`이나 `COMPOSE_ENV_FILES`가 있어도 거절한다(`.env`의 줄을 대신하게 된다). 파일을 제자리에 두기 전에 `docker compose config`로 펼쳐 보고, 게시하는 포트가 하나라도 127.0.0.1 밖이면 거절한다. 운영 모드는 docker를 쓰지 않는다.
+- `--hf-token-file`을 그룹이나 다른 사용자가 읽을 수 있으면 경고만 한다(`chmod 600`).
+- 종료 코드: 0 썼다, 2 인자나 값이 틀렸거나 빠졌다, 3 `.env`가 이미 있다, 4 도구가 없거나 낮은 판이거나 실패했다(시험 모드에서 127.0.0.1 밖에 게시하게 되는 경우 포함), 또는 견본에 이 명령이 채우지 않는 필수 설정이 있다. 0이 아니면 `.env`는 없다. 도중에 끊겨도 `.env`는 다 쓴 뒤에야 생긴다.
+- `sudo`로 실행하면 `.env`가 root의 것이 되어, `docker compose`도 `sudo`로 실행해야 한다.
+
+시험(`tests/deploy/test_new_env.py`)이 이 명령이 견본의 모든 필수 설정을 채우는지, 시험 설치가 127.0.0.1에만 게시하는지(`docker compose config`), 시험 설치의 `.env`로 묶음이 뜨는지(가짜 모델) 본다. 견본에 필수 설정이 새로 생기면 명령이 그 이름을 말하며 거절하므로, 명령을 고치기 전에는 시험이 실패한다. 실제 GPU 서버에서는 아직 이 명령으로 설치해 보지 않았다.
+
+**손으로 만들기.** 처음부터 주인만 읽게 만든다.
 
 ```
 install -m 600 deploy/openit.env.example .env
