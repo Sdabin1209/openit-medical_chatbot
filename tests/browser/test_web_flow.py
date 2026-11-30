@@ -327,6 +327,7 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     await page.goto(watch.base_url + "/")
     await expect(page.get_by_role("link", name="로그인")).to_be_visible()
     await watch.screen("login")
+    await watch.shot(f"welcome-{label}")
     await page.get_by_role("link", name="로그인").click()
     await expect(page.locator("#kc-login")).to_be_visible()
     await expect(page.locator("html")).to_have_attribute("lang", "ko")
@@ -343,6 +344,7 @@ async def _visit(watch: Watch, site: Site, models: Models, *, narrow: bool, labe
     # Waiting for approval.
     await expect(page.get_by_text("관리자 승인 후 이용할 수 있습니다.")).to_be_visible()
     await watch.screen("not-approved")
+    await watch.shot(f"not-approved-{label}")
     await page.get_by_role("button", name="로그아웃").click()
     await expect(page.get_by_role("link", name="로그인")).to_be_visible()
 

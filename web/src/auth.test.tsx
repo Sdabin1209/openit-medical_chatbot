@@ -102,6 +102,16 @@ describe("AuthGate", () => {
     });
     renderGate();
     expect(await screen.findByRole("alert")).toHaveTextContent("로그인 서비스에 연결할 수 없습니다");
+    // Outside the login, in the signed-out frame.
+    expect(screen.getByRole("banner")).toHaveTextContent("건강 문진 도우미");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("says it is loading inside the signed-out frame, so the page does not jump when the answer comes", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    renderGate();
+    expect(screen.getByRole("status")).toHaveTextContent("불러오는 중입니다.");
+    expect(screen.getByRole("banner")).toHaveTextContent("건강 문진 도우미");
   });
 
   it("does not blame the login service for other failures", async () => {

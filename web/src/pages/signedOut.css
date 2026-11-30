@@ -1,0 +1,107 @@
+/* Outside the login (SignedOutFrame): the gray ground fills the window under the brand, the
+   content sits on a white card. */
+.signed-out {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--color-surface);
+}
+
+.signed-out-main {
+  flex: 1;
+  width: 100%;
+  padding-block: var(--space-5);
+}
+
+.signed-out-card {
+  box-sizing: border-box;
+  padding: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-background);
+}
+
+.signed-out-card > h1:first-child {
+  margin-top: 0;
+}
+
+/* The welcome page (LoginPage): the start screen's look, then a note and the three steps. */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+
+.welcome-note {
+  max-width: var(--page-width-narrow);
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.steps-title {
+  margin: var(--space-5) 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+  text-align: center;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--step-number-size);
+  height: var(--step-number-size);
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-strong);
+}
+
+.step-title {
+  margin: 0;
+  font-size: var(--font-size-body);
+}
+
+.step-text {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* 560px: tokens.css. One step under another, and a narrower margin round the card. */
+@media (width < 560px) {
+  .signed-out-main {
+    padding-block: var(--space-3);
+  }
+
+  .signed-out-card {
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

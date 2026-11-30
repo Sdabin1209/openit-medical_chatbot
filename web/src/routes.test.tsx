@@ -18,5 +18,7 @@ describe("routes", () => {
     );
     render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/nope"] })} />);
     expect(await screen.findByRole("heading", { name: "찾을 수 없는 화면입니다" })).toBeVisible();
+    // The shell's own main holds it: no main inside a main.
+    expect(screen.getAllByRole("main")).toHaveLength(1);
   });
 });

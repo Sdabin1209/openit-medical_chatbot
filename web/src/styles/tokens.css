@@ -103,6 +103,8 @@
   /* The start screen (mockup .mid, .big, .desc, .bigb, .av.lg); each second value below 560px. */
   --start-icon-size: 5.5rem;
   --start-icon-size-narrow: 4.5rem;
+  /* The numbered circle of each step on the welcome page. */
+  --step-number-size: 2rem;
   --font-size-start-title: 2.75rem;
   --font-size-start-title-narrow: 2rem;
   --font-size-start-text: 1.125rem;
@@ -118,6 +120,8 @@
   --radius-field: 0.625rem;
   --radius-bubble: 0.875rem;
   --radius-button-large: 0.875rem;
+  /* The card of the screens outside the login: as round as the large button on it. */
+  --radius-card: 0.875rem;
 
   --target-size: 2.75rem;
   /* WCAG 2.5.8 (AA): 24px. Only where 44px would grow a row, as the logo links on a phone. */
