@@ -1,0 +1,13 @@
+# Over compose.yaml for a test install (deploy/new-env.sh test writes it into .env's
+# COMPOSE_FILE, so every docker compose command in the repository reads it): the proxy
+# publishes on this server's 127.0.0.1 only, so its public address leads nowhere. Reach it
+# through an SSH tunnel (docs/operations/install.md 4.1). Nothing else changes.
+#
+# `ports: !override` needs Docker Compose 2.24.4 or later (tests/deploy/compose.gpu.yaml).
+
+services:
+  proxy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:8443:8443"
