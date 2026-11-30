@@ -149,6 +149,7 @@
 | 앱 기반 | `python:3.12.16-slim-trixie` | `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | 2026-11-28 |
 | 웹 빌드 | `node:24.22.3-trixie-slim` | `sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4` | 2026-11-24 |
 | 프록시 | `nginx:1.30.8-alpine-slim` | `sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900` | `reverse-proxy-choice.md`의 값. 이번에 이 digest로 `nginx -t`와 템플릿 동작을 실측했다 |
+| 출시 점검(7단계 3부) | `ghcr.io/aquasecurity/trivy:0.76.2` | `sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb` | 릴리스와 이미지 2026-11-05(Docker Hub `aquasec/trivy:0.76.2`도 같은 digest). 확인 2026-11-30: GitHub 릴리스, 두 레지스트리의 digest, Trivy 보안 권고(2.1절), Rekor 기록 |
 
 - **config-cli와 Keycloak 26.8.2:** config-cli 6.6.0(2026-11-24)의 시험 목록은 Keycloak 26.0.5, 26.1.0, 26.5.5, 26.6.2, 26.7.4, 26.8.1이고 기본은 26.8.1이다 [KCC README "Compatibility with keycloak"]. **26.8.2용으로 빌드된 이미지는 없다**(`6.6.0-26.8.2` 태그 404). 가장 가까운 `6.6.0-26.8.1`을 26.8.2에 대해 돌려 realm 적용이 되는 것을 실측했다(4.3절). 이미지의 Keycloak 클라이언트 라이브러리 판과 서버 판이 다른 조합이라는 점은 알려진 위험으로 남는다. 26.8.3 이상이 나오면 `latest-26.8.x` 태그가 생기는지 본다.
 - **Keycloak 이미지 태그:** `26.8.2`, `26.8`, `latest`, `26.8.2-3`이 같은 digest다. 리비전 `-0`~`-2`는 다른 digest다. 리비전 접미사는 기반 이미지의 보안 갱신이므로 digest로 고정하면 갱신 시 의식적으로 올린다.
@@ -167,7 +168,26 @@
 - **vLLM:** GitHub 권고 목록(최근 10건, 제목만)에 GHSA-xgh8-qwjh-q853(Moderate 6.5, `/v1/system…` 경로가 `--trust-request-chat-template` 검사를 건너뜀, 요청의 `chat_template_kwargs`로 시스템 블록을 바꿀 수 있음)이 있다. 상세 쪽은 영향 범위를 "0.32.0rc0 이상 0.34.0 이하"와 "0.32.0rc0~0.33.0"으로 모순되게 적고, 고친 판을 0.34.0이라 한다(본문과 필드가 다름, 어느 쪽이 맞는지 미검증). 모델 서버는 내부망에서 `--api-key`로만 열려 있으므로 노출은 앱뿐이다. 앱이 보내는 요청에는 `chat_template_kwargs`로 `enable_thinking`만 넣는다. 그 밖의 Moderate는 멀티모달·음성 입력을 쓰는 경로라 우리와 관계가 없다(제목 기준, 미검증). 목록: `https://github.com/vllm-project/vllm/security/advisories`.
 - **nginx:** `reverse-proxy-choice.md` 6.x의 표를 따른다. 1.30.8이 2026-11-23 현재의 stable 수정판이다.
 - **Docker:** 최신 릴리스는 Docker Engine(moby) 29.10.1(2026-11-24), Compose 5.8.1(2026-11-27, GitHub)이다. 이 PC의 Desktop은 Engine 28.5.1, Compose 2.40.3이다. 이 노트의 Compose 동작은 2.40.3에서 시험했다. 문법에 필요한 최소 판: `!override`, `!reset`(2.24 이상으로 알고 있음, 기억, 미검증), `healthcheck.start_interval`(2.20.2), `depends_on.required`(2.20.0) [C-spec]. 설치 문서에 "Compose 2.24 이상"을 적고 `docker compose version`으로 검사하게 한다.
-- Python 3.12.16, Node 24.22.3, 이미지 기반 OS의 보안 권고는 읽지 않았다(미검증). 배포 전 이미지 스캔(예: Trivy)을 SBOM 단계(carryover "Backups, logs, supply chain")에 넣는다.
+- Python 3.12.16, Node 24.22.3, 이미지 기반 OS의 보안 권고는 이 노트에서 따로 읽지 않는다. 출시 전 `deploy/release-check.sh`(Trivy)가 잠금 파일과 고정 이미지 전부의 알려진 취약점을 본다(2.2절).
+- **Trivy(2026-11-30 확인):** 저장소의 보안 권고 다섯 건을 모두 읽었다(`https://github.com/aquasecurity/trivy/security/advisories`, GitHub API `security-advisories`).
+  - GHSA-69fq-xp46-6x23(Critical, 2026-03-21, 갱신 2026-03-30): 탈취된 자격 증명으로 악성 v0.69.4 릴리스(GitHub, GHCR, ECR, Docker Hub, deb/rpm)와 Docker Hub의 악성 v0.69.5, v0.69.6 이미지가 올라갔고, `trivy-action`·`setup-trivy`의 태그가 바꿔치기되었다. 권고문은 "digest로 참조한 이미지"와 v0.69.3 이하는 영향이 없다고 하고, 악성 산출물은 모두 지웠다고 한다. 0.76.2는 그 뒤(2026-11-05)의 릴리스다. 우리는 GitHub Action을 쓰지 않고 이미지를 digest로 고정한다.
+  - GHSA-mcj4-mphf-j9ff(High, <0.71.1, 조작된 DB 등 내려받은 산출물을 통한 경로 탐색), GHSA-8rc5-4fr6-64pw(Moderate, <0.72.0, 플러그인 관리자의 경로 탐색), GHSA-q3fv-x8vg-qqm4(Moderate, <0.71.0, Helm 차트 tar 폭탄), GHSA-xcq4-m2r3-cmrj(Moderate, <0.51.2, 악성 레지스트리로의 자격 증명 유출). **0.76.2는 어느 영향 범위에도 들지 않는다.** 자격 증명 유출 건은 우리 점검이 레지스트리 로그인을 컨테이너에 주지 않으므로 어느 판에서도 해당하지 않는다.
+  - 0.76.2 릴리스 노트: Alpine 3.24.3 재빌드(musl CVE-2026-107891, libcurl 24건), golang.org/x/net 0.62.0, go-jose 4.1.6. 0.76.x 중 최신이며 그 뒤의 판은 없다(GitHub 릴리스 목록, 2026-11-30).
+  - 서명: 공개 Rekor 로그(`rekor.sigstore.dev`, digest로 검색)에 이 digest를 담은 기록이 23건 있고, 그중 6건은 2026-11-05 12:49 UTC에 인증서 주체 `https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.76.2`(발급자 sigstore)로 서명되었다. Docker Hub의 태그 push 시각(12:48 UTC)과 맞는다. 서명 자체를 cosign으로 검증하지는 않았다(이 PC에 cosign이 없다, 미검증). 나머지 기록은 다른 주체(재배포 도구 등)의 것이다.
+
+### 2.2 출시 점검: Trivy
+
+`deploy/release-check.sh <출력 폴더>`가 Trivy 하나로 SBOM(CycloneDX)과 알려진 취약점을 본다(설계 "출시 점검" (A), "큰 표준 도구 하나"). 고른 이유: SBOM과 취약점 점검, 잠금 파일과 이미지를 한 도구가 한다. syft+grype, pip-audit, `npm audit`를 잇는 (B)보다 도구와 DB가 하나다.
+
+- **`uv.lock` 지원 [문서]:** v0.59.0(2025-01-30)의 "add support for uv"(#8080)와 "uv dev and optional dependencies"(#8134), v0.75.0의 "support uv workspace lockfiles"(#10553)(태그 v0.76.2의 `CHANGELOG.md`). 태그 v0.76.2의 `docs/guide/coverage/language/python.md`: uv는 SBOM·취약점 ✓, "Trivy uses `uv.lock` to identify dependencies", 개발 의존성은 `--include-dev-deps`로만 넣는다. `package-lock.json`은 같은 문서 묶음의 Node.js 쪽(npm)에 있다.
+- **이미지는 레지스트리에서 [문서]:** `--image-src remote`(기본 순서는 docker, containerd, podman, remote; `docs/guide/target/container_image.md`). Docker 소켓을 넘기지 않는다. 소켓은 읽기 전용으로 붙여도 API 전체(컨테이너 생성 포함)를 주므로 호스트의 root와 같다. 레지스트리에서 digest 그대로 읽으므로 점검하는 것이 배포하는 것과 같다. `--platform linux/amd64`.
+- **DB [문서]:** `trivy-db`와 `trivy-java-db`(Java 아티팩트 색인, jar 식별용)를 `mirror.gcr.io/aquasec`에서, 안 되면 `ghcr.io/aquasecurity`에서 받는다(`docs/guide/configuration/db.md` "Default Locations"). 처음에 한 번 받고 (`--download-db-only`, `--download-java-db-only`) 대상마다 `--skip-db-update --skip-java-db-update`로 같은 DB를 쓴다. 캐시 폴더(`--cache-dir`)에 DB와 스캔 캐시가 함께 있다(`docs/guide/configuration/cache.md`).
+- **밖으로 가는 것 [문서]:** 사용 통계와 판 확인은 `check.trivy.dev`로 가며 둘 다 꺼야 연결이 없다(`docs/guide/advanced/air-gap.md`, `telemetry.md`): `TRIVY_DISABLE_TELEMETRY`, `TRIVY_SKIP_VERSION_CHECK`. Maven Central 조회는 `--offline-scan`으로 끈다(`coverage/language/java.md`; 잠금 파일 둘에는 해당 없고 이미지의 jar는 Java DB로 식별한다).
+- **판정 [문서]:** 대상마다 두 번 본다. 한 번은 모든 심각도의 JSON 보고서(`--format json --list-all-pkgs`)이고, `trivy convert --format cyclonedx`로 SBOM을 만든다. 또 한 번은 `--severity HIGH,CRITICAL --ignore-unfixed --exit-code 10`이다(스캔 캐시로 다시 내려받지 않는다). `convert`에는 `--ignore-unfixed`가 없어(CLI 참조 `trivy_convert.md`) 판정은 스캔 쪽에서 한다.
+- **SBOM에는 취약점이 없다 [실측]:** `convert --format cyclonedx`는 구성요소만 쓴다(Trivy가 "`--format cyclonedx` disables security scanning"이라고 알린다). 취약점은 같은 대상의 JSON 보고서와 `.fixable.txt`에 있다. CycloneDX 판은 1.7이다.
+- **이 PC의 첫 실행 [실측, 2026-11-30]:** 대상 9개(잠금 파일 둘, 이미지 일곱)에 약 14분. DB 받기 약 1분 30초(취약점 DB 15초, Java DB 77초), 캐시는 약 3.3 GB. vLLM 이미지(amd64 압축 10.0 GB) 첫 스캔이 약 11분 30초이고, 그동안 컨테이너의 수신량이 19 GB를 넘었다(압축 크기의 두 배 가까이, 원인은 보지 않았다). 같은 캐시로 다시 보는 판정 스캔은 몇 초다. Docker 데몬에는 Trivy 이미지 말고 아무 이미지도 받지 않는다(레지스트리에서 직접 읽는다).
+- **그날의 결과 [실측, 2026-11-30, DB 2026-11-30 01:09 UTC]:** 잠금 파일 둘(`uv.lock` 105개, `package-lock.json` 296개, 개발 의존성 포함)은 알려진 취약점 0건. 고칠 판이 있는 HIGH/CRITICAL: postgres 28(이미지에 든 `gosu`의 Go 표준 라이브러리 1.24.6 26건, `zstd`/`libzstd1` CVE-2026-124851), Keycloak 1(guava 33.6.0-jre, CVE-2026-102554, 고친 판 33.7.2), vLLM 154(`linux-libc-dev` 137, gnupg 계열, openssl, apt, setuptools 70.3.0), node 7(이미지에 딸린 npm 안의 `undici` 6.28.0, `brace-expansion` 5.0.9, `libzstd1`), python 1(`libzstd1`). config-cli와 nginx는 0. 모든 고정 digest는 그날 각 태그의 최신 digest였다(Docker Hub API) — 고정을 올려서 고칠 수 있는 것은 없었다. 기한과 판단은 운영 문서의 수정 기한 표(ASVS 15.1.1)를 따른다.
+
 
 ## 3. 한 GPU에 vLLM 둘
 
@@ -304,3 +324,4 @@
 - 환경 변수로 넘긴 비밀이 `docker inspect`에 보이는 점, `file:` 비밀의 모드 무시를 이 PC에서 시험하지 않았다.
 - Python 3.12, Node 24, NVIDIA Container Toolkit, Docker Engine의 보안 권고. 이미지의 새 `node:24.22.3` 안의 npm 판.
 - 로그 드라이버가 `local`일 때 `docker logs` 동작, `daemon.json` 설정이 Docker Desktop에서 적용되는 방법.
+- Trivy 0.76.2 이미지의 서명을 cosign으로 검증하지 않았다(Rekor 기록의 주체와 시각만 읽었다, 2.1절). vLLM 이미지 스캔의 수신량이 압축 크기의 두 배 가까운 까닭(2.2절).
