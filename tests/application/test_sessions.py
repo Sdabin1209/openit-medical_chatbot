@@ -500,3 +500,42 @@ async def test_huge_split_value_sends_no_blanks(value: SavedValue) -> None:
     fields = await _fields(s, saved={"Q8_1.days": 3, "Q8_2.duration_minutes": value})
 
     assert fields["Q8_2.duration_minutes"].blanks == []
+
+
+async def test_page_progress_counts_enabled_items_and_the_closed_among_them() -> None:
+    s = await Setup().open()
+    fresh = await s.put()
+    midway = await s.put(saved={"Q4.answer": True}, closed=frozenset({"Q4", "Q3"}))
+
+    first = (await s.service.page(PATIENT, fresh.id)).progress
+    second = (await s.service.page(PATIENT, midway.id)).progress
+
+    items = {i.id: i.applicability for i in (await s.service.page(PATIENT, fresh.id)).items}
+    assert (first.done, first.total) == (0, sum(a == "enabled" for a in items.values()))
+    assert first.total > 0
+    assert (second.done, second.total) == (2, first.total + 1)  # Q4_1 turns on
+
+
+@pytest.mark.parametrize("status", [SessionStatus.ENDED, SessionStatus.ABORTED])
+async def test_page_progress_of_a_finished_session_counts_the_same_way(
+    status: SessionStatus,
+) -> None:
+    s = await Setup().open()
+    stored = await s.put(status=status, closed=frozenset({"Q3"}))
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    assert page.progress.done == 1
+    assert page.progress.total == sum(i.applicability == "enabled" for i in page.items)
+
+
+async def test_page_progress_leaves_a_turned_off_item_out_of_both_counts() -> None:
+    s = await Setup().open()
+    stored = await s.put(saved={"Q6.answer": False}, closed=frozenset({"Q6", "Q6_1"}))
+
+    page = await s.service.page(PATIENT, stored.id)
+
+    by_id = {i.id: i.applicability for i in page.items}
+    assert by_id["Q6_1"] == "not_applicable"
+    assert page.progress.done == 1
+    assert page.progress.total == sum(a == "enabled" for a in by_id.values())

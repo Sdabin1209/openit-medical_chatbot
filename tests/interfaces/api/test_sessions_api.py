@@ -50,6 +50,7 @@ async def test_questionnaire_page_has_items_and_no_reply(api: ApiSetup) -> None:
         "title",
         "current_item",
         "sections",
+        "progress",
     }
     assert [item["id"] for item in page["items"]] == [
         item.id for item in api.setup.read.questionnaire.items

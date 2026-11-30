@@ -18,6 +18,7 @@ from openit.application.errors import SessionBusy, SessionNotFound
 from openit.application.questionnaires import QuestionnaireService
 from openit.domain.enablement import enablement
 from openit.domain.ports import Clock, ReadQuestionnaire, UnitOfWorkFactory
+from openit.domain.progress import progress_counts
 from openit.domain.revisit import revisitable_items
 from openit.domain.types import (
     BLANK_MARK,
@@ -103,6 +104,13 @@ class SectionView(_Frozen):
     entries: builtins.list[NoteEntryView | ItemEntryView]
 
 
+class Progress(_Frozen):
+    """Finished items out of the items that apply now."""
+
+    done: int
+    total: int
+
+
 class QuestionnairePage(_Frozen):
     """The page carries no counselor words (Q15)."""
 
@@ -112,6 +120,7 @@ class QuestionnairePage(_Frozen):
     title: str
     current_item: str | None
     sections: builtins.list[SectionView]
+    progress: Progress
 
 
 class Message(_Frozen):
@@ -289,6 +298,7 @@ class SessionService:
                     else None,
                 )
             )
+        done, total = progress_counts(state, questionnaire)
         return QuestionnairePage(
             session_id=session.id,
             status=state.status,
@@ -296,6 +306,7 @@ class SessionService:
             title=questionnaire.title,
             current_item=state.current_item if state.status is SessionStatus.ACTIVE else None,
             sections=[_section_view(section) for section in questionnaire.sections],
+            progress=Progress(done=done, total=total),
         )
 
     async def messages(self, patient: PatientId, session_id: UUID) -> builtins.list[Message]:
