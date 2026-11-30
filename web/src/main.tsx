@@ -1,9 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
-import { router } from "./routes";
+// The shared rules first: each screen's own stylesheet, imported with it, comes after and can change them.
 import "./styles/tokens.css";
 import "./styles/base.css";
+import { router } from "./routes";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("index.html has no #root");
