@@ -214,7 +214,8 @@ def test_failed_reload_prints_the_rerun_line(setup: Setup) -> None:
 @pytest.mark.parametrize("text", ["OPENIT_DOMAIN=x\n", "OPENIT_TLS_DIR=relative/tls\n"])
 def test_env_refusal_prints_the_rerun_line(setup: Setup, text: str) -> None:
     setup.write_env(text)
-    assert _rerun(setup) in setup.run().stdout + setup.run().stderr
+    result = setup.run()
+    assert _rerun(setup) in result.stdout + result.stderr
 
 
 def test_lineage_file_refusal_prints_the_rerun_line(setup: Setup) -> None:
@@ -247,3 +248,33 @@ def test_copy_failure_prints_the_rerun_line(setup: Setup) -> None:
         pytest.skip("root writes anywhere")
     assert result.returncode != 0
     assert _rerun(setup) in result.stdout + result.stderr
+
+
+def test_a_key_not_replaced_after_the_certificate_says_the_pair_is_mismatched(
+    setup: Setup, tmp_path: Path
+) -> None:
+    """The second rename failing leaves the new tls.crt beside the old tls.key: the message
+    says so, and that the hook must run again before the proxy restarts (nginx would not
+    start on a mismatched pair). A stand-in `mv`, first on PATH, refuses only tls.key."""
+    real_mv = shutil.which("mv")
+    assert real_mv is not None
+    fake = tmp_path / "fake-mv"
+    fake.mkdir()
+    (fake / "mv").write_text(
+        "#!/bin/bash\n"
+        '[[ ${*: -1} != */tls.key ]] || { echo "mv-broke" >&2; exit 1; }\n'
+        f'exec {shlex.quote(real_mv)} "$@"\n'
+    )
+    (fake / "mv").chmod(0o755)
+
+    result = setup.run(PATH=f"{fake}:{setup.env['PATH']}")
+
+    out = result.stdout + result.stderr
+    assert result.returncode == 3, out
+    assert "tls.crt is new, tls.key is old: rerun before the proxy restarts" in out
+    assert _rerun(setup) in out
+    assert (setup.tls / "tls.crt").read_text() == CERT
+    assert (setup.tls / "tls.key").read_text() == "old-key\n"
+    assert sorted(p.name for p in setup.tls.iterdir()) == ["tls.crt", "tls.key"]
+    assert setup.calls() == []
+    assert "new-secret-key" not in out

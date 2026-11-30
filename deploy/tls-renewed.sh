@@ -18,7 +18,9 @@
 #   0  installed; nginx reloaded, or the proxy is not running (the message names the
 #      command that starts it: it reads the new files when it starts)
 #   2  OPENIT_TLS_DIR or RENEWED_LINEAGE is missing or unusable: nothing was changed
-#   3  the files could not be installed: the old ones stay
+#   3  the files could not be installed: the old pair stays, unless the message says
+#      tls.crt is new and tls.key old (a mismatched pair: run it again before the
+#      proxy restarts or reloads)
 #   4  installed, but nginx did not reload, or docker compose could not say whether the
 #      proxy runs: run the command in the message
 #   Every failure also prints the line that runs this hook again by hand (certbot does not).
@@ -82,7 +84,9 @@ chmod 0644 -- "$tmp_crt"
 chmod 0600 -- "$tmp_key"
 mv -f -- "$tmp_crt" "$dir/tls.crt" || refuse "cannot replace $dir/tls.crt" 3
 tmp_crt=
-mv -f -- "$tmp_key" "$dir/tls.key" || refuse "cannot replace $dir/tls.key" 3
+# The first rename is done: a failure here leaves the new certificate with the old key.
+mv -f -- "$tmp_key" "$dir/tls.key" ||
+    refuse "cannot replace $dir/tls.key; tls.crt is new, tls.key is old: rerun before the proxy restarts" 3
 tmp_key=
 echo "tls-renewed.sh: installed the renewed certificate in $dir"
 
