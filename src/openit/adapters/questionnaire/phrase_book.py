@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from openit.adapters.questionnaire.loader import LoadedQuestionnaire
 from openit.adapters.questionnaire.phrase_models import (
+    LABEL_SLOT,
     VALUE_SLOT,
     FieldPhrases,
     ItemPhrases,
@@ -63,6 +64,10 @@ class DataPhraseBook:
 
     def closing(self) -> str:
         return self._phrases.closing
+
+    def revisit_utterance(self, item_id: str) -> str:
+        label = self._item_phrases(item_id).label
+        return self._phrases.revisit_utterance.replace("{" + LABEL_SLOT + "}", label)
 
     # --- field phrases --------------------------------------------------------------
 

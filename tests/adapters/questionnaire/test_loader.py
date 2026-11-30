@@ -322,6 +322,35 @@ def test_empty_closing_rejected() -> None:
     assert "phrases.yaml: closing" in message
 
 
+def test_revisit_template_without_label_slot_rejected() -> None:
+    message = reject(
+        with_phrases(
+            "revisit_utterance: '{label} 다시 답할게요'", "revisit_utterance: 다시 답할게요"
+        )
+    )
+    assert "phrases.yaml: revisit_utterance" in message
+    assert "{label}" in message
+
+
+def test_revisit_template_with_two_label_slots_rejected() -> None:
+    message = reject(
+        with_phrases(
+            "revisit_utterance: '{label} 다시 답할게요'", "revisit_utterance: '{label} {label}'"
+        )
+    )
+    assert "phrases.yaml: revisit_utterance" in message
+
+
+def test_revisit_template_with_other_slot_rejected() -> None:
+    message = reject(
+        with_phrases(
+            "revisit_utterance: '{label} 다시 답할게요'",
+            "revisit_utterance: '{label} {value} 다시'",
+        )
+    )
+    assert "phrases.yaml: revisit_utterance" in message
+
+
 def test_closing_with_value_slot_rejected() -> None:
     message = reject(with_phrases("closing: 문진이 끝났습니다.", "closing: '끝 {value}'"))
     assert "phrases.yaml: closing" in message

@@ -41,6 +41,16 @@ def test_closing_is_verbatim(book: DataPhraseBook) -> None:
     assert book.closing() == "문진이 끝났습니다."
 
 
+def test_revisit_utterance_fills_the_items_label(book: DataPhraseBook) -> None:
+    assert book.revisit_utterance("Q4_1") == "흡연 기간 다시 답할게요"
+    assert book.revisit_utterance("Q4") == "흡연 여부 다시 답할게요"
+
+
+def test_revisit_utterance_of_unknown_item_is_a_render_error(book: DataPhraseBook) -> None:
+    with pytest.raises(PhraseRenderError):
+        book.revisit_utterance("Q99")
+
+
 def test_value_phrase_boolean(book: DataPhraseBook) -> None:
     assert book.value_phrase(out("Q4.answer", True)) == "피움"
     assert book.value_phrase(out("Q4.answer", False)) == "안 피움"

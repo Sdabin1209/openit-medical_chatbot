@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict
 
 # The one placeholder a phrase may hold, and only in a number phrase.
 VALUE_SLOT: Final = "value"
+# The one placeholder of the revisit template: the item's label goes there.
+LABEL_SLOT: Final = "label"
 
 
 class _Model(BaseModel):
@@ -77,6 +79,9 @@ class Phrases(_Model):
     approximate_marker: str
     # The fixed sentence the counselor says when the questionnaire ends.
     closing: str
+    # What the patient is taken to say when they revisit an item: one `{label}` slot
+    # takes the item's label; all other text is used verbatim.
+    revisit_utterance: str
     # Item ID -> the official form's sentence.
     questions: dict[str, str]
     reference_items: dict[str, tuple[str, ...]]

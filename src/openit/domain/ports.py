@@ -56,6 +56,11 @@ class PhraseBook(Protocol):
         """The data's fixed closing sentence, as written."""
         ...
 
+    def revisit_utterance(self, item_id: str) -> str:
+        """What the patient is taken to say when revisiting the item: the data's
+        template with the item's label in its one `{label}` slot."""
+        ...
+
     def value_phrase(self, value: ValueOut) -> str:
         """The field's phrase for the value, with the data's approximate marker after
         it when the value is approximate."""

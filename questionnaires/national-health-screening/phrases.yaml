@@ -21,6 +21,9 @@ join: ", "
 approximate_marker: 쯤
 # Said at the end of the questionnaire. The official form has none, so this is a short fixed sentence (design 6.6).
 closing: 문진이 모두 끝났습니다. 협조해 주셔서 감사합니다.
+# What the patient is taken to say when they revisit a finished item. `{label}` takes the
+# item's label from phrase-tables.yaml; the template must hold it exactly once.
+revisit_utterance: "{label} 다시 답할게요"
 
 questions:
   Q1.D01: 다음과 같은 질병으로 진단을 받았거나, 현재 약물 치료 중이십니까? 뇌졸중(중풍)
