@@ -64,6 +64,48 @@ realm 파일에서 뺀 것이 설치된 realm에서 빠지지 않는 경우가 �
 
 판을 올릴 때(개발 쪽의 일): Keycloak을 올리면 컨테이너 시험을 다시 돌린다. 앱이 기대는 introspection 동작은 문서에 없다. 새 판의 기본 필수 동작은 realm 파일의 `requiredActions`에 더해야 한다(파일이 목록을 정하면 기본값을 모두 대신한다). 계정 REST의 새 판 경로가 생기면 프록시의 `DELETE` 차단에 더한다. `limits`를 올리면 `RateLimits.purge`를 다시 본다. Keycloak 화면의 알려진 접근성 문제(계정 화면의 언어 선택, 휴대폰의 행 메뉴 단추)는 `tests/browser/test_web_flow.py`가 알려진 것으로 적어 두었으므로, Keycloak을 올리면 다시 본다.
 
+### 1.1 TLS 인증서(ADR 0019)
+
+인증서는 서버의 certbot이 예약 실행으로 갱신하고, deploy hook `deploy/tls-renewed.sh`가 두 파일을 바꿔 넣고 프록시에 다시 읽게 한다(설치 문서 2.2절). 프록시는 멈추지도 다시 만들어지지도 않는다. 운영자가 할 일은 확인이다.
+
+**갱신이 될지 미리 본다.** Let's Encrypt의 시험 서버로 갱신 전체를 해 보되, 인증서를 저장하지 않는다. deploy hook은 돌지 않는다. 설치 직후와 서버나 방화벽을 바꾼 뒤에 실행한다.
+
+```
+sudo certbot renew --dry-run
+```
+
+**만료일을 본다.** 프록시가 지금 내주는 인증서와 certbot이 가진 인증서를 견준다. 서버에서 실행한다. 두 이름 모두 본다.
+
+```
+openssl s_client -connect 127.0.0.1:443 -servername <OPENIT_DOMAIN> </dev/null 2>/dev/null | openssl x509 -noout -subject -enddate
+openssl s_client -connect 127.0.0.1:443 -servername <OPENIT_AUTH_DOMAIN> </dev/null 2>/dev/null | openssl x509 -noout -subject -enddate
+sudo certbot certificates
+```
+
+certbot의 `Expiry Date`가 프록시의 `notAfter`보다 나중이면 갱신은 되었는데 hook이 반영하지 못한 것이다. 아래 "hook이 실패했을 때"로 간다. 둘 다 같고 만료가 가까운데 갱신되지 않으면, 예약 실행이 도는지(`systemctl list-timers | grep certbot`)와 certbot의 로그(`/var/log/letsencrypt/letsencrypt.log`)를 본다. Docker Desktop에서는 예약 실행을 약속하지 않는다. 매주 한 번 `sudo certbot renew`를 손으로 실행한다(설치 문서 2.2절).
+
+**hook이 실패했을 때.** certbot은 실패한 deploy hook을 다시 돌리지 않는다. hook이 남긴 `then run:` 줄을 그대로 실행한다. 줄을 잃었으면 다음과 같다(`<이름>`은 `sudo certbot certificates`의 `Certificate Name`).
+
+```
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/<이름> deploy/tls-renewed.sh
+```
+
+종료 코드는 설치 문서 2.2절에 있다. 4는 파일을 바꿨지만 nginx가 다시 읽지 않았다는 뜻이다. 프록시가 도는지 보고(`docker compose ps proxy`) 저장소 루트에서 다시 읽게 한다.
+
+```
+docker compose exec -T proxy nginx -s reload
+```
+
+**다른 곳의 인증서로 바꾼다.** 기관이 준 인증서와 같이 certbot 밖에서 온 인증서는, `OPENIT_TLS_DIR`의 두 파일을 같은 이름의 보통 파일로 제자리에서 바꾸고 다시 읽게 한다. 폴더를 바꿔치지 않는다. 프록시는 붙인 폴더를 본다.
+
+```
+sudo install -m 644 <중간 인증서까지 든 전체 체인> <OPENIT_TLS_DIR>/tls.crt
+sudo install -m 600 <키> <OPENIT_TLS_DIR>/tls.key
+docker compose exec -T proxy nginx -s reload
+```
+
+두 파일은 같은 짝이어야 한다. 짝이 맞지 않거나 PEM이 아니면 nginx는 다시 읽지 않고 옛 인증서로 계속 돈다(`docker compose logs proxy`에 이유가 남는다). Let's Encrypt에서 옮겨 온 경우에는 certbot의 다음 갱신이 이 파일들을 덮어쓰므로 `sudo certbot delete --cert-name <이름>`으로 certbot의 인증서를 지운다. 이 항목의 명령은 시험하지 않았다. 폴더의 파일을 바꾸고 다시 읽게 하면 새 인증서가 쓰이는 것은 시험했다(`tests/deploy/test_proxy.py`).
+
 ## 2. 백업과 복원(Q27, ASVS 14.2.4)
 
 ### 2.1 매일의 백업
@@ -352,7 +394,7 @@ Trivy의 YAML 무시 파일 형식은 Trivy 문서에서 실험 기능이다. Tr
 **그 밖.**
 
 - `OPENIT_HF_TOKEN`: Hugging Face에서 옛 토큰을 폐기하고 새 토큰을 넣는다. 가중치를 받을 때만 쓰인다.
-- TLS 키: 새 인증서와 키로 바꾸고 프록시를 다시 만든다(설치 문서 2.2절).
+- TLS 키: certbot의 인증서면 `sudo certbot renew --force-renewal`로 새 키의 인증서를 받는다. hook이 바꿔 넣고 프록시에 다시 읽게 한다. 다른 곳의 인증서면 새 인증서와 키를 받아 1.1절의 "다른 곳의 인증서로 바꾼다"대로 넣는다. 키가 샜으면 옛 인증서를 발급 기관에서 폐기한다(시험하지 않음).
 
 **client 변경 확인.** `openit-backend`의 비밀이 새면 아무 client나 고칠 수 있다(ADR 0010 남은 위험 3). 교체 때와 의심될 때 openit realm의 관리 이벤트에서 client 변경을 본다. 관리자 그룹에는 이벤트를 볼 권한이 없으므로 kcadm으로 본다(시험하지 않음). 앱이 키를 발급할 때마다 `openit-backend`가 `key-` client를 만드는 기록은 정상이다. `openit-web`, `openit-backend`, `security-admin-console`, `admin-cli`가 바뀐 기록을 찾는다.
 
@@ -537,7 +579,7 @@ docker compose logs app | grep cleanup:
 - Compose 2.40.3, v5.7.1과 Engine 28.5.1, 29.9.3 밖의 판.
 - 실제 서버의 80, 443, 8443(시험은 loopback의 빈 포트에 게시했다)과, 실제 리눅스 서버에서 바깥 기기들로 본 주소별 제한 `on`.
 - 시험 설치의 두 `.localhost` 이름(설치 문서 4.1절)을 서버의 실제 브라우저로 여는 것. 묶음 시험은 이름을 TLS와 `Host`에 실어 loopback 포트로 보냈다.
-- 갱신한 TLS 인증서를 갱신 명령이나 `up -d --no-deps --force-recreate proxy`가 쓰게 하는지.
+- 실제 Let's Encrypt에서의 발급과 갱신, 서버의 certbot이 root로 예약 실행에서 deploy hook을 스스로 부르는 것(설치 문서 2.2절의 "시험한 것": 시험의 certbot은 컨테이너에서 시험 사용자로 돌았고, hook은 시험이 certbot이 넘겨준 값으로 불렀다), `sudo certbot renew --dry-run`, Docker Desktop에서 손으로 하는 갱신, DNS-01, 중계 서버(설치 문서 2.3절)를 지나는 HTTP-01 확인, 다른 곳의 인증서로 바꾸는 명령(1.1절).
 - 앱이 실패한 채로 `up -d --no-deps proxy`로 프록시만 띄우는 것(7절).
 - 갱신 되돌리기(1절).
 - 실제로 25시간이 지나 바뀌는 백업 서비스의 건강 상태(시계를 앞당겨 확인했다), `docker compose stop`으로 멈춘 회차, 서버를 끈 채 넘긴 백업 시각과 절전에서 깨어난 뒤의 회차, 디스크 확인과 찰 때의 정리(2.1절).

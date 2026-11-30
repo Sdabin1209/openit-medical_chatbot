@@ -74,27 +74,52 @@ GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9
 
 **상위 도메인 주의(Q87 항목 1).** 로그인 서버 이름의 상위 도메인(위 예에서 `openit.example.org`, 그 위의 `example.org`)에는 믿지 못하는 서비스를 두지 않는다. Keycloak의 쿠키에는 `__Host-` 접두어가 없어서, 같은 상위 도메인의 다른 하위 도메인이 같은 이름의 쿠키를 심을 수 있다.
 
-### 2.2 TLS 인증서(ASVS 12.2.2)
+### 2.2 TLS 인증서(ASVS 12.2.2, ADR 0019)
 
 - 공인 인증 기관이 낸 인증서를 쓴다. 묶음은 공인 인증서인지 확인하지 않는다.
 - 인증서 하나에 두 이름이 모두 들어 있어야 한다. 프록시는 두 이름에 같은 파일을 쓴다.
-- 파일은 PEM이다. 폴더 `OPENIT_TLS_DIR`에 중간 인증서까지 든 전체 체인을 `tls.crt`로, 키를 `tls.key`로 둔다. 키는 그 주인만 읽을 수 있어도 된다(nginx의 root 프로세스가 읽는다). 그 폴더에는 이 두 파일만 둔다. ACME 확인 파일 폴더는 `OPENIT_ACME_WEBROOT`다.
+- 프록시는 폴더 `OPENIT_TLS_DIR`을 읽기 전용으로 붙이고, 그 안의 `tls.crt`(중간 인증서까지 든 전체 체인, PEM)와 `tls.key`(PEM)를 쓴다. 두 파일은 링크가 아닌 보통 파일이다. 프록시에는 이 폴더만 보이므로 링크는 가리킬 곳이 없다. 키는 그 주인만 읽을 수 있어도 된다(nginx의 root 프로세스가 읽는다). 그 폴더에는 이 두 파일만 둔다.
+- 포트 80은 두 이름에서 폴더 `OPENIT_ACME_WEBROOT`의 확인 파일(`/.well-known/acme-challenge/<이름>`)만 돌려준다(GET과 HEAD만). 나머지는 화면 주소를 https로 넘기거나 거절한다.
 
-**갱신.** 포트 80은 화면 주소를 https로 넘기는 일만 하고, 나머지는 거절한다. 그래서 ACME의 HTTP-01 확인은 프록시를 지나지 못한다. 다음 가운데 하나를 쓴다.
+**Let's Encrypt로 받기: 세 단계.**
 
-- DNS-01 확인. 프록시를 멈추지 않는다.
-- ACME 클라이언트의 standalone 방식. 클라이언트가 직접 80을 받으므로, 갱신 전에 프록시를 멈추고 갱신 뒤에 다시 띄우는 hook을 둔다. 그동안 서비스가 몇 초 끊긴다.
+1. 서버에 certbot을 설치한다(배포판 꾸러미나 snap). certbot의 예약 갱신(systemd 타이머나 cron)도 함께 설치된다. 묶음은 certbot을 담지 않는다.
+2. `deploy/new-env.sh prod …`로 `.env`를 만들고(4.1절), 5절의 명령으로 묶음을 띄운다. `--tls-dir`과 `--acme-webroot`를 주지 않으면 이 명령이 저장소 안의 `tls/`와 `tls-acme/`(git이 무시한다, 0755)를 만든다. `tls/`에 두 파일이 없으면 두 이름의 자체 서명 임시 인증서를 넣어, 진짜 인증서가 없어도 프록시가 뜨고 80번에서 certbot의 확인에 답하게 한다. 있는 두 파일은 덮어쓰지 않는다.
+3. `new-env.sh`가 끝에 보여 주는 certbot 줄을 저장소 루트에서 실행한다. 폴더, 이름, 경로가 채워져 있다. 예(저장소가 `/srv/openit`일 때):
+
+   ```
+   sudo certbot certonly --webroot -w /srv/openit/tls-acme -d openit.example.org -d auth.openit.example.org --deploy-hook /srv/openit/deploy/tls-renewed.sh
+   ```
+
+certbot은 확인 파일을 웹루트에 쓰고, Let's Encrypt는 두 이름의 80번으로 그 파일을 읽는다. 발급되면 deploy hook `deploy/tls-renewed.sh`가 인증서를 `tls.crt`와 `tls.key`로 바꿔 넣고 프록시에 다시 읽게 한다. 그 전 몇 분 동안은 브라우저가 임시 인증서에 경고한다. 자체 서명 인증서로 온 HSTS 헤더는 브라우저가 기록하지 않는다. 시험 모드(4.1절)는 자체 서명 인증서를 쓰고 certbot을 쓰지 않는다.
+
+**갱신.** certbot은 웹루트와 deploy hook을 그 인증서의 갱신 설정(`/etc/letsencrypt/renewal/`)에 적어 두고, 예약 실행(`certbot renew`)이 만료가 가까워진 인증서를 같은 방식으로 갱신한다. 언제가 가까운지는 certbot이 정한다. 갱신마다 hook이 하는 일은 다음과 같다.
+
+- certbot이 넘겨주는 폴더(`RENEWED_LINEAGE`)의 `fullchain.pem`과 `privkey.pem`을 `OPENIT_TLS_DIR`의 `tls.crt`(0644)와 `tls.key`(0600)로 바꿔 넣는다. 같은 폴더에 다른 이름으로 다 쓴 뒤 이름을 바꾸므로, nginx가 반쯤 쓰인 파일을 읽는 일이 없다. `OPENIT_TLS_DIR`은 저장소의 `.env`에서 그 한 줄만 읽는다.
+- 저장소 루트로 가서 `docker compose exec -T proxy nginx -s reload`로 프록시에 다시 읽게 한다. 프록시를 멈추거나 다시 만들지 않으므로 접속이 끊기지 않는다.
+- 프록시가 떠 있지 않으면 파일만 바꾸고 0으로 끝난다. 프록시는 뜰 때 새 파일을 읽는다.
+- 실패하면 0이 아닌 값으로 끝나고, 무엇이 틀렸는지와 hook을 손으로 다시 돌리는 줄(`then run: sudo RENEWED_LINEAGE=… …/deploy/tls-renewed.sh`)을 보여 준다. certbot은 실패한 hook을 다시 돌리지 않으므로, 그 줄을 실행할 때까지 프록시는 옛 인증서를 쓴다. 종료 코드: 2 설정이나 폴더가 틀렸다(아무것도 바꾸지 않았다), 3 파일을 바꾸지 못했다(옛 파일이 남는다), 4 파일은 바꿨지만 nginx가 다시 읽지 않았거나 프록시가 도는지 알 수 없다. 확인하는 법은 운영 절차서 1.1절에 있다.
+
+**두 파일을 제자리에서 바꾼다. 폴더를 바꿔치지 않는다.** 프록시는 폴더를 붙이므로, 폴더를 다른 폴더로 바꾸면(이름 바꾸기나 링크) 컨테이너는 다시 만들어질 때까지 옛 폴더를 본다. certbot의 `/etc/letsencrypt/live/` 링크를 `OPENIT_TLS_DIR`로 쓰지 않는 것도 같은 까닭이다. 그 폴더를 통째로 붙이면 ACME 계정 키까지 프록시에 보인다.
+
+**다른 곳의 인증서.** 기관이 주는 인증서처럼 Let's Encrypt가 아닌 인증서는, 같은 폴더에 두 파일을 같은 이름의 보통 파일로 넣고 저장소 루트에서 `docker compose exec -T proxy nginx -s reload`를 실행한다(운영 절차서 1.1절). certbot 줄은 실행하지 않는다. DNS-01 확인을 쓰려면 certbot의 DNS 플러그인에 같은 `--deploy-hook`을 단다(시험하지 않음).
+
+**certbot이 403을 보고할 때 먼저 볼 것.** 웹루트와 그 아래 `.well-known/acme-challenge/`를 다른 사용자가 읽고 들어갈 수 있는지(폴더 `o+rx`, 파일 `o+r`) 본다. 파일을 읽는 nginx 작업 프로세스는 root가 아니다. 거절한 요청과 읽지 못한 파일은 로그에 아무것도 남기지 않는다(요구사항 §9: 접속 주소를 남기지 않는다).
 
 ```
-# 갱신 전(hook). hook은 다른 디렉터리에서 돌므로 먼저 저장소 루트로 간다.
-cd /srv/openit && docker compose stop proxy
-# 갱신 뒤(hook): 새 인증서로 프록시를 다시 만든다. 모델 서버는 다시 띄우지 않는다.
-cd /srv/openit && docker compose up -d --no-deps --force-recreate proxy
+namei -l /srv/openit/tls-acme/.well-known/acme-challenge
+sudo chmod a+rx /srv/openit/tls-acme
 ```
 
-`/srv/openit`는 저장소를 받은 곳의 예다. `cd` 대신 `docker compose --project-directory /srv/openit …`를 써도 된다.
+404면 `-w`가 `OPENIT_ACME_WEBROOT`와 다른 폴더다. 연결 오류나 시간 초과면 이름의 A 기록이나 서버 방화벽의 80을 본다(2.1절).
 
-새 인증서는 프록시 컨테이너를 다시 만들어야 쓰인다. 마운트한 파일을 컨테이너가 만들어질 때 잡기 때문이다. 갱신 명령(운영 절차서 1절)도 프록시를 다시 만들지만 모델 서버까지 다시 띄운다. 위의 `--no-deps --force-recreate proxy` 명령과 갱신 명령이 새 인증서를 쓰게 하는지는 시험하지 않았다. 갱신 뒤에 브라우저에서 인증서의 만료일을 확인한다.
+**Docker Desktop의 한계.** 자동 갱신은 systemd나 cron이 늘 도는 일반 리눅스 서버에서만 약속한다. Docker Desktop(WSL2)에서는 그 배포판이 늘 떠 있지 않거나 systemd가 없을 수 있어, 예약 실행이 돈다고 장담할 수 없다. 그 구성에서는 매주 한 번 WSL2의 배포판에서 손으로 갱신하고(때가 안 된 인증서는 건드리지 않는다) 만료일을 본다(운영 절차서 1.1절).
+
+```
+sudo certbot renew
+```
+
+**시험한 것.** Let's Encrypt의 시험 서버(Pebble)와 certbot 컨테이너로 처음부터 끝까지 돌렸다(`tests/deploy/test_tls_issuance.py`). 임시 인증서로 뜬 프록시의 80번을 지나 두 이름의 인증서가 발급되고, hook이 두 파일을 바꿔 넣고 프록시를 다시 읽게 하면 443과 8443이 새 인증서를 내주며, 강제 갱신이 인증서를 다시 바꾸는 동안 프록시 컨테이너는 그대로다. 그 시험에서 certbot은 이 서버의 root가 아니라 컨테이너에서 시험 사용자로 돌았고, hook은 certbot이 넘겨준 값으로 시험이 불렀다(certbot 이미지에 bash와 docker가 없다). 실제 Let's Encrypt, 서버의 예약 실행, Docker Desktop에서 손으로 하는 갱신, DNS-01은 시험하지 않았다.
 
 `docker compose` 명령은 모두 저장소 루트(`compose.yaml`과 `.env`가 있는 곳)에서 실행한다. 다른 곳에서 실행하면 compose가 다른 프로젝트로 보거나 설정을 찾지 못한다.
 
@@ -110,8 +135,8 @@ cd /srv/openit && docker compose up -d --no-deps --force-recreate proxy
 1. **연결은 서버가 건다.** 서버가 중계 서버로 WireGuard 연결을 건다. 나가는 연결이라 서버 방화벽에 들어오는 포트가 필요 없다. 연결이 끊기지 않게 서버 쪽 설정에 `PersistentKeepalive`(예: 25초)를 둔다.
 2. **중계 서버는 포트만 넘긴다.** 공인 IP로 들어온 TCP 80과 443을 WireGuard 안의 서버 주소로 넘긴다(iptables나 nftables의 DNAT와 MASQUERADE). 중계 서버에는 nginx도 인증서도 두지 않는다. 웹 프록시를 두고 거기서 암호를 풀면, 환자의 대화가 중계 서버에서 평문이 된다. 중계 서버가 보는 것은 접속 주소, 시각, 양, 그리고 브라우저가 평문으로 보내는 이름(SNI)뿐이다.
 3. **이름은 중계 서버를 가리킨다.** 2.1절의 두 이름의 A 기록을 중계 서버의 공인 IPv4로 둔다.
-4. **인증서는 이 서버에 둔다(2.2절 그대로).** 인증서는 IP가 아니라 이름에 붙는다. 브라우저와 이 서버의 프록시가 직접 TLS를 맺고, 중계 서버는 그 바이트를 옮기기만 한다. HTTP-01 확인도 중계 서버를 지나 이 서버로 온다. DNS-01이 가장 간단하다. 중계 서버의 IP가 바뀌면 A 기록만 고친다.
-5. **주소별 제한은 끈다(`OPENIT_ADDRESS_LIMITS=off`, 4.5절).** 모든 접속이 중계 서버의 주소 하나로 보이기 때문이다. `on`으로 두면 한 사람이 모두의 로그인을 막을 수 있다. `off`일 때 열려 있는 것과 ASVS 예외는 4.5절에 있다.
+4. **인증서는 이 서버에 둔다(2.2절 그대로).** 인증서는 IP가 아니라 이름에 붙는다. 브라우저와 이 서버의 프록시가 직접 TLS를 맺고, 중계 서버는 그 바이트를 옮기기만 한다. Let's Encrypt의 HTTP-01 확인도 중계 서버의 80을 지나 이 서버의 프록시로 오므로, 2.2절의 세 단계가 그대로다. 중계 서버의 IP가 바뀌면 A 기록만 고친다.
+5. **주소별 제한은 끈다(`OPENIT_ADDRESS_LIMITS=off`, 4.5절).** 모든 접속이 중계 서버의 주소 하나로 보이기 때문이다. `on`으로 두면 한 사람이 모두의 로그인을 막을 수 있다. `off`일 때 열려 있는 것과 ASVS 예외는 4.5절에 있다. 모든 접속이 중계 서버의 주소로 보이는 것은 2번의 MASQUERADE(SNAT)가 보낸 주소를 중계 서버의 것으로 바꾸기 때문이다. MASQUERADE 없이 이 서버에서 정책 라우팅(들어온 접속을 connmark로 표시하고, 그 응답을 WireGuard로 돌려보내는 라우팅 테이블)을 두면 코드를 바꾸지 않고 환자의 실제 주소를 받아 `on`을 쓸 수 있다. 다만 Docker가 거는 규칙 곁에 두기가 더 어렵고, 시험하지 않았다.
 
 Cloudflare Tunnel처럼 남의 서버에서 TLS를 푸는 방식도 같은 설정으로 돌아간다. 다만 환자의 건강 정보가 그 업체에서 평문이 되므로, 이 안내는 권하지 않는다. 쓰려면 운영 기관이 그 처리를 받아들일지 먼저 정해야 한다.
 
@@ -139,9 +164,8 @@ Docker를 쓸 수 있는 사람(root, `docker` 그룹)은 서버의 root와 같�
 **명령으로 만들기.** `deploy/new-env.sh`가 견본으로 `.env`(0600)를 쓴다. 비밀값 여덟 개는 새 난수(영문자와 숫자)로 채우고 보여 주지 않는다. 사람이 정할 값은 옵션으로 주고, 빠진 것은 터미널에서 묻는다(터미널이 없으면 거절한다). 값은 쓰기 전에 확인하고, 틀리면 그 설정 이름을 말하며 아무것도 쓰지 않는다. 이미 `.env`가 있으면 거절한다. 다 쓰고 나면 다음에 할 일(5, 6절)을 보여 준다. 옵션 전체는 `deploy/new-env.sh --help`에 있다.
 
 ```
-# 운영: 두 이름, 공인 인증서, 운영 차단 목록(9절)
+# 운영: 두 이름, 운영 차단 목록(9절). 인증서 폴더는 저장소의 tls/와 tls-acme/(2.2절)
 deploy/new-env.sh prod --domain openit.example.org --auth-domain auth.openit.example.org \
-  --tls-dir /etc/ssl/openit --acme-webroot /var/www/openit-acme \
   --password-list /etc/openit/passwords.txt \
   --address-limits on --backup-dir /srv/openit-backups --models-dir /srv/openit-models
 
@@ -153,6 +177,7 @@ deploy/new-env.sh test --address-limits on --backup-dir /srv/openit-backups \
 ```
 
 - 주소별 제한 `--address-limits`는 기본값이 없다(4.5절). 빠지면 설명을 보이고 묻는다.
+- **운영(`prod`)** 의 인증서 폴더 `OPENIT_TLS_DIR`과 확인 파일 폴더 `OPENIT_ACME_WEBROOT`는 기본으로 저장소 안의 `tls/`와 `tls-acme/`다. 명령이 0755로 만들고, `tls/`에 두 파일이 없으면 자체 서명 임시 인증서를 넣는다(2.2절). 다른 곳을 쓰려면 `--tls-dir`, `--acme-webroot`로 절대 경로를 준다. 그 폴더는 이미 있고 이 사용자가 쓸 수 있어야 하며, 아니면 설정 이름을 말하며 거절하고 만드는 `sudo install -d` 줄을 보여 준다. 다음에 할 일에는 첫 인증서를 받는 certbot 줄(2.2절의 셋째 단계)이 들어 있다. 웹루트는 다른 사용자가 읽고 들어갈 수 있어야 한다(2.2절의 403).
 - 백업 디렉터리 `--backup-dir`는 저장소 밖의 절대 경로다. 명령은 그 안에 쓰지 않는다. 없으면 만드는 명령(4.6절)을 다음 할 일에 보여 준다.
 - 가중치(4.7절)는 `--hf-repo`, `--hf-revision`과 토큰, 또는 `--models-dir` 가운데 하나다. 토큰은 명령줄에 두지 않는다. `--hf-token-file`의 첫 줄에서 읽거나, 화면에 보이지 않게 묻는다.
 - `--set NAME=VALUE`는 견본에서 `# OPENIT_`로 시작하는 선택 설정만 받는다. 값은 영문자, 숫자, `.`, `_`, `:`, `-`만 된다. 범위(4.8절)는 앱과 compose가 확인한다.

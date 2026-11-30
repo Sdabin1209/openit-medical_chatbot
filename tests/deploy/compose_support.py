@@ -6,8 +6,8 @@ challenge folder, a password list, a weights directory without weights and an em
 backup directory) under a project name of its own.
 `up()` starts it; leaving the `with` block (or `down()`) removes its containers, networks,
 volumes and app image, and the backups it wrote. proxy_support.py reaches its proxy.
-`root` names a copy of the repository to run the install from, for a test that changes
-its files.
+`root` names a copy of the repository (`copy_repository`) to run the install from, for a
+test that changes its files or runs a script that finds the repository from its own place.
 
 The test override replaces the model servers with fake_vllm.py. Nothing the operator or
 the developer has set reaches compose: `OPENIT_*` and `COMPOSE_*` are taken out of the
@@ -17,6 +17,7 @@ environment, and `--env-file` replaces a `.env` at the repository root.
 import json
 import os
 import secrets
+import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -328,3 +329,25 @@ def bundle(tmp_path: Path, *, env: Mapping[str, str] | None = None, root: Path =
     )
     install.write_env(install.values)
     return install
+
+
+def copy_repository(destination: Path) -> Path:
+    """The working tree's files in `destination`, without what git ignores: what an
+    operator has. For `bundle(..., root=...)` when a test changes files or runs a script
+    that finds the repository from its own place."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    for name in filter(None, listed.stdout.split("\0")):
+        source = ROOT / name
+        if not source.is_file():  # Deleted, not committed yet.
+            continue
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)  # With its mode: mounted files must stay readable.
+    return destination
