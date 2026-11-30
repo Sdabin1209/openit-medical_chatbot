@@ -162,13 +162,20 @@ class _Sessions:
         ]
 
     async def try_lock(
-        self, session_id: UUID, owner: PatientId, token: UUID, now: datetime, stale_before: datetime
+        self,
+        session_id: UUID,
+        owner: PatientId,
+        token: UUID,
+        now: datetime,
+        stale_before: datetime,
+        *,
+        statuses: frozenset[SessionStatus] = frozenset({SessionStatus.ACTIVE}),
     ) -> bool:
         session = self._unit().work.sessions.get(session_id)
         if (
             session is None
             or session.owner_id != owner
-            or session.state.status is not SessionStatus.ACTIVE
+            or session.state.status not in statuses
             or not _lease_free(session, stale_before)
         ):
             return False

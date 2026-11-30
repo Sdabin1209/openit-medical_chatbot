@@ -129,14 +129,21 @@ class _Sessions:
         return [_session_from(row) for row in result]
 
     async def try_lock(
-        self, session_id: UUID, owner: PatientId, token: UUID, now: datetime, stale_before: datetime
+        self,
+        session_id: UUID,
+        owner: PatientId,
+        token: UUID,
+        now: datetime,
+        stale_before: datetime,
+        *,
+        statuses: frozenset[SessionStatus] = frozenset({SessionStatus.ACTIVE}),
     ) -> bool:
         return await self._applied(
             update(sessions)
             .where(
                 sessions.c.id == session_id,
                 sessions.c.owner_id == owner,
-                sessions.c.status == SessionStatus.ACTIVE.value,
+                sessions.c.status.in_(sorted(status.value for status in statuses)),
                 _lease_free(stale_before),
             )
             .values(processing_token=token, processing_since=now)

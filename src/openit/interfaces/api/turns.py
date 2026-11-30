@@ -1,4 +1,5 @@
-"""The turn route: errors become problems before the stream starts, then events stream as SSE.
+"""The turn and revisit routes: errors become problems before the stream starts, then events
+stream as SSE. A revisit (Q97) streams the same events as a turn.
 
 FastAPI streams SSE only from a generator route function, so `begin` runs in a dependency,
 which resolves before the response starts.
@@ -13,12 +14,12 @@ still closes the stream.
 
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
-from typing import Annotated
+from typing import Annotated, Final
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from openit.application.events import Done, Failed, Token, TurnErrorKind, TurnEvent, Waiting
 from openit.domain.types import PatientId, SessionStatus
@@ -30,6 +31,19 @@ class TurnRequest(BaseModel):
     # The seq of the last message the client has shown, 0 when there is none. Optional: when
     # given, a turn from a conversation that has moved on is refused (409).
     after_seq: int | None = None
+
+
+# Longer than any item id; it bounds what a refusal repeats back.
+MAX_ITEM_ID_LENGTH: Final = 100
+
+
+class RevisitRequest(BaseModel):
+    """Answer the finished item `item_id` again (Q97)."""
+
+    item_id: str = Field(min_length=1, max_length=MAX_ITEM_ID_LENGTH)
+    # The seq of the last message the page showed when the patient chose the item, 0 when
+    # there is none. Required: a revisit chosen on a page that has moved on is refused (409).
+    after_seq: int
 
 
 class WaitingData(BaseModel):
@@ -105,11 +119,33 @@ def turn_router(prefix: str, patient_dependency: Callable[..., Awaitable[Patient
         async with contextlib.aclosing(services.turns.stream(ticket)) as events:
             yield events
 
+    async def revisit_events(
+        session_id: UUID,
+        body: RevisitRequest,
+        patient: Annotated[PatientId, Depends(patient_dependency)],
+        services: ServicesDep,
+    ) -> AsyncIterator[AsyncGenerator[TurnEvent, None]]:
+        """As `turn_events`, for a revisit; it counts against the same turn limit."""
+        services.rate_limits.check("turn", patient)
+        ticket = await services.turns.begin_revisit(
+            patient, session_id, body.item_id, after_seq=body.after_seq
+        )
+        async with contextlib.aclosing(services.turns.stream(ticket)) as events:
+            yield events
+
     @router.post("/{session_id}/turns", response_class=EventSourceResponse)
     async def post_turn(
         events: Annotated[AsyncGenerator[TurnEvent, None], Depends(turn_events)],
     ) -> AsyncIterator[ServerSentEvent]:
         # Closing the route closes the stream too, without waiting for the request's end.
+        async with contextlib.aclosing(events):
+            async for event in events:
+                yield _sse(event)
+
+    @router.post("/{session_id}/revisit", response_class=EventSourceResponse)
+    async def post_revisit(
+        events: Annotated[AsyncGenerator[TurnEvent, None], Depends(revisit_events)],
+    ) -> AsyncIterator[ServerSentEvent]:
         async with contextlib.aclosing(events):
             async for event in events:
                 yield _sse(event)

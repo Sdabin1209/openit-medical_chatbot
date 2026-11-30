@@ -31,6 +31,7 @@ from openit.application.questionnaires import QuestionnaireService
 from openit.application.turns import TurnService, TurnTicket
 from openit.domain.ports import (
     Counselor,
+    CounselorError,
     Interpreter,
     InterpreterError,
     Ports,
@@ -39,6 +40,7 @@ from openit.domain.ports import (
     UnitOfWork,
     UnitOfWorkFactory,
 )
+from openit.domain.revisit import ItemNotRevisitable
 from openit.domain.types import (
     Action,
     AInput,
@@ -165,9 +167,9 @@ class _FaultySessions:
             Callable[..., Coroutine[object, object, object]], getattr(self._inner, operation)
         )
 
-        async def checked(*args: object) -> object:
+        async def checked(*args: object, **kwargs: object) -> object:
             self._faults.check(operation)
-            return await method(*args)
+            return await method(*args, **kwargs)
 
         return checked
 
@@ -1020,3 +1022,300 @@ async def test_failed_cleanup_leaves_the_lease_and_still_yields_internal(
         "internal:RuntimeError",
         "internal:RuntimeError",
     ]
+
+
+# --- revisit (Q97) ---------------------------------------------------------------------
+
+SECOND_ITEM: Final = "Q1.D02"
+SMOKING: Final = "Q4_1"
+
+
+def finished_first(s: Setup, status: SessionStatus, failure_streak: int = 0) -> SessionState:
+    """Q1.D01 answered and closed, Q1.D02 being asked (ACTIVE) or the last asked (ENDED)."""
+    closed = {FIRST_ITEM} if status is SessionStatus.ACTIVE else {FIRST_ITEM, SECOND_ITEM}
+    state = make_session(
+        s.read.questionnaire,
+        SECOND_ITEM,
+        {DIAGNOSED: False, ON_MEDICATION: False, "Q4.answer": False},
+        closed=frozenset(closed | {SMOKING}),  # Q4_1 closed but off: Q4 says no
+    )
+    return state.model_copy(update={"status": status, "failure_streak": failure_streak})
+
+
+class SilentCounselor:
+    """Never streams a token, so the first-token budget runs out."""
+
+    def stream(self, b_input: Mapping[str, object]) -> AsyncIterator[str]:
+        return self._play()
+
+    async def _play(self) -> AsyncIterator[str]:
+        await asyncio.Event().wait()
+        yield ""
+
+
+@pytest.mark.parametrize("status", [SessionStatus.ACTIVE, SessionStatus.ENDED])
+async def test_revisit_streams_records_the_turn_and_asks_the_item_again(
+    status: SessionStatus,
+) -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, status, failure_streak=1), turn_count=6)
+    interpreter = FakeInterpreter()  # nothing scripted: A must not be called
+    counselor = FakeCounselor(["다시 ", "여쭐게요."])
+    service = s.service(interpreter, counselor)
+
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=6)
+    events = await collect(service.stream(ticket))
+
+    assert events == [
+        Token("다시 "),
+        Token("여쭐게요."),
+        Done(reply="다시 여쭐게요.", status=SessionStatus.ACTIVE),
+    ]
+    assert interpreter.calls == []
+    stored = await s.stored(session.id)
+    assert stored.turn_count == 7
+    assert stored.state.status is SessionStatus.ACTIVE
+    assert stored.state.current_item == FIRST_ITEM
+    assert FIRST_ITEM not in stored.state.closed
+    assert stored.state.saved == session.state.saved
+    assert stored.state.last_reply == "다시 여쭐게요."
+    assert stored.state.failure_streak == 0
+    assert (stored.processing_token, stored.processing_since) == (None, None)
+    utterance = s.read.phrase_book.revisit_utterance(FIRST_ITEM)
+    assert await s.turns(session.id) == [
+        StoredTurn(
+            session_id=session.id,
+            seq=7,
+            utterance=utterance,
+            reply="다시 여쭐게요.",
+            a_input=None,
+            a_output_raw=None,
+            b_input=dict(counselor.calls[0]),
+            created_at=NOW,
+        )
+    ]
+    assert counselor.calls[0]["action"] == "REASK"
+    assert counselor.calls[0]["user_utterance"] == utterance
+
+
+async def test_begin_revisit_ticket_carries_the_item_and_its_words() -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ACTIVE), turn_count=2)
+
+    ticket = await s.service().begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=2)
+
+    assert ticket == TurnTicket(
+        session_id=session.id,
+        patient=PATIENT,
+        token=ticket.token,
+        utterance=s.read.phrase_book.revisit_utterance(FIRST_ITEM),
+        state=session.state,
+        turn_count=2,
+        revisit_item=FIRST_ITEM,
+    )
+    stored = await s.stored(session.id)
+    assert (stored.processing_token, stored.processing_since) == (ticket.token, NOW)
+
+
+@pytest.mark.parametrize(
+    ("status", "item_id"),
+    [
+        (SessionStatus.ACTIVE, SECOND_ITEM),  # the item being asked
+        (SessionStatus.ACTIVE, "Q3"),  # not reached yet
+        (SessionStatus.ACTIVE, SMOKING),  # closed but turned off
+        (SessionStatus.ENDED, "Q3"),
+        (SessionStatus.ACTIVE, "Q99"),  # not in the questionnaire
+    ],
+    ids=["current", "unreached", "turned-off", "ended-unreached", "unknown"],
+)
+async def test_begin_revisit_refuses_an_item_by_name_and_commits_nothing(
+    status: SessionStatus, item_id: str
+) -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, status), turn_count=4)
+
+    with pytest.raises(ItemNotRevisitable) as caught:
+        await s.service().begin_revisit(PATIENT, session.id, item_id, after_seq=4)
+
+    assert caught.value.item_id == item_id
+    stored = await s.stored(session.id)
+    assert (stored.processing_token, stored.processing_since) == (None, None)
+    assert stored.state == session.state
+
+
+@pytest.mark.parametrize("after_seq", [3, 5], ids=["behind", "ahead"])
+async def test_begin_revisit_refuses_a_stale_page_and_commits_nothing(after_seq: int) -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ENDED), turn_count=4)
+
+    with pytest.raises(TurnOutOfDate):
+        await s.service().begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=after_seq)
+
+    stored = await s.stored(session.id)
+    assert (stored.processing_token, stored.processing_since) == (None, None)
+    assert (stored.state, stored.turn_count) == (session.state, 4)
+
+
+async def test_begin_revisit_while_a_turn_runs_is_busy() -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ACTIVE), turn_count=4)
+    service = s.service()
+    ticket = await service.begin(PATIENT, session.id, UTTERANCE, after_seq=4)
+
+    with pytest.raises(SessionBusy):
+        await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=4)
+
+    stored = await s.stored(session.id)
+    assert stored.processing_token == ticket.token
+    assert stored.state == session.state
+
+
+async def test_a_turn_while_a_revisit_runs_is_busy() -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ACTIVE), turn_count=4)
+    service = s.service()
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=4)
+
+    with pytest.raises(SessionBusy):
+        await service.begin(PATIENT, session.id, UTTERANCE, after_seq=4)
+    with pytest.raises(SessionBusy):
+        await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=4)
+    assert (await s.stored(session.id)).processing_token == ticket.token
+
+
+async def test_begin_revisit_unknown_or_foreign_is_not_found() -> None:
+    s = await Setup().open()
+    foreign = await s.put(finished_first(s, SessionStatus.ENDED), owner=OTHER)
+    service = s.service()
+
+    with pytest.raises(SessionNotFound):
+        await service.begin_revisit(PATIENT, uuid4(), FIRST_ITEM, after_seq=0)
+    with pytest.raises(SessionNotFound):
+        await service.begin_revisit(PATIENT, foreign.id, FIRST_ITEM, after_seq=0)
+    assert (await s.stored(foreign.id)).processing_token is None
+
+
+@pytest.mark.parametrize("status", [SessionStatus.ABORTED, SessionStatus.CLOSED])
+async def test_begin_revisit_on_aborted_or_closed_is_not_active(status: SessionStatus) -> None:
+    s = await Setup().open()
+    session = await s.put(
+        finished_first(s, SessionStatus.ENDED).model_copy(update={"status": status})
+    )
+
+    with pytest.raises(SessionNotActive):
+        await s.service().begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=0)
+    assert (await s.stored(session.id)).processing_token is None
+
+
+async def test_failed_revisit_on_an_ended_session_leaves_it_ended_and_uncounted() -> None:
+    """Review focus 4: the session stays ended, the streak stays, and the event says so."""
+    s = await Setup().open()
+    start = finished_first(s, SessionStatus.ENDED, failure_streak=2)
+    session = await s.put(start, turn_count=9)
+    counselor = FakeCounselor([CounselorError(FailureKind.SERVER_ERROR)])
+    service = s.service(counselor=counselor)
+
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=9)
+    events = await collect(service.stream(ticket))
+
+    assert events == [
+        Failed(
+            kind=TurnErrorKind.SERVER_ERROR,
+            counted=False,
+            # The same revisit may be sent again: an ended session takes revisits.
+            retryable=True,
+            failure_streak=2,
+            status=SessionStatus.ENDED,
+        )
+    ]
+    await assert_unchanged(s, session)
+    (error,) = await s.errors(session.id)
+    assert (error.turn_seq, error.kind) == (10, FailureKind.SERVER_ERROR)
+    # And the patient can press again.
+    retry = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=9)
+    assert retry.revisit_item == FIRST_ITEM
+
+
+async def test_failed_revisit_on_an_active_session_is_counted() -> None:
+    s = await Setup().open()
+    start = finished_first(s, SessionStatus.ACTIVE, failure_streak=1)
+    session = await s.put(start, turn_count=3)
+    service = s.service(counselor=FakeCounselor([CounselorError(FailureKind.SERVER_ERROR)]))
+
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=3)
+    events = await collect(service.stream(ticket))
+
+    assert events == [
+        Failed(
+            kind=TurnErrorKind.SERVER_ERROR,
+            counted=True,
+            retryable=True,
+            failure_streak=2,
+            status=SessionStatus.ACTIVE,
+        )
+    ]
+    stored = await s.stored(session.id)
+    assert stored.state == start.model_copy(update={"failure_streak": 2})
+    assert FIRST_ITEM in stored.state.closed  # not reopened
+    assert stored.turn_count == 3
+    assert await s.turns(session.id) == []
+
+
+async def test_third_failed_revisit_on_an_active_session_aborts_it() -> None:
+    s = await Setup().open()
+    start = finished_first(s, SessionStatus.ACTIVE, failure_streak=2)
+    session = await s.put(start, turn_count=3)
+    service = s.service(counselor=FakeCounselor([CounselorError(FailureKind.SERVER_ERROR)]))
+
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=3)
+    events = await collect(service.stream(ticket))
+
+    assert events == [
+        Failed(
+            kind=TurnErrorKind.SERVER_ERROR,
+            counted=True,
+            retryable=False,
+            failure_streak=3,
+            status=SessionStatus.ABORTED,
+        )
+    ]
+
+
+async def test_revisit_without_a_first_token_in_budget_is_no_response() -> None:
+    s = await Setup().open()
+    start = finished_first(s, SessionStatus.ENDED)
+    session = await s.put(start, turn_count=5)
+    service = s.service(counselor=SilentCounselor(), budget=BUDGET)
+    ticket = await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=5)
+    loop = asyncio.get_running_loop()
+
+    began = loop.time()
+    events = await collect(service.stream(ticket))
+
+    assert loop.time() - began >= BUDGET
+    assert events == [
+        Failed(
+            kind=TurnErrorKind.NO_RESPONSE,
+            counted=False,
+            retryable=True,
+            failure_streak=0,
+            status=SessionStatus.ENDED,
+        )
+    ]
+    await assert_unchanged(s, session)
+
+
+async def test_revisit_waits_for_a_turn_slot() -> None:
+    s = await Setup().open()
+    session = await s.put(finished_first(s, SessionStatus.ENDED), turn_count=5)
+    slots = LocalTurnSlots(1)
+    assert slots.try_acquire()
+    service = s.service(counselor=greeting_counselor(), slots=slots)
+    stream = service.stream(
+        await service.begin_revisit(PATIENT, session.id, FIRST_ITEM, after_seq=5)
+    )
+
+    assert await anext(stream) == Waiting()
+    slots.release()
+    rest = await collect(stream)
+    assert rest[-1] == Done(reply="".join(GREETING), status=SessionStatus.ACTIVE)

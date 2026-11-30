@@ -333,6 +333,21 @@
             "title": "Prefix",
             "type": "string"
           },
+          "revisit_utterance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revisit Utterance"
+          },
+          "revisitable": {
+            "title": "Revisitable",
+            "type": "boolean"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -344,7 +359,9 @@
           "applicability",
           "fields",
           "prefix",
-          "applicability_text"
+          "applicability_text",
+          "revisitable",
+          "revisit_utterance"
         ],
         "title": "ItemView",
         "type": "object"
@@ -493,6 +510,27 @@
           "sections"
         ],
         "title": "QuestionnairePage",
+        "type": "object"
+      },
+      "RevisitRequest": {
+        "description": "Answer the finished item `item_id` again (Q97).",
+        "properties": {
+          "after_seq": {
+            "title": "After Seq",
+            "type": "integer"
+          },
+          "item_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "after_seq"
+        ],
+        "title": "RevisitRequest",
         "type": "object"
       },
       "SectionView": {
@@ -1028,6 +1066,71 @@
         "summary": "Get Questionnaire"
       }
     },
+    "/account/sessions/{session_id}/revisit": {
+      "post": {
+        "operationId": "post_revisit_account_sessions__session_id__revisit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Revisit"
+      }
+    },
     "/account/sessions/{session_id}/turns": {
       "post": {
         "operationId": "post_turn_account_sessions__session_id__turns_post",
@@ -1284,6 +1387,71 @@
           }
         },
         "summary": "Get Questionnaire"
+      }
+    },
+    "/api/v1/sessions/{session_id}/revisit": {
+      "post": {
+        "operationId": "post_revisit_api_v1_sessions__session_id__revisit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Revisit"
       }
     },
     "/api/v1/sessions/{session_id}/turns": {

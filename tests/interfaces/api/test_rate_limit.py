@@ -145,6 +145,25 @@ async def test_turn_limit_rejects_before_lock(api: ApiSetup) -> None:
     assert counselor.calls == []
 
 
+async def test_revisits_count_against_the_turn_limit(api: ApiSetup) -> None:
+    session = await api.put()
+    revisit = {"item_id": "Q1.D01", "after_seq": 0}
+    async with client_for(api.app()) as client:
+        turns = [
+            (await client.post(f"/api/v1/sessions/{uuid4()}/turns", json={})).status_code
+            for _ in range(15)
+        ]
+        revisits = [
+            (await client.post(f"/api/v1/sessions/{uuid4()}/revisit", json=revisit)).status_code
+            for _ in range(15)
+        ]
+        limited = await client.post(f"/api/v1/sessions/{session.id}/revisit", json=revisit)
+
+    assert turns + revisits == [404] * 30
+    assert limited.status_code == 429
+    assert (await api.setup.stored(session.id)).processing_token is None
+
+
 async def test_session_start_limited_per_patient(api: ApiSetup) -> None:
     async with client_for(api.app()) as client:
         started = [(await client.post("/api/v1/sessions")).status_code for _ in range(10)]

@@ -18,6 +18,7 @@ from openit.application.errors import SessionBusy, SessionNotFound
 from openit.application.questionnaires import QuestionnaireService
 from openit.domain.enablement import enablement
 from openit.domain.ports import Clock, ReadQuestionnaire, UnitOfWorkFactory
+from openit.domain.revisit import revisitable_items
 from openit.domain.types import (
     BLANK_MARK,
     Enablement,
@@ -79,6 +80,11 @@ class ItemView(_Frozen):
     fields: builtins.list[FieldView]
     prefix: str
     applicability_text: str | None
+    # The patient may answer this finished item again (Q97): the same check the revisit
+    # request gets. The words such a revisit puts in the patient's mouth, from the
+    # questionnaire data, while it is revisitable; the chat shows them as the patient's.
+    revisitable: bool
+    revisit_utterance: str | None
 
 
 class NoteEntryView(_Frozen):
@@ -258,6 +264,7 @@ class SessionService:
         session = await self._owned(patient, session_id)
         read = await self._questionnaires.version(session.questionnaire_version_id)
         questionnaire, state = read.questionnaire, session.state
+        revisitable = revisitable_items(state, questionnaire)
         items = []
         for item in questionnaire.items:
             applicability = _APPLICABILITY[enablement(item, questionnaire, state.saved)]
@@ -273,6 +280,10 @@ class SessionService:
                     fields=[view for view in fields if view is not None],
                     prefix=item.prefix,
                     applicability_text=_applicability_text(applicability, read.page),
+                    revisitable=item.id in revisitable,
+                    revisit_utterance=read.phrase_book.revisit_utterance(item.id)
+                    if item.id in revisitable
+                    else None,
                 )
             )
         return QuestionnairePage(

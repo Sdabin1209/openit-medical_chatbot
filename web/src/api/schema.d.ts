@@ -129,6 +129,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/sessions/{session_id}/revisit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Revisit */
+        post: operations["post_revisit_account_sessions__session_id__revisit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account/sessions/{session_id}/turns": {
         parameters: {
             query?: never;
@@ -210,6 +227,23 @@ export interface paths {
         get: operations["get_questionnaire_api_v1_sessions__session_id__questionnaire_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/revisit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Revisit */
+        post: operations["post_revisit_api_v1_sessions__session_id__revisit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -437,6 +471,10 @@ export interface components {
             id: string;
             /** Prefix */
             prefix: string;
+            /** Revisit Utterance */
+            revisit_utterance: string | null;
+            /** Revisitable */
+            revisitable: boolean;
             /** Text */
             text: string;
         };
@@ -497,6 +535,16 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Title */
             title: string;
+        };
+        /**
+         * RevisitRequest
+         * @description Answer the finished item `item_id` again (Q97).
+         */
+        RevisitRequest: {
+            /** After Seq */
+            after_seq: number;
+            /** Item Id */
+            item_id: string;
         };
         /** SectionView */
         SectionView: {
@@ -862,6 +910,41 @@ export interface operations {
             };
         };
     };
+    post_revisit_account_sessions__session_id__revisit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_turn_account_sessions__session_id__turns_post: {
         parameters: {
             query?: never;
@@ -1046,6 +1129,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionnairePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_revisit_api_v1_sessions__session_id__revisit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */
