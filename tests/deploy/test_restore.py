@@ -48,6 +48,15 @@ STOPS: Final = tuple(f"compose stop {name}" for name in ("proxy", "app", "keyclo
 _IN_BACKUP: Final = "compose run --rm --no-deps -T --entrypoint bash backup -c"
 CHECK: Final = f"{_IN_BACKUP} check_round {ROUND}"
 RESTORE: Final = f"{_IN_BACKUP} restore_databases {ROUND}"
+# The project name it shows, read without the settings' values; what was running.
+CONFIG: Final = "compose config --no-interpolate --format yaml"
+RUNNING: Final = "compose ps --services --status running"
+BACK: Final = "compose up -d --no-deps proxy app keycloak backup"
+ASKED: Final = [CHECK, CONFIG]
+STOPPING: Final = [*ASKED, RUNNING, *STOPS]
+WHOLE: Final = [*STOPPING, RESTORE, UPDATE, SWEEP]
+# The switch that lets the tests point it at their own install (see the script).
+TEST_SWITCH: Final = "OPENIT_RESTORE_TEST_COMPOSE_ENV"
 SWEEP_LINE: Final = "database knows 1 of 1 key client(s); 0 without a row"
 
 EXIT_USAGE: Final = 2
@@ -71,6 +80,11 @@ line="${words[*]}"
 echo "$line" >>"$FAKE_LOG"
 echo "$PWD" >"$FAKE_LOG.cwd"
 case $line in
+"compose config --no-interpolate --format yaml")
+    printf 'name: openit-intake\nservices:\n' ;;
+"compose ps --services --status running")
+    printf '%b' "${FAKE_RUNNING-proxy\nvllm-a\napp\nkeycloak\npostgres\nbackup\n}"
+    exit "${FAKE_PS:-0}" ;;
 *" check_round "*)
     echo "openit.dump 1000 bytes, made 2026-11-30 03:00:01 KST"
     echo "keycloak.dump 2000 bytes, made 2026-11-30 03:00:02 KST"
@@ -241,16 +255,16 @@ def test_a_check_that_cannot_run_stops_nothing(tmp_path: Path) -> None:
 
 def test_without_a_terminal_and_without_yes_it_stops_nothing(tmp_path: Path) -> None:
     run = _restore(tmp_path, ROUND)
-    assert (run.returncode, run.calls) == (EXIT_NOT_CONFIRMED, [CHECK]), run.output
+    assert (run.returncode, run.calls) == (EXIT_NOT_CONFIRMED, ASKED), run.output
     assert "--yes" in run.output and "nothing was changed" in run.output
 
 
 @pytest.mark.parametrize("answer", [b"no\n", b"y\n", b"YES\n", b"\n", b"\x04"])
 def test_an_answer_other_than_yes_stops_nothing(tmp_path: Path, answer: bytes) -> None:
     status, output = _on_a_terminal([ROUND], answer, _fake_env(tmp_path, {}))
-    assert (status, _calls(tmp_path)) == (EXIT_NOT_CONFIRMED, [CHECK]), output
-    # What it would replace: the round, its two dumps and the two databases.
-    for shown in (ROUND, "openit.dump 1000 bytes", "keycloak.dump 2000 bytes"):
+    assert (status, _calls(tmp_path)) == (EXIT_NOT_CONFIRMED, ASKED), output
+    # What it would replace: the round, its two dumps, the install and the two databases.
+    for shown in (ROUND, "openit.dump 1000 bytes", "keycloak.dump 2000 bytes", "openit-intake"):
         assert shown in output, output
     assert re.search(r"\bopenit\b.*\n.*\bkeycloak\b", output), output
     assert "nothing was changed" in output
@@ -258,14 +272,14 @@ def test_an_answer_other_than_yes_stops_nothing(tmp_path: Path, answer: bytes) -
 
 def test_yes_at_the_terminal_restores(tmp_path: Path) -> None:
     status, output = _on_a_terminal([ROUND], b"yes\n", _fake_env(tmp_path, {}))
-    assert (status, _calls(tmp_path)) == (0, [CHECK, *STOPS, RESTORE, UPDATE, SWEEP]), output
+    assert (status, _calls(tmp_path)) == (0, WHOLE), output
 
 
 def test_it_stops_what_writes_before_it_restores_then_starts_and_lists(tmp_path: Path) -> None:
     """The proxy first, so no request reaches the app; the backup service too, so no round
     is taken of a half-restored database. The update command, then the listing only."""
     run = _restore(tmp_path, ROUND, "--yes")
-    assert (run.returncode, run.calls) == (0, [CHECK, *STOPS, RESTORE, UPDATE, SWEEP]), run.output
+    assert (run.returncode, run.calls) == (0, WHOLE), run.output
     assert SWEEP_LINE in run.output
     assert "--delete" not in "".join(run.calls)
 
@@ -285,14 +299,58 @@ def test_a_stop_that_fails_restores_nothing_and_starts_the_bundle_again(
 ) -> None:
     run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_STOP_FAILS": service})
     stopped = STOPS[: STOPS.index(f"compose stop {service}") + 1]
-    assert (run.returncode, run.calls) == (EXIT_NOT_RESTORED, [CHECK, *stopped, UPDATE])
+    assert (run.returncode, run.calls) == (
+        EXIT_NOT_RESTORED,
+        [*ASKED, RUNNING, *stopped, BACK],
+    )
     assert "no database was touched" in run.output
 
 
-def test_a_refusal_before_the_drop_starts_the_bundle_again(tmp_path: Path) -> None:
+def test_a_refusal_before_the_drop_starts_again_what_was_serving(tmp_path: Path) -> None:
+    """Only what was running, as it was: no build, no new containers, no one-shot."""
     run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_RESTORE": "5"})
-    assert (run.returncode, run.calls) == (EXIT_NOT_RESTORED, [CHECK, *STOPS, RESTORE, UPDATE])
+    assert (run.returncode, run.calls) == (EXIT_NOT_RESTORED, [*STOPPING, RESTORE, BACK])
     assert "no database was touched" in run.output
+
+
+def test_a_refusal_after_a_failed_restore_starts_nothing(tmp_path: Path) -> None:
+    """The rerun that exit 6 asks for: the databases may be empty, so nothing may start on
+    them, and it does not claim they are untouched."""
+    run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_RESTORE": "5", "FAKE_RUNNING": ""})
+    assert (run.returncode, run.calls) == (EXIT_NOT_RESTORED, [*STOPPING, RESTORE]), run.output
+    assert "no database was touched" not in run.output
+    assert "dropped no database" in run.output and "stay stopped" in run.output
+
+
+def test_a_refusal_starts_again_only_what_was_running(tmp_path: Path) -> None:
+    run = _restore(
+        tmp_path, ROUND, "--yes", fake={"FAKE_RESTORE": "5", "FAKE_RUNNING": "postgres\nbackup\n"}
+    )
+    assert (run.returncode, run.calls) == (
+        EXIT_NOT_RESTORED,
+        [*STOPPING, RESTORE, "compose up -d --no-deps backup"],
+    )
+    assert "no database was touched" not in run.output
+    assert "dropped no database" in run.output
+
+
+def test_a_failed_listing_of_what_runs_stops_nothing(tmp_path: Path) -> None:
+    run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_PS": "1"})
+    assert (run.returncode, run.calls) == (EXIT_NOT_RESTORED, [*ASKED, RUNNING]), run.output
+    assert "nothing was changed" in run.output
+
+
+@pytest.mark.parametrize("name", ["COMPOSE_PROJECT_NAME", "COMPOSE_FILE", "COMPOSE_ENV_FILES"])
+def test_compose_settings_in_the_environment_are_refused(tmp_path: Path, name: str) -> None:
+    """They would point it at another install than the one of its repository."""
+    run = _restore(tmp_path, ROUND, "--yes", fake={name: "elsewhere"})
+    assert (run.returncode, run.calls) == (EXIT_USAGE, []), run.output
+    assert name in run.output and "nothing was changed" in run.output
+
+
+def test_the_test_switch_lets_compose_settings_through(tmp_path: Path) -> None:
+    run = _restore(tmp_path, ROUND, "--yes", fake={"COMPOSE_PROJECT_NAME": "x", TEST_SWITCH: "yes"})
+    assert (run.returncode, run.calls) == (0, WHOLE), run.output
 
 
 @pytest.mark.parametrize("status", ["6", "1", "125", "137"])
@@ -302,14 +360,14 @@ def test_a_failure_after_the_restore_began_says_the_databases_may_be_empty(
     """The bundle stays stopped: on an empty database the app would make new tables and
     Keycloak a new master realm."""
     run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_RESTORE": status})
-    assert (run.returncode, run.calls) == (EXIT_DROPPED, [CHECK, *STOPS, RESTORE]), run.output
+    assert (run.returncode, run.calls) == (EXIT_DROPPED, [*STOPPING, RESTORE]), run.output
     assert "empty or partial" in run.output
     assert f"deploy/restore.sh {ROUND} --yes" in run.output
 
 
 def test_a_bundle_that_does_not_start_again_is_reported(tmp_path: Path) -> None:
     run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_UP": "1"})
-    assert (run.returncode, run.calls) == (EXIT_NOT_STARTED, [CHECK, *STOPS, RESTORE, UPDATE])
+    assert (run.returncode, run.calls) == (EXIT_NOT_STARTED, [*STOPPING, RESTORE, UPDATE])
     assert "were restored" in run.output and "docker compose up -d --build --force-recreate" in (
         run.output
     )
@@ -317,11 +375,103 @@ def test_a_bundle_that_does_not_start_again_is_reported(tmp_path: Path) -> None:
 
 def test_a_listing_that_fails_is_reported(tmp_path: Path) -> None:
     run = _restore(tmp_path, ROUND, "--yes", fake={"FAKE_SWEEP": "3"})
-    assert (run.returncode, run.calls) == (
-        EXIT_NOT_STARTED,
-        [CHECK, *STOPS, RESTORE, UPDATE, SWEEP],
-    )
+    assert (run.returncode, run.calls) == (EXIT_NOT_STARTED, WHOLE)
     assert "were restored" in run.output and "openit-admin keys sweep" in run.output
+
+
+# --- Its functions for the backup image, sourced with stand-ins -------------------------------
+
+
+def _sourced(body: str) -> subprocess.CompletedProcess[str]:
+    """`body` in a bash that has sourced the script (which then runs nothing itself)."""
+    return subprocess.run(
+        ["bash", "-c", f'source "$1" && {body}', "bash", str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+
+
+def _in_image(body: str) -> subprocess.CompletedProcess[str]:
+    """`body` after the script's functions for the backup image, as they reach it: written
+    out by `backup_image_script` and read again by a new bash (no PostgreSQL here)."""
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            r'''source "$1" && exec bash -c "$(backup_image_script)"$'\n'"$2"''',
+            "bash",
+            str(SCRIPT),
+            body,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+
+
+_REOPEN: Final = (
+    "ALTER DATABASE openit WITH ALLOW_CONNECTIONS true; "
+    "ALTER DATABASE keycloak WITH ALLOW_CONNECTIONS true;"
+)
+
+
+def test_sourced_it_runs_nothing() -> None:
+    result = _sourced("echo sourced")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "sourced\n", "")
+
+
+def test_databases_it_could_not_open_again_are_reported_with_the_sql() -> None:
+    result = _in_image(
+        "psql() { cat >/dev/null; return 2; }; closed=yes dropping=no; "
+        "trap restore_ended EXIT; false"
+    )
+    assert result.returncode == EXIT_NOT_RESTORED, result.stderr
+    assert _REOPEN in result.stderr and "docker compose exec postgres psql" in result.stderr
+
+
+def test_databases_opened_again_are_not_reported() -> None:
+    result = _in_image(
+        "psql() { cat >/dev/null; }; closed=yes dropping=no; trap restore_ended EXIT; false"
+    )
+    assert result.returncode == EXIT_NOT_RESTORED, result.stderr
+    assert "ALLOW_CONNECTIONS" not in result.stderr
+
+
+def test_databases_it_never_closed_are_left_alone() -> None:
+    """A restore that refused before closing (another one holds the lock) must not open
+    the databases that one has closed."""
+    result = _in_image(
+        "psql() { echo called; }; closed=no dropping=no; trap restore_ended EXIT; false"
+    )
+    assert (result.returncode, result.stdout) == (EXIT_NOT_RESTORED, "")
+
+
+def test_after_the_drop_it_ends_with_6() -> None:
+    result = _in_image("closed=yes dropping=yes; trap restore_ended EXIT; false")
+    assert result.returncode == EXIT_DROPPED
+
+
+def test_the_wait_for_postgresql_is_bounded() -> None:
+    """At most 12 tries of at most 5 s each, 5 s apart: under 2 minutes."""
+    result = _in_image(
+        'pg_isready() { echo "$*"; return 2; }; sleep() { echo "sleep $*"; }; wait_for_postgres'
+    )
+    assert result.returncode != 0
+    assert result.stdout.splitlines() == [
+        *(["--quiet --timeout=5", "sleep 5"] * 11),
+        "--quiet --timeout=5",
+    ]
+    assert "does not answer within 2 minutes" in result.stderr
+
+
+def test_the_wait_for_postgresql_ends_when_it_answers() -> None:
+    result = _in_image("pg_isready() { return 0; }; sleep() { echo slept; }; wait_for_postgres")
+    assert (result.returncode, result.stdout) == (0, "")
 
 
 # --- The script on a bundle -------------------------------------------------------------------
@@ -384,6 +534,7 @@ def _compose_env(install: Bundle) -> dict[str, str]:
         "COMPOSE_PROJECT_NAME": install.project,
         "COMPOSE_ENV_FILES": str(install.env_file),
         "COMPOSE_FILE": f"{COMPOSE_FILE}:{TEST_OVERRIDE}",
+        TEST_SWITCH: "yes",
     }
 
 
@@ -669,6 +820,101 @@ def test_a_restore_brings_both_databases_back_to_the_round(running: Bundle, stor
     assert "{keycloak=CTc/keycloak}" in catalog["cluster"]
     # Nothing of the restore is left behind.
     assert _in_backups(running, 'ls -A "/backups"').split() == [name]
+
+
+# A function and an event trigger, which only a superuser may make: the trigger is near the
+# end of a dump, after every table and its rows, and its owner cannot restore it.
+_SUPERUSER_ONLY: Final = """
+CREATE FUNCTION public.restore_test_noop() RETURNS event_trigger LANGUAGE plpgsql
+    AS 'BEGIN END';
+CREATE EVENT TRIGGER restore_test_noop ON ddl_command_start
+    EXECUTE FUNCTION public.restore_test_noop();
+"""
+_TABLES: Final = "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
+_LIMITS: Final = (
+    "SELECT datname || ' ' || datconnlimit FROM pg_database "
+    "WHERE datname IN ('openit', 'keycloak') ORDER BY 1"
+)
+_WRITERS: Final = ("proxy", "app", "keycloak", "backup")
+
+
+def _running_writers(install: Bundle) -> set[str]:
+    containers = install.containers()
+    return {n for n in _WRITERS if containers[n]["State"]["Status"] == "running"}
+
+
+@pytest.mark.integration
+def test_a_restore_that_fails_after_the_drop_leaves_both_empty_and_the_bundle_stopped(
+    running: Bundle, story: Story
+) -> None:
+    """The destructive part for real: a round whose openit.dump its owner cannot restore.
+    Each database is restored in one transaction, so openit is left empty, not partial;
+    nothing starts on it; a new connection limit of 0 keeps an accidental `up` out. The
+    rerun the message asks for, with a good round, brings everything back."""
+    _wait_settled(running)
+    catalog = _catalog(running)
+    good = _backup_now(running)
+    _psql(running, "openit", _SUPERUSER_ONLY)
+    bad = _backup_now(running)
+    try:
+        failed = _restore_on(running, bad, "--yes")
+
+        assert failed.returncode == EXIT_DROPPED, (failed.stdout[-3000:], failed.stderr[-3000:])
+        assert "permission denied" in failed.stderr, failed.stderr[-3000:]
+        assert "empty or partial" in failed.stderr
+        assert f"deploy/restore.sh {bad} --yes" in failed.stderr
+        assert _psql(running, "openit", _TABLES).strip() == "0"
+        assert _psql(running, "keycloak", _TABLES).strip() == "0"
+        assert _psql(running, "postgres", _LIMITS).split("\n")[:2] == ["keycloak 0", "openit 0"]
+        assert _running_writers(running) == set()
+
+        rerun = _restore_on(running, good, "--yes")
+
+        assert rerun.returncode == 0, (rerun.stdout[-3000:], rerun.stderr[-3000:])
+        assert SWEEP_LINE in rerun.stdout
+        _wait_settled(running)
+        assert _catalog(running) == catalog
+        assert _read_with(Proxy(running), story.key) == story.data
+    finally:
+        _in_backups(running, 'rm -rf "/backups/$1" "/backups/$2"', good, bad)
+
+
+@pytest.mark.integration
+def test_a_restore_while_another_holds_the_backups_refuses_and_touches_nothing(
+    running: Bundle, story: Story
+) -> None:
+    """The lock backup.sh takes on /backups: held by a restore still running (one whose
+    script was interrupted) or by a backup round. The second refuses before it closes
+    anything, and starts again exactly the containers it stopped."""
+    _wait_settled(running)
+    good = _backup_now(running)
+    holder = running.compose(
+        "run", "--detach", "--rm", "--no-deps", "--entrypoint", "flock", "backup",
+        "/backups", "sleep", "600",
+    ).stdout.strip()  # fmt: skip
+    try:
+        deadline = time.monotonic() + 60
+        while "held" not in _in_backups(running, "flock -n /backups true || echo held"):
+            assert time.monotonic() < deadline, "the lock was not taken"
+            time.sleep(1.0)
+        before = {name: entry for name, entry in _ids(running).items() if name in _WRITERS}
+
+        result = _restore_on(running, good, "--yes")
+
+        assert result.returncode == EXIT_NOT_RESTORED, (result.stdout, result.stderr)
+        assert "another restore or backup round" in result.stderr
+        assert "no database was touched" in result.stderr
+        assert UPDATE.removeprefix("compose ") not in result.stdout + result.stderr
+        _wait_settled(running)
+        after = {name: entry for name, entry in _ids(running).items() if name in _WRITERS}
+        assert after == before  # The same containers, running again.
+        assert _psql(running, "postgres", _OPEN_AGAIN).strip() == "t"
+        assert _token(Proxy(running), story.key).status_code == 200
+    finally:
+        subprocess.run(
+            ["docker", "rm", "--force", holder], capture_output=True, timeout=60, check=False
+        )
+        _in_backups(running, 'rm -rf "/backups/$1"', good)
 
 
 @pytest.mark.integration
