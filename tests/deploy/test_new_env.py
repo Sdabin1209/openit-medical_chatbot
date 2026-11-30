@@ -17,6 +17,7 @@ those tests skip without it. The last test brings the bundle up from a test-mode
 import json
 import os
 import pty
+import pwd
 import re
 import select
 import shutil
@@ -269,6 +270,33 @@ def _prod_args(files: ProdFiles, *extra: str, backups: str = "/srv/openit-backup
     ]  # fmt: skip
 
 
+def _without(args: list[str], *options: str) -> list[str]:
+    """`args` without each of `options` and its value."""
+    kept = list(args)
+    for option in options:
+        index = kept.index(option)
+        del kept[index : index + 2]
+    return kept
+
+
+def _default_folders_args(files: ProdFiles) -> list[str]:
+    """Prod mode with the certificate and challenge folders left to their defaults."""
+    return _without(_prod_args(files), "--tls-dir", "--acme-webroot")
+
+
+def _certbot_line(webroot: Path, repo: Path) -> str:
+    """The command the operator runs once the bundle is up (plan, Global Constraints)."""
+    return (
+        f"sudo certbot certonly --webroot -w {webroot}"
+        " -d openit.example.org -d auth.openit.example.org"
+        f" --deploy-hook {repo}/deploy/tls-renewed.sh"
+    )
+
+
+def _lines(output: str) -> list[str]:
+    return [line.strip() for line in output.splitlines()]
+
+
 # --- The script ---------------------------------------------------------------------------
 
 
@@ -293,11 +321,30 @@ def test_no_secret_reaches_a_command_line() -> None:
     assert not re.search(r"--hf-token(?!-file)", text)
 
 
-def test_the_generated_certificates_cannot_be_committed() -> None:
+@pytest.mark.parametrize(
+    "path", ["test-tls/tls.key", "tls/tls.key", "tls/tls.crt", "tls-acme/.well-known/x"]
+)
+def test_the_generated_certificates_cannot_be_committed(path: str) -> None:
     ignored = subprocess.run(
-        ["git", "check-ignore", "--quiet", "test-tls/tls.key"], cwd=ROOT, timeout=30, check=False
+        ["git", "check-ignore", "--quiet", "--no-index", path], cwd=ROOT, timeout=30, check=False
     )
-    assert ignored.returncode == 0
+    assert ignored.returncode == 0, path
+
+
+def test_help_describes_the_default_folders_and_the_placeholder(tmp_path: Path) -> None:
+    made = _make(tmp_path, "--help")
+
+    assert made.returncode == 0, made.output
+    assert "tls/" in made.output and "tls-acme/" in made.output
+    assert "placeholder" in made.output
+    assert "self-signed" in made.output
+    assert "never overwritten" in made.output
+    assert "plain files" in made.output
+
+
+def test_the_sample_says_the_certificate_files_are_plain_files() -> None:
+    sample = (ROOT / "deploy" / "openit.env.example").read_text(encoding="utf-8")
+    assert "plain files, not links" in sample
 
 
 # --- What it writes -----------------------------------------------------------------------
@@ -366,6 +413,98 @@ def test_prod_mode_fills_every_required_setting_from_the_options(tmp_path: Path)
     assert values["OPENIT_MODELS_DIR"] == str(files.models)
     assert "COMPOSE_FILE" not in values
     assert not any(name.startswith("OPENIT_HF_") for name in values)
+
+
+def test_prod_mode_makes_the_folders_and_a_placeholder_certificate_by_default(
+    tmp_path: Path,
+) -> None:
+    """Design 2026-12-01-tls-renewal, "검토 뒤 정한 것" 1: no root needed, the proxy can
+    start before the first issuance, and nginx's workers can read the challenge folder."""
+    made = _make(tmp_path, *_default_folders_args(_prod_files(tmp_path / "files")))
+
+    assert made.returncode == 0, made.output
+    values = made.values()
+    repo = made.repo.resolve()
+    folder, webroot = repo / "tls", repo / "tls-acme"
+    assert values["OPENIT_TLS_DIR"] == str(folder)
+    assert values["OPENIT_ACME_WEBROOT"] == str(webroot)
+    for made_folder in (folder, webroot):
+        assert made_folder.is_dir()
+        assert stat.S_IMODE(made_folder.stat().st_mode) == 0o755, made_folder
+    cert_file, key_file = folder / "tls.crt", folder / "tls.key"
+    assert stat.S_IMODE(cert_file.stat().st_mode) == 0o644
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+    assert b"PRIVATE KEY" in key_file.read_bytes()
+    certificate = x509.load_pem_x509_certificate(cert_file.read_bytes())
+    names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert set(names.get_values_for_type(x509.DNSName)) == {
+        "openit.example.org",
+        "auth.openit.example.org",
+    }
+    assert certificate.subject.rfc4514_string() == "CN=openit.example.org"
+    assert sorted(path.name for path in folder.iterdir()) == ["tls.crt", "tls.key"]
+    assert list(webroot.iterdir()) == []
+    assert "placeholder" in made.output
+
+
+def test_an_empty_given_certificate_folder_gets_the_placeholder(tmp_path: Path) -> None:
+    files = _prod_files(tmp_path / "files")
+    for name in ("tls.crt", "tls.key"):
+        (files.tls / name).unlink()
+    made = _make(tmp_path, *_prod_args(files))
+
+    assert made.returncode == 0, made.output
+    assert made.values()["OPENIT_TLS_DIR"] == str(files.tls)
+    certificate = x509.load_pem_x509_certificate((files.tls / "tls.crt").read_bytes())
+    names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert "auth.openit.example.org" in names.get_values_for_type(x509.DNSName)
+    assert stat.S_IMODE((files.tls / "tls.key").stat().st_mode) == 0o600
+
+
+def test_a_second_run_keeps_the_certificate_in_the_default_folder(tmp_path: Path) -> None:
+    """Review focus 4: once certbot has put a real certificate there, a new `.env` never
+    puts a placeholder over it."""
+    files = _prod_files(tmp_path / "files")
+    first = _make(tmp_path, *_default_folders_args(files))
+    assert first.returncode == 0, first.output
+    folder = first.repo / "tls"
+    (folder / "tls.crt").write_bytes(b"the real certificate\n")
+    (folder / "tls.key").write_bytes(b"the real key\n")
+    first.env_file.unlink()
+
+    second = _make(tmp_path, *_default_folders_args(files), repo=first.repo)
+
+    assert second.returncode == 0, second.output
+    assert (folder / "tls.crt").read_bytes() == b"the real certificate\n"
+    assert (folder / "tls.key").read_bytes() == b"the real key\n"
+    assert sorted(path.name for path in folder.iterdir()) == ["tls.crt", "tls.key"]
+    assert "placeholder" not in second.output
+
+
+def test_a_given_certificate_folder_keeps_its_files(tmp_path: Path) -> None:
+    files = _prod_files(tmp_path / "files")
+    before = {name: (files.tls / name).read_bytes() for name in ("tls.crt", "tls.key")}
+
+    made = _make(tmp_path, *_prod_args(files))
+
+    assert made.returncode == 0, made.output
+    assert {name: (files.tls / name).read_bytes() for name in before} == before
+
+
+def test_the_next_steps_give_the_certbot_line(tmp_path: Path) -> None:
+    """The plan's command with the install's names, its webroot and the deploy hook's
+    absolute path, whether the folders are the defaults or given."""
+    files = _prod_files(tmp_path / "files")
+    default = _make(tmp_path, *_default_folders_args(files))
+    given = _make(tmp_path, *_prod_args(files))
+
+    assert default.returncode == 0, default.output
+    assert given.returncode == 0, given.output
+    repo = default.repo.resolve()
+    assert _certbot_line(repo / "tls-acme", repo) in _lines(default.output)
+    assert _certbot_line(files.acme, given.repo.resolve()) in _lines(given.output)
+    up = _lines(default.output).index("docker compose up -d --build --force-recreate")
+    assert up < _lines(default.output).index(_certbot_line(repo / "tls-acme", repo))
 
 
 def test_the_file_is_the_owners_only(tmp_path: Path) -> None:
@@ -567,6 +706,58 @@ def test_a_certificate_folder_without_both_files_is_refused_by_option_name(
     assert made.returncode == 2, made.output
     assert "--tls-dir" in made.output and "OPENIT_TLS_DIR" in made.output
     assert missing in made.output
+    assert not made.env_file.exists()
+
+
+_SETTING_OF: Final = {"--tls-dir": "OPENIT_TLS_DIR", "--acme-webroot": "OPENIT_ACME_WEBROOT"}
+
+
+@pytest.mark.parametrize("option", ["--tls-dir", "--acme-webroot"])
+@pytest.mark.parametrize("how", ["missing", "unwritable"])
+def test_a_given_folder_that_is_missing_or_unwritable_is_refused_with_the_line_to_make_it(
+    tmp_path: Path, option: str, how: str
+) -> None:
+    """Design "검토 뒤 정한 것" 1: a folder other than the default must exist and be
+    writable; the refusal names it and says how to make it, as for the backups."""
+    if how == "unwritable" and os.geteuid() == 0:
+        pytest.skip("root can write in any folder")
+    files = _prod_files(tmp_path / "files")
+    args = _prod_args(files)
+    folder = Path(args[args.index(option) + 1])
+    if how == "missing":
+        folder = tmp_path / "not made yet"
+        args[args.index(option) + 1] = str(folder)
+    else:
+        folder.chmod(0o555)
+    try:
+        made = _make(tmp_path, *args)
+    finally:
+        if folder.exists():
+            folder.chmod(0o755)
+
+    assert made.returncode == 2, made.output
+    assert option in made.output and _SETTING_OF[option] in made.output
+    line = next(line for line in _lines(made.output) if line.startswith("sudo install -d"))
+    assert line.endswith(str(folder).replace(" ", "\\ ")), line
+    assert f"-o {pwd.getpwuid(os.geteuid()).pw_name}" in line, line
+    assert not made.env_file.exists()
+    assert not (made.repo / "tls").exists() and not (made.repo / "tls-acme").exists()
+    assert how == "unwritable" or not folder.exists()
+
+
+@pytest.mark.parametrize("name", ["tls.crt", "tls.key"])
+def test_a_link_in_the_certificate_folder_is_refused(tmp_path: Path, name: str) -> None:
+    """A link passes on the host but points nowhere inside the proxy (its target, such as
+    /etc/letsencrypt/live/..., is not mounted): the two must be plain files."""
+    files = _prod_files(tmp_path / "files")
+    real = tmp_path / "files" / f"real-{name}"
+    (files.tls / name).rename(real)
+    (files.tls / name).symlink_to(real)
+    made = _make(tmp_path, *_prod_args(files))
+
+    assert made.returncode == 2, made.output
+    assert "--tls-dir" in made.output and "OPENIT_TLS_DIR" in made.output
+    assert name in made.output and "plain files" in made.output
     assert not made.env_file.exists()
 
 

@@ -18,3 +18,7 @@ web/dist/
 compose.override.yaml
 # The test install's self-signed certificate and key (deploy/new-env.sh test).
 /test-tls/
+# The production certificate folder and ACME challenge folder (deploy/new-env.sh prod's
+# defaults): the key, and what certbot writes.
+/tls/
+/tls-acme/

@@ -26,11 +26,22 @@
 #                                 VALUE letters, digits, ".", "_", ":" and "-"; repeatable
 #   prod only
 #     --domain NAME --auth-domain NAME           OPENIT_DOMAIN, OPENIT_AUTH_DOMAIN
-#     --tls-dir DIR                              OPENIT_TLS_DIR, an existing absolute folder
-#                                                holding tls.crt (the full chain) and tls.key
-#     --acme-webroot DIR                         OPENIT_ACME_WEBROOT, the existing absolute
-#                                                folder certbot --webroot writes in
+#     --tls-dir DIR                              OPENIT_TLS_DIR, the folder of tls.crt (the
+#                                                full chain) and tls.key; default the
+#                                                repository's tls/ (git ignores it)
+#     --acme-webroot DIR                         OPENIT_ACME_WEBROOT, the folder certbot
+#                                                --webroot writes in; default the
+#                                                repository's tls-acme/ (git ignores it)
 #     --password-list FILE                       OPENIT_PASSWORD_LIST (world-readable)
+#
+# prod mode needs no root. It makes the two default folders (mode 0755) when they are
+# missing; a folder given instead must be absolute, exist and be yours to write in, or it
+# is refused with the `sudo install -d` line that makes it. When the certificate folder
+# holds neither tls.crt nor tls.key, it puts a self-signed placeholder for both names there
+# (key 0600, certificate 0644), so that the proxy can start and answer certbot on port 80;
+# an existing tls.crt and tls.key are never overwritten, and must be plain files, not links
+# (the proxy sees only the folder). The next steps it prints hold the certbot line that
+# gets the first certificate and installs each renewal (deploy/tls-renewed.sh).
 #
 # test mode names openit.localhost and auth.openit.localhost (RFC 6761: a browser on the
 # server takes both to 127.0.0.1 with no hosts file), makes a self-signed certificate for
@@ -67,6 +78,9 @@ readonly TEST_PASSWORDS=$ROOT/deploy/keycloak/openit-common-passwords.txt
 readonly TEST_TLS_DIR=$ROOT/test-tls
 readonly TEST_ACME_WEBROOT=$TEST_TLS_DIR/acme
 readonly TEST_DOMAIN=openit.localhost TEST_AUTH_DOMAIN=auth.openit.localhost
+readonly PROD_TLS_DIR=$ROOT/tls
+readonly PROD_ACME_WEBROOT=$ROOT/tls-acme
+readonly RENEWAL_HOOK=$ROOT/deploy/tls-renewed.sh
 readonly SECRETS=(
     OPENIT_POSTGRES_PASSWORD OPENIT_APP_DB_PASSWORD OPENIT_KEYCLOAK_DB_PASSWORD
     OPENIT_WEB_CLIENT_SECRET OPENIT_BACKEND_CLIENT_SECRET OPENIT_SESSION_SECRET
@@ -103,6 +117,7 @@ declare -A value=()  # setting -> the value written
 sets=()
 temp=
 tls_temp=
+placeholder=  # "yes": prod mode puts a self-signed certificate in OPENIT_TLS_DIR
 
 usage() {
     echo "usage: deploy/new-env.sh test|prod [options]   (deploy/new-env.sh --help)" >&2
@@ -153,16 +168,62 @@ check_file() {
     [[ -f $3 ]] || refuse "$1 ($2): $3 is not a file"
 }
 
-check_folder() {
-    check_path "$@"
-    [[ -d $3 ]] || refuse "$1 ($2): $3 is not a folder"
-}
-
 # The backup and weights directories go into compose's short volume syntax, split at ":".
 check_directory_path() {
     check_path "$@"
     [[ $3 != *:* ]] || refuse "$1 ($2) must not hold \":\""
     [[ $3 != "$ROOT" && $3 != "$ROOT"/* ]] || refuse "$1 ($2) must be outside this repository"
+}
+
+# A folder prod mode writes in (OPENIT_TLS_DIR, OPENIT_ACME_WEBROOT) into value[$name]: the
+# option's, which must exist and be writable, or the default in the repository, made later
+# when it is missing. Refused with the line that makes the folder.
+read_folder() {
+    local name=$1 option=$2 default=$3 path
+    if is_given "$option"; then
+        path=${given[$option]}
+        check_path "$name" "$option" "$path"
+        [[ -e $path || -L $path ]] || refuse_folder "$name ($option): $path does not exist" "$path"
+    else
+        path=$default
+    fi
+    if [[ -e $path || -L $path ]]; then
+        [[ -d $path ]] || refuse "$name ($option): $path is not a folder"
+        [[ -w $path && -x $path ]] || refuse_folder "$name ($option): you cannot write in $path" "$path"
+    fi
+    value[$name]=$path
+}
+
+refuse_folder() {
+    local why=$1 path=$2 user group
+    user=$(id -un) group=$(id -gn)
+    echo "new-env: $why; nothing was written. Make it, yours to write in, then run this again:" >&2
+    printf '  sudo install -d -m 755 -o %q -g %q %q\n' "$user" "$group" "$path" >&2
+    exit 2
+}
+
+# OPENIT_TLS_DIR's tls.crt and tls.key: both there (kept as they are), or neither (a
+# placeholder is made). The proxy mounts the folder alone, so a link would lead nowhere.
+read_certificate_files() {
+    local folder=${value[OPENIT_TLS_DIR]} file present=()
+    for file in tls.crt tls.key; do
+        if [[ -L $folder/$file ]]; then
+            refuse "OPENIT_TLS_DIR (--tls-dir): $folder/$file is a link; tls.crt and tls.key must be plain files, not links (the proxy sees only the folder; deploy/tls-renewed.sh copies each renewal in)"
+        elif [[ -e $folder/$file ]]; then
+            [[ -f $folder/$file ]] ||
+                refuse "OPENIT_TLS_DIR (--tls-dir): $folder/$file is not a plain file"
+            present+=("$file")
+        fi
+    done
+    case ${#present[@]} in
+    0) placeholder=yes ;;
+    2) placeholder= ;;
+    *)
+        file=tls.key
+        [[ ${present[0]} == tls.crt ]] || file=tls.crt
+        refuse "OPENIT_TLS_DIR (--tls-dir): $folder holds ${present[0]} but no $file; put both there, or neither for a self-signed placeholder"
+        ;;
+    esac
 }
 
 check_domain() {
@@ -249,16 +310,10 @@ read_prod() {
     [[ $REPLY != "${value[OPENIT_DOMAIN]}" ]] ||
         refuse "OPENIT_AUTH_DOMAIN (--auth-domain) must differ from OPENIT_DOMAIN"
     value[OPENIT_AUTH_DOMAIN]=$REPLY
-    local file
-    ask --tls-dir "OPENIT_TLS_DIR, the folder holding tls.crt (the full chain for both names) and tls.key"
-    check_folder OPENIT_TLS_DIR --tls-dir "$REPLY"
-    for file in tls.crt tls.key; do
-        [[ -f $REPLY/$file ]] || refuse "OPENIT_TLS_DIR (--tls-dir): $REPLY holds no $file"
-    done
-    value[OPENIT_TLS_DIR]=$REPLY
-    ask --acme-webroot "OPENIT_ACME_WEBROOT, the folder certbot --webroot writes the ACME challenge in"
-    check_folder OPENIT_ACME_WEBROOT --acme-webroot "$REPLY"
-    value[OPENIT_ACME_WEBROOT]=$REPLY
+    # No question for these two: the defaults serve, and an option replaces them.
+    read_folder OPENIT_TLS_DIR --tls-dir "$PROD_TLS_DIR"
+    read_certificate_files
+    read_folder OPENIT_ACME_WEBROOT --acme-webroot "$PROD_ACME_WEBROOT"
     ask --password-list "OPENIT_PASSWORD_LIST, the file of refused passwords (docs/operations/install.md 9)"
     check_file OPENIT_PASSWORD_LIST --password-list "$REPLY"
     [[ -r $REPLY && -s $REPLY ]] ||
@@ -329,6 +384,9 @@ read_values() {
         [[ $ROOT != *:* ]] || refuse "the repository's path holds \":\", which COMPOSE_FILE cannot hold"
         value[OPENIT_DOMAIN]=$TEST_DOMAIN
         value[OPENIT_AUTH_DOMAIN]=$TEST_AUTH_DOMAIN
+        # The challenge folder inside the certificate folder, deliberately: the proxy only
+        # reads both, and a test install's certificate is a throwaway one. Prod keeps them
+        # apart (tls/, tls-acme/), as deploy/openit.env.example advises.
         value[OPENIT_TLS_DIR]=$TEST_TLS_DIR
         value[OPENIT_ACME_WEBROOT]=$TEST_ACME_WEBROOT
         [[ -f $TEST_PASSWORDS && -s $TEST_PASSWORDS ]] || failed "$TEST_PASSWORDS is missing"
@@ -403,23 +461,50 @@ fill_sample() {
     done
 }
 
-# A self-signed certificate for both test names, in test-tls/, and the ACME challenge
-# folder under it. Both folders 0755 (the script's umask is 077): nginx's workers, another
-# user, read the challenge's.
-make_certificate() {
-    mkdir -p -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
-    chmod 755 -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
-    tls_temp=$(mktemp -d "$TEST_TLS_DIR/.new.XXXXXX") || failed "cannot write in $TEST_TLS_DIR"
+# A self-signed certificate for OPENIT_DOMAIN and OPENIT_AUTH_DOMAIN in OPENIT_TLS_DIR, key
+# 0600 and certificate 0644. Test mode replaces the old pair; prod mode ("keep") puts it
+# in place by hard links, which never replace a file that appeared meanwhile.
+make_self_signed() {
+    local how=$1 folder=${value[OPENIT_TLS_DIR]} domain=${value[OPENIT_DOMAIN]}
+    local auth=${value[OPENIT_AUTH_DOMAIN]}
+    tls_temp=$(mktemp -d "$folder/.new.XXXXXX") || failed "cannot write in $folder"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-        -subj "/CN=$TEST_DOMAIN" -addext "subjectAltName=DNS:$TEST_DOMAIN,DNS:$TEST_AUTH_DOMAIN" \
+        -subj "/CN=$domain" -addext "subjectAltName=DNS:$domain,DNS:$auth" \
         -keyout "$tls_temp/tls.key" -out "$tls_temp/tls.crt" >/dev/null 2>&1 ||
-        failed "openssl could not make the test certificate"
+        failed "openssl could not make the self-signed certificate"
     chmod 600 -- "$tls_temp/tls.key"
     chmod 644 -- "$tls_temp/tls.crt"
-    mv -f -- "$tls_temp/tls.key" "$TEST_TLS_DIR/tls.key"
-    mv -f -- "$tls_temp/tls.crt" "$TEST_TLS_DIR/tls.crt"
-    rmdir -- "$tls_temp"
+    if [[ $how == replace ]]; then
+        mv -f -- "$tls_temp/tls.key" "$folder/tls.key"
+        mv -f -- "$tls_temp/tls.crt" "$folder/tls.crt"
+    else
+        ln -T -- "$tls_temp/tls.key" "$folder/tls.key" 2>/dev/null ||
+            failed "$folder/tls.key appeared meanwhile; it was left alone"
+        if ! ln -T -- "$tls_temp/tls.crt" "$folder/tls.crt" 2>/dev/null; then
+            rm -f -- "$folder/tls.key"
+            failed "$folder/tls.crt appeared meanwhile; it was left alone"
+        fi
+    fi
+    rm -rf -- "$tls_temp"
     tls_temp=
+}
+
+# Test mode: the certificate in test-tls/ and the challenge folder under it. Both folders
+# 0755 (the script's umask is 077): nginx's workers, another user, read the challenge's.
+make_test_certificate() {
+    mkdir -p -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
+    chmod 755 -- "$TEST_TLS_DIR" "$TEST_ACME_WEBROOT"
+    make_self_signed replace
+}
+
+# Prod mode: the default folders when they are missing (0755, as above), and the
+# placeholder when the certificate folder held neither file.
+make_prod_folders() {
+    local folder
+    for folder in "${value[OPENIT_TLS_DIR]}" "${value[OPENIT_ACME_WEBROOT]}"; do
+        [[ -d $folder ]] || mkdir -m 755 -- "$folder" || failed "cannot make $folder"
+    done
+    [[ -z $placeholder ]] || make_self_signed keep
 }
 
 # Test mode: Compose that understands deploy/compose.loopback.yaml's `ports: !override`.
@@ -467,8 +552,15 @@ write_file() {
 next_steps() {
     local backups=${value[OPENIT_BACKUP_DIR]}
     echo "Wrote $TARGET (mode 0600) for a $mode install."
+    local folder=${value[OPENIT_TLS_DIR]} webroot=${value[OPENIT_ACME_WEBROOT]}
+    local domain=${value[OPENIT_DOMAIN]} auth=${value[OPENIT_AUTH_DOMAIN]}
     if [[ $mode == test ]]; then
         echo "Its certificate, $TEST_TLS_DIR/tls.crt, is self-signed for $TEST_DOMAIN and $TEST_AUTH_DOMAIN."
+    elif [[ -n $placeholder ]]; then
+        echo "Its certificate is a self-signed placeholder for $domain and $auth,"
+        echo "so that the proxy can start; browsers warn until the certbot line below replaces it."
+    else
+        echo "It kept the certificate already in $folder (tls.crt and tls.key)."
     fi
     if [[ -n ${SUDO_USER:-} ]]; then
         echo "It is root's (run with sudo): run docker compose with sudo too."
@@ -480,6 +572,10 @@ next_steps() {
     fi
     echo "  docker compose up -d --build --force-recreate"
     echo "  docker compose ps --all"
+    if [[ $mode == prod ]]; then
+        printf '  sudo certbot certonly --webroot -w %q -d %s -d %s --deploy-hook %q\n' \
+            "$webroot" "$domain" "$auth" "$RENEWAL_HOOK"
+    fi
     echo "  docker compose exec backup /opt/openit/backup.sh now"
     echo "  docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>"
     if [[ $mode == test ]]; then
@@ -491,6 +587,13 @@ next_steps() {
         echo "  https://$TEST_DOMAIN/                              the patients' screens"
         echo "The proxy listens on 127.0.0.1:443 and 127.0.0.1:8443 of this server only;"
         echo "reaching them from another computer is up to the operator."
+    else
+        echo
+        echo "The certbot line needs certbot on this server, and port 80 of both names reaching it."
+        echo "It puts the first Let's Encrypt certificate in"
+        echo "  $folder"
+        echo "certbot's own timer renews it, and deploy/tls-renewed.sh installs each renewal and"
+        echo "reloads the proxy. Leave the line out when the certificate there comes from elsewhere."
     fi
 }
 
@@ -515,7 +618,11 @@ main() {
     read_values
     make_secrets
     fill_sample
-    [[ $mode != test ]] || make_certificate
+    if [[ $mode == test ]]; then
+        make_test_certificate
+    else
+        make_prod_folders
+    fi
     write_file
     next_steps
 }
