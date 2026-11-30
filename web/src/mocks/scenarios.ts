@@ -1,8 +1,8 @@
 /** The situations the mock mode can show, each as the fake server's state it starts from. */
 import { madeUpPage, message, SESSION, summary } from "../testData";
-import { baseState, type MockSession, type MockState } from "./store";
+import { baseState, type MockSession, type MockState, type ScenarioId } from "./state";
 
-export type ScenarioId = string;
+export type { ScenarioId };
 
 export interface Scenario {
   /** What the picker shows. */

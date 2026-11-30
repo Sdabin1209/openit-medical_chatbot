@@ -20,7 +20,8 @@ import type {
   TurnRequest,
 } from "../api/types";
 import { session } from "./scenarios";
-import { loadState, saveState, type MockSession, type MockState } from "./store";
+import type { MockSession, MockState } from "./state";
+import { loadState, saveState } from "./store";
 
 type NewApiKey = components["schemas"]["NewApiKey"];
 
