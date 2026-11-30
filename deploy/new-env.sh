@@ -31,17 +31,21 @@
 #                                                repository's tls/ (git ignores it)
 #     --acme-webroot DIR                         OPENIT_ACME_WEBROOT, the folder certbot
 #                                                --webroot writes in; default the
-#                                                repository's tls-acme/ (git ignores it)
+#                                                repository's tls-acme/ (git ignores it);
+#                                                readable and searchable by others
 #     --password-list FILE                       OPENIT_PASSWORD_LIST (world-readable)
 #
 # prod mode needs no root. It makes the two default folders (mode 0755) when they are
 # missing; a folder given instead must be absolute, exist and be yours to write in, or it
-# is refused with the `sudo install -d` line that makes it. When the certificate folder
-# holds neither tls.crt nor tls.key, it puts a self-signed placeholder for both names there
-# (key 0600, certificate 0644), so that the proxy can start and answer certbot on port 80;
-# an existing tls.crt and tls.key are never overwritten, and must be plain files, not links
-# (the proxy sees only the folder). The next steps it prints hold the certbot line that
-# gets the first certificate and installs each renewal (deploy/tls-renewed.sh).
+# is refused with the `sudo install -d` line that makes it. The challenge folder, given or
+# the default one already there, must also be readable and searchable by others (nginx's
+# workers read the challenge files), or it is refused with the `chmod a+rx` line that
+# opens it. When the certificate folder holds neither tls.crt nor tls.key, it puts a
+# self-signed placeholder for both names there (key 0600, certificate 0644), so that the
+# proxy can start and answer certbot on port 80; an existing tls.crt and tls.key are
+# never overwritten, and must be plain files, not links (the proxy sees only the folder).
+# The next steps it prints hold the certbot line that gets the first certificate and
+# installs each renewal (deploy/tls-renewed.sh).
 #
 # test mode names openit.localhost and auth.openit.localhost (RFC 6761: a browser on the
 # server takes both to 127.0.0.1 with no hosts file), makes a self-signed certificate for
@@ -194,6 +198,16 @@ read_folder() {
     value[$name]=$path
 }
 
+# OPENIT_ACME_WEBROOT, when it is there already (a missing default is made 0755 later):
+# nginx's workers, another user, read and search it for the challenge files certbot writes.
+check_webroot_open() {
+    local path=${value[OPENIT_ACME_WEBROOT]} hint
+    [[ -e $path ]] || return 0
+    printf -v hint 'chmod a+rx %q' "$path"
+    ((($(stat -L -c '0%a' -- "$path") & 5) == 5)) ||
+        refuse "OPENIT_ACME_WEBROOT (--acme-webroot): every user must be able to read and search $path, for nginx's workers ($hint)"
+}
+
 refuse_folder() {
     local why=$1 path=$2 user group
     user=$(id -un) group=$(id -gn)
@@ -314,6 +328,7 @@ read_prod() {
     read_folder OPENIT_TLS_DIR --tls-dir "$PROD_TLS_DIR"
     read_certificate_files
     read_folder OPENIT_ACME_WEBROOT --acme-webroot "$PROD_ACME_WEBROOT"
+    check_webroot_open
     ask --password-list "OPENIT_PASSWORD_LIST, the file of refused passwords (docs/operations/install.md 9)"
     check_file OPENIT_PASSWORD_LIST --password-list "$REPLY"
     [[ -r $REPLY && -s $REPLY ]] ||

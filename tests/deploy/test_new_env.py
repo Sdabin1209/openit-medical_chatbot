@@ -783,6 +783,50 @@ def test_the_old_certificate_options_are_unknown(tmp_path: Path, option: str) ->
     assert not made.env_file.exists()
 
 
+@pytest.mark.parametrize("mode", [0o700, 0o750, 0o751, 0o754], ids=oct)
+@pytest.mark.parametrize("given", [True, False], ids=["given", "default"])
+def test_a_challenge_folder_others_cannot_read_and_search_is_refused(
+    tmp_path: Path, mode: int, given: bool
+) -> None:
+    """nginx's workers, another user, read the challenge files certbot writes there: the
+    folder, given or the default one already there, must be readable and searchable by
+    others, as the password list must be readable."""
+    files = _prod_files(tmp_path / "files")
+    repo = _copy(tmp_path)
+    if given:
+        args, webroot = _prod_args(files), files.acme
+    else:
+        args, webroot = _without(_prod_args(files), "--acme-webroot"), repo / "tls-acme"
+        webroot.mkdir()
+    webroot.chmod(mode)
+    made = _make(tmp_path, *args, repo=repo)
+
+    assert made.returncode == 2, made.output
+    assert "OPENIT_ACME_WEBROOT (--acme-webroot)" in made.output
+    assert f"chmod a+rx {webroot.resolve()}" in made.output
+    assert not made.env_file.exists()
+
+
+@pytest.mark.parametrize("mode", [0o755, 0o705, 0o775], ids=oct)
+@pytest.mark.parametrize("given", [True, False], ids=["given", "default"])
+def test_a_challenge_folder_others_can_read_and_search_is_taken(
+    tmp_path: Path, mode: int, given: bool
+) -> None:
+    files = _prod_files(tmp_path / "files")
+    repo = _copy(tmp_path)
+    if given:
+        args, webroot = _prod_args(files), files.acme
+    else:
+        args, webroot = _without(_prod_args(files), "--acme-webroot"), repo / "tls-acme"
+        webroot.mkdir()
+    webroot.chmod(mode)
+    made = _make(tmp_path, *args, repo=repo)
+
+    assert made.returncode == 0, made.output
+    assert made.values()["OPENIT_ACME_WEBROOT"] == str(webroot.resolve())
+    assert stat.S_IMODE(webroot.stat().st_mode) == mode
+
+
 def test_a_password_list_others_cannot_read_is_refused(tmp_path: Path) -> None:
     files = _prod_files(tmp_path / "files")
     files.passwords.chmod(0o600)
