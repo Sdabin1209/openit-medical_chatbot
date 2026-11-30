@@ -10,12 +10,12 @@ import { LoginPage } from "./pages/LoginPage";
 import { LogoutUnconfirmedPage } from "./pages/LogoutUnconfirmedPage";
 import { NotApprovedPage } from "./pages/NotApprovedPage";
 import { ReplacedPage } from "./pages/ReplacedPage";
+import { SignedOutFrame } from "./pages/SignedOutFrame";
 import { PageTitle } from "./PageTitle";
 import { hearOtherTabs, tellOtherTabs } from "./sessionChannel";
 import { useSessionExpiry, type Lifetime } from "./sessionExpiry";
 import { SessionWarning } from "./SessionWarning";
 import { SessionWarningContext } from "./sessionWarningContext";
-import { SignedOutFrame } from "./pages/SignedOutFrame";
 
 export interface Session {
   csrf: string;

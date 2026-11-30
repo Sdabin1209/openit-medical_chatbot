@@ -21,4 +21,17 @@ describe("routes", () => {
     // The shell's own main holds it: no main inside a main.
     expect(screen.getAllByRole("main")).toHaveLength(1);
   });
+
+  it("shows a screen that breaks in the signed-out frame, with one banner and one main", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = routes.map((route) => (route.path === "/login-error" ? { ...route, element: <Broken /> } : route));
+    render(<RouterProvider router={createMemoryRouter(broken, { initialEntries: ["/login-error"] })} />);
+    expect(await screen.findByRole("heading", { name: "문제가 생겼습니다" })).toBeVisible();
+    expect(screen.getAllByRole("banner")).toHaveLength(1);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
 });
+
+function Broken(): never {
+  throw new Error("broken screen");
+}
