@@ -7,13 +7,15 @@ asked and whether the questionnaire ended.
 
     read -rs OPENIT_VISIT_PASSWORD; export OPENIT_VISIT_PASSWORD
     uv run python -m tools.real_visit --state S --ca-file tls.crt \\
-        setup --username U --env-file .env
+        setup --username U
     unset OPENIT_VISIT_PASSWORD
     uv run python -m tools.real_visit --state S --ca-file tls.crt start
     uv run python -m tools.real_visit --state S --ca-file tls.crt turn "TEXT"
     uv run python -m tools.real_visit --state S --ca-file tls.crt form
 
-Requests name `https://openit.test` and `https://auth.openit.test` and go to the proxy at
+Run it from the checkout. The install's names come from its `.env` (`--env-file`, default
+`.env` here): OPENIT_DOMAIN and OPENIT_AUTH_DOMAIN, which `--domain` and `--auth-domain`
+override. Requests name `https://<domain>` and `https://<auth domain>` and go to the proxy at
 `--connect host:port` (its 443 listener; 8443 is `--admin-port` on the same host), with the
 name kept for TLS and `Host`, through the loopback transport of the deploy tests. The
 install's certificate is checked with `--ca-file`; `--insecure` turns checking off.
@@ -45,6 +47,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import ssl
 import sys
 import tempfile
@@ -55,11 +58,14 @@ from pathlib import Path
 from typing import Any, Final, TextIO
 
 import httpx
-from tests.deploy.proxy_support import APP, REALM_URL, Operator, _ToLoopback, web_login
+from tests.deploy.proxy_support import Operator, _ToLoopback, web_login
+from tests.support.keycloak import REALM
 
 CONFIG_SECRET_ENV: Final = "OPENIT_KEYCLOAK_CONFIG_SECRET"
 PASSWORD_ENV: Final = "OPENIT_VISIT_PASSWORD"
 FIRST_TEXT_LABEL: Final = "first_text_s (client-side, upper bound)"
+DOMAIN_ENV: Final = "OPENIT_DOMAIN"
+AUTH_DOMAIN_ENV: Final = "OPENIT_AUTH_DOMAIN"
 KEY_LABEL: Final = "real-visit"
 NO_TEXT: Final = "stream ended without counselor text"
 NO_DONE: Final = "stream ended without done"
@@ -77,6 +83,26 @@ class Failure(Exception):
 
 # What a command reports as `failure: ...` instead of a traceback.
 _UNREADABLE: Final = (Failure, httpx.TransportError, ValueError, KeyError, TypeError)
+
+
+@dataclass(frozen=True)
+class Names:
+    """The install's two domain names, and the URLs built from them."""
+
+    domain: str
+    auth_domain: str
+
+    @property
+    def app(self) -> str:
+        return f"https://{self.domain}"
+
+    @property
+    def master(self) -> str:
+        return f"https://{self.auth_domain}:8443"
+
+    @property
+    def realm_url(self) -> str:
+        return f"https://{self.auth_domain}/realms/{REALM}"
 
 
 @dataclass(frozen=True)
@@ -243,10 +269,10 @@ def load_state(path: Path) -> State:
 # --- Talking to the app ---
 
 
-def key_token(client: httpx.Client, state: State) -> str:
+def key_token(client: httpx.Client, state: State, realm_url: str) -> str:
     """A fresh access token of the API key, by client credentials."""
     response = client.post(
-        f"{REALM_URL}/protocol/openid-connect/token",
+        f"{realm_url}/protocol/openid-connect/token",
         data={"grant_type": "client_credentials"},
         auth=(state.client_id, state.client_secret),
     )
@@ -461,13 +487,47 @@ def _context(ca_file: Path | None, insecure: bool) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=None if ca_file is None else str(ca_file))
 
 
-def _config_secret(env_file: Path | None) -> str:
-    if env_file is not None:
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            name, equals, value = line.strip().partition("=")
-            if equals and name == CONFIG_SECRET_ENV:
-                return value.strip().strip("'\"")
-    secret = os.environ.get(CONFIG_SECRET_ENV)
+def env_values(path: Path) -> dict[str, str]:
+    """The settings of a compose `.env` as deploy/new-env.sh writes it: `NAME=value`, a
+    value in double quotes with `\\`, `"` and `$` escaped by a backslash (or in single
+    quotes, or bare); comments and blank lines are skipped."""
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, equals, value = line.strip().partition("=")
+        if not equals or name.startswith("#"):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = re.sub(r'\\([\\"$])', r"\1", value[1:-1])
+        elif len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1]
+        values[name.strip()] = value
+    return values
+
+
+def _read_env(env_file: Path) -> dict[str, str]:
+    try:
+        return env_values(env_file)
+    except OSError as unreadable:
+        raise Failure(f"cannot read --env-file {env_file}: {unreadable.strerror}") from None
+
+
+def install_names(values: Mapping[str, str], domain: str | None, auth_domain: str | None) -> Names:
+    """The install's names: the overrides, else OPENIT_DOMAIN and OPENIT_AUTH_DOMAIN."""
+    domain = domain or values.get(DOMAIN_ENV)
+    auth_domain = auth_domain or values.get(AUTH_DOMAIN_ENV)
+    for given, setting, option in (
+        (domain, DOMAIN_ENV, "--domain"),
+        (auth_domain, AUTH_DOMAIN_ENV, "--auth-domain"),
+    ):
+        if not given:
+            raise Failure(f"{setting} is not set in the --env-file (or give {option})")
+    assert domain and auth_domain
+    return Names(domain, auth_domain)
+
+
+def _config_secret(values: Mapping[str, str]) -> str:
+    secret = values.get(CONFIG_SECRET_ENV) or os.environ.get(CONFIG_SECRET_ENV)
     if not secret:
         raise Failure(f"{CONFIG_SECRET_ENV} is not set (environment or --env-file)")
     return secret
@@ -491,26 +551,32 @@ def visit_password(environ: Mapping[str, str], ask: Callable[[str], str]) -> str
     return password
 
 
-def _setup(network: _Network, args: argparse.Namespace, out: TextIO) -> int:
+def _setup(
+    network: _Network,
+    names: Names,
+    values: Mapping[str, str],
+    args: argparse.Namespace,
+    out: TextIO,
+) -> int:
     state_path: Path = args.state
     if state_path.exists():
         print(f"failure: {state_path} exists; give setup a new --state", file=out)
         return 1
     try:
-        secret = _config_secret(args.env_file)
+        secret = _config_secret(values)
         password = visit_password(os.environ, ask_without_echo)
         with network.client() as admin:
-            Operator(admin, secret).patient(args.username, password=password)
+            Operator(admin, secret, names.master).patient(args.username, password=password)
         with network.client() as browser:
             try:
-                web_login(browser, args.username, password)
+                web_login(browser, args.username, password, names.app)
             except AssertionError:
                 raise Failure("web login did not end in a session") from None
-            session = browser.get(f"{APP}/account/session")
+            session = browser.get(f"{names.app}/account/session")
             if session.status_code != 200:
                 raise _problem(session)
             issued = browser.post(
-                f"{APP}/account/api-keys",
+                f"{names.app}/account/api-keys",
                 json={"label": KEY_LABEL},
                 headers={"X-CSRF-Token": session.json()["csrf_token"]},
             )
@@ -546,13 +612,21 @@ def _parser() -> argparse.ArgumentParser:
         help="host:port of the proxy's 443 listener",
     )
     parser.add_argument("--admin-port", type=int, default=8443, help="its 8443 listener")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=Path(".env"),
+        help=f"the install's .env: {DOMAIN_ENV}, {AUTH_DOMAIN_ENV} and, for setup, "
+        f"{CONFIG_SECRET_ENV} (default: .env here)",
+    )
+    parser.add_argument("--domain", help=f"the service's domain name (else {DOMAIN_ENV})")
+    parser.add_argument("--auth-domain", help=f"the login server's name (else {AUTH_DOMAIN_ENV})")
     trust = parser.add_mutually_exclusive_group()
     trust.add_argument("--ca-file", type=Path, help="the install's certificate (tls.crt)")
     trust.add_argument("--insecure", action="store_true", help="do not check the certificate")
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="make, approve and log in a patient; issue a key")
     setup.add_argument("--username", required=True)
-    setup.add_argument("--env-file", type=Path, help=f"the install's .env with {CONFIG_SECRET_ENV}")
     commands.add_parser("start", help="start a questionnaire and print the first reply")
     turn = commands.add_parser("turn", help="send one utterance and print the reply")
     turn.add_argument("text")
@@ -564,12 +638,19 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
     args = _parser().parse_args(argv)
     host, port = args.connect
     network = _Network(host, port, args.admin_port, _context(args.ca_file, args.insecure))
+    try:
+        named = args.domain and args.auth_domain
+        values = {} if named and not args.env_file.exists() else _read_env(args.env_file)
+        names = install_names(values, args.domain, args.auth_domain)
+    except Failure as failed:
+        print(f"failure: {failed}", file=out)
+        return 1
     if args.command == "setup":
-        return _setup(network, args, out)
+        return _setup(network, names, values, args, out)
     rest = [args.text] if args.command == "turn" else []
-    with network.client(APP) as client:
+    with network.client(names.app) as client:
         try:
-            bearer = key_token(client, load_state(args.state))
+            bearer = key_token(client, load_state(args.state), names.realm_url)
         except Failure as failed:
             print(f"failure: {failed}", file=out)
             return 1

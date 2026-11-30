@@ -30,13 +30,14 @@ from tools.real_visit import (
 
 from openit.domain.types import PatientId
 from tests.application.test_turns import Setup, next_no
-from tests.deploy.proxy_support import REALM_URL
+from tests.deploy.proxy_support import web_login
 from tests.domain.turn.fakes import FakeCounselor, FakeInterpreter
 from tests.interfaces.api.conftest import ROLE, ApiSetup
 from tests.interfaces.api.test_real_disconnect import serving
 from tools import real_visit
 
 SECRET = "the-key-secret-that-must-not-be-printed"
+NAMES = real_visit.Names("openit.localhost", "auth.openit.localhost")
 
 
 def _lines(*timed: tuple[float, str]) -> list[tuple[float, str]]:
@@ -192,10 +193,13 @@ def test_each_command_takes_a_fresh_client_credentials_token(tmp_path: Path) -> 
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     state = State("key-1", SECRET)
-    assert real_visit.key_token(client, state) == "t1"
-    assert real_visit.key_token(client, state) == "t2"
+    assert real_visit.key_token(client, state, NAMES.realm_url) == "t1"
+    assert real_visit.key_token(client, state, NAMES.realm_url) == "t2"
     request = seen[0]
-    assert str(request.url) == f"{REALM_URL}/protocol/openid-connect/token"
+    assert (
+        str(request.url)
+        == "https://auth.openit.localhost/realms/openit/protocol/openid-connect/token"
+    )
     assert request.content == b"grant_type=client_credentials"
     credentials = base64.b64encode(f"key-1:{SECRET}".encode()).decode()
     assert request.headers["authorization"] == f"Basic {credentials}"
@@ -421,7 +425,7 @@ def test_a_token_response_without_a_token_is_a_failure(body: bytes) -> None:
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     with pytest.raises(real_visit.Failure, match="token response"):
-        real_visit.key_token(client, State("key-1", SECRET))
+        real_visit.key_token(client, State("key-1", SECRET), NAMES.realm_url)
 
 
 def _mock_run(
@@ -484,3 +488,90 @@ def test_a_failed_read_after_the_turn_still_prints_the_reply(tmp_path: Path) -> 
     assert lines[-1] == "failure: read after the turn: HTTP 502 without a problem body"
     # The seq is unknown, so the state keeps the old one; the next turn catches up (409).
     assert load_state(path).last_seq == 0
+
+
+# --- The install's names ---
+
+
+def _env(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / ".env"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_the_names_come_from_the_env_file_as_new_env_writes_it(tmp_path: Path) -> None:
+    path = _env(
+        tmp_path,
+        '# Written by deploy/new-env.sh\nOPENIT_DOMAIN="openit.localhost"\n'
+        'OPENIT_AUTH_DOMAIN="auth.openit.localhost"\n'
+        'OPENIT_KEYCLOAK_CONFIG_SECRET="a\\\\b\\"c\\$d"\n',
+    )
+    values = real_visit.env_values(path)
+    assert real_visit.install_names(values, None, None) == NAMES
+    assert values["OPENIT_KEYCLOAK_CONFIG_SECRET"] == 'a\\b"c$d'
+
+
+def test_the_overrides_win_over_the_env_file() -> None:
+    values = {"OPENIT_DOMAIN": "a.example", "OPENIT_AUTH_DOMAIN": "auth.a.example"}
+    names = real_visit.install_names(values, "b.example", None)
+    assert names == real_visit.Names("b.example", "auth.a.example")
+    assert real_visit.install_names({}, "b.example", "auth.b.example").app == "https://b.example"
+
+
+@pytest.mark.parametrize("missing", ["OPENIT_DOMAIN", "OPENIT_AUTH_DOMAIN"])
+def test_a_missing_name_is_refused_naming_it(
+    tmp_path: Path, missing: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = {"OPENIT_DOMAIN": "x.example", "OPENIT_AUTH_DOMAIN": "auth.x.example"}
+    del lines[missing]
+    path = _env(tmp_path, "".join(f"{k}={v}\n" for k, v in lines.items()))
+    out = io.StringIO()
+    code = real_visit.main(["--state", str(tmp_path / "s"), "--env-file", str(path), "form"], out)
+    assert code == 1
+    assert out.getvalue().startswith(f"failure: {missing} is not set")
+
+
+def test_requests_go_to_the_configured_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[httpx.URL] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(real_visit, "_ToLoopback", lambda *_a, **_k: httpx.MockTransport(answer))
+    path = _env(
+        tmp_path,
+        "OPENIT_DOMAIN=openit.localhost\nOPENIT_AUTH_DOMAIN=auth.openit.localhost\n"
+        "OPENIT_KEYCLOAK_CONFIG_SECRET=s\n",
+    )
+    state = tmp_path / "visit.json"
+    save_state(state, State("key-1", SECRET))
+    out = io.StringIO()
+    real_visit.main(["--state", str(state), "--env-file", str(path), "form"], out)
+    assert [(u.host, u.path) for u in seen] == [
+        ("auth.openit.localhost", "/realms/openit/protocol/openid-connect/token")
+    ]
+    seen.clear()
+    monkeypatch.setenv(real_visit.PASSWORD_ENV, "pw")
+    real_visit.main(
+        [
+            "--state",
+            str(tmp_path / "new.json"),
+            "--env-file",
+            str(path),
+            "setup",
+            "--username",
+            "u",
+        ],
+        out,
+    )
+    assert [(u.host, u.port) for u in seen] == [("auth.openit.localhost", 8443)]
+    seen.clear()
+    with (
+        httpx.Client(transport=httpx.MockTransport(answer)) as client,
+        pytest.raises(AssertionError),
+    ):
+        web_login(client, "u", "pw", NAMES.app)
+    assert [u.host for u in seen] == ["openit.localhost"]
