@@ -171,6 +171,7 @@ describe("mock mode: every situation of the picker shows its screen", () => {
     open("revisit", `/sessions/${SESSION}`);
     await screen.findByRole("region", { name: "대화 내용" });
     const before = bubbles().length;
+    const doneBefore = loadState().sessions[0]!.page.progress.done;
     const seen: string[] = [];
     const watch = new MutationObserver(() => seen.push(bubbles().at(-1) ?? ""));
     watch.observe(log(), { subtree: true, childList: true, characterData: true });
@@ -182,6 +183,8 @@ describe("mock mode: every situation of the picker shows its screen", () => {
     await waitFor(() => expect(saved()).toHaveLength(4), { timeout: 5000 });
     await waitFor(() => expect(bubbles()).toHaveLength(before + 2));
     watch.disconnect();
+    // A revisit is no new item answered: the progress stays.
+    expect(loadState().sessions[0]!.page.progress.done).toBe(doneBefore);
     const { utterance, reply } = saved().at(-1)!;
     expect(bubbles().at(-2)).toContain(utterance);
     expect(reply).toContain("Apple");

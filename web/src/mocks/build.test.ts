@@ -10,7 +10,9 @@ import { describe, expect, it, vi } from "vitest";
 import committedWorker from "../../mock-public/mockServiceWorker.js?raw";
 
 const WEB = decodeURIComponent(new URL("../..", import.meta.url).pathname);
-const MOCK = /msw|mockServiceWorker/i;
+const MOCK_NAME = /msw|mockServiceWorker/i;
+// In file contents a bare "msw" may be a mangled name or a hash, so only the whole word counts.
+const MOCK_CONTENT = /\bmsw\b|mockServiceWorker|\[MSW\]/;
 
 describe("the production build", () => {
   // Written to disk: Vite copies the public folder only when it writes the build. Also in mode
@@ -31,10 +33,10 @@ describe("the production build", () => {
         .filter((entry) => entry.isFile())
         .map((entry) => join(entry.parentPath, entry.name).slice(outDir.length + 1));
       expect(names).toContain("index.html");
-      expect(names.filter((name) => MOCK.test(name))).toEqual([]);
+      expect(names.filter((name) => MOCK_NAME.test(name))).toEqual([]);
       const holding = [];
       for (const name of names) {
-        if (MOCK.test((await readFile(join(outDir, name))).toString("latin1"))) holding.push(name);
+        if (MOCK_CONTENT.test((await readFile(join(outDir, name))).toString("latin1"))) holding.push(name);
       }
       expect(holding).toEqual([]);
     } finally {

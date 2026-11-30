@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ScenarioPicker } from "./ScenarioPicker";
-import { scenarios } from "./scenarios";
+import { DEFAULT_SCENARIO, scenarios } from "./scenarios";
 import { loadState, resetState, saveState } from "./store";
 
 const KEY = "openit-mock";
@@ -45,6 +45,11 @@ describe("ScenarioPicker", () => {
     await userEvent.click(within(picker()).getByRole("button", { name: "바꾸기" }));
     expect(loadState()).toEqual(scenarios.active!.seed());
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to the default scenario for an inherited name in the stored state", () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ ...scenarios.ended!.seed(), scenario: "constructor" }));
+    expect(loadState()).toEqual(scenarios[DEFAULT_SCENARIO]!.seed());
   });
 
   it("처음으로 되돌리기 clears the stored state and reloads", async () => {

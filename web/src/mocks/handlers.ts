@@ -151,7 +151,7 @@ function eventStream(events: AsyncGenerator<TurnEvent>): Response {
  * just before `done`, as the server saves it before it says so; a stream the browser leaves early
  * saves nothing.
  */
-async function* turnEvents(id: string, utterance: string | null, reply: string, way: TurnWay): AsyncGenerator<TurnEvent> {
+async function* turnEvents(id: string, utterance: string | null, reply: string, way: TurnWay, counts: boolean): AsyncGenerator<TurnEvent> {
   if (way === "fail") {
     await pause(FAIL_MS);
     yield ["error", { kind: "server_error", retryable: true, counted: true, failure_streak: 1, status: "active" }];
@@ -166,10 +166,10 @@ async function* turnEvents(id: string, utterance: string | null, reply: string, 
     yield ["token", { text: piece }];
   }
   await pause(PIECE_MS);
-  yield ["done", { reply, status: saveTurn(id, utterance, reply) }];
+  yield ["done", { reply, status: saveTurn(id, utterance, reply, counts) }];
 }
 
-function saveTurn(id: string, utterance: string | null, reply: string): SessionSummary["status"] {
+function saveTurn(id: string, utterance: string | null, reply: string, counts: boolean): SessionSummary["status"] {
   const state = loadState();
   const found = state.sessions.find((s) => s.summary.id === id);
   if (found === undefined) return "active";
@@ -179,7 +179,8 @@ function saveTurn(id: string, utterance: string | null, reply: string): SessionS
   // Revisiting an ended session opens it again, as on the server.
   found.summary = { ...found.summary, status: "active", last_reply: reply, updated_at: at };
   const { progress } = found.page;
-  found.page.progress = { ...progress, done: Math.min(progress.done + 1, progress.total) };
+  // Only a new answer moves the bar; asking an answered item again does not.
+  if (counts) found.page.progress = { ...progress, done: Math.min(progress.done + 1, progress.total) };
   saveState(state);
   return found.summary.status;
 }
@@ -264,7 +265,7 @@ export const handlers: RequestHandler[] = [
         return problem(409, "turn-out-of-date");
       }
       const utterance = sent.utterance ?? null;
-      return eventStream(turnEvents(params.id, utterance, utterance === null ? GREETING : ANSWERED, state.turns));
+      return eventStream(turnEvents(params.id, utterance, utterance === null ? GREETING : ANSWERED, state.turns, true));
     });
   }),
 
@@ -277,7 +278,7 @@ export const handlers: RequestHandler[] = [
       const item = found.page.items.find((i) => i.id === sent.item_id);
       if (item?.revisitable !== true) return problem(409, "item-not-revisitable");
       const reply = `다시 여쭙겠습니다. ${item.text}`;
-      return eventStream(turnEvents(params.id, item.revisit_utterance, reply, state.turns));
+      return eventStream(turnEvents(params.id, item.revisit_utterance, reply, state.turns, false));
     });
   }),
 

@@ -13,7 +13,7 @@ export function loadState(): MockState {
   if (stored !== null) {
     try {
       const state = JSON.parse(stored) as Partial<MockState>;
-      if (state.version === VERSION && typeof state.scenario === "string" && state.scenario in scenarios) {
+      if (state.version === VERSION && typeof state.scenario === "string" && Object.hasOwn(scenarios, state.scenario)) {
         return state as MockState;
       }
     } catch {
