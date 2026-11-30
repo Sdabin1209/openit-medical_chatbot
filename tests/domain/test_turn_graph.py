@@ -5,8 +5,11 @@ import pytest
 from langgraph.graph import END, START
 
 from openit.adapters.questionnaire.phrase_book import DataPhraseBook
+from openit.domain.enablement import enablement
 from openit.domain.ports import CounselorError, InterpreterError, PhraseRenderError
+from openit.domain.revisit import ItemNotRevisitable, reopen, revisitable_items
 from openit.domain.turn.account_failure import account_failure
+from openit.domain.turn.counselor_input import build_revisit_input
 from openit.domain.turn.events import model_error_event, token_event
 from openit.domain.turn_graph import (
     TurnState,
@@ -16,6 +19,7 @@ from openit.domain.turn_graph import (
     _route_after_count_reasks,
     _route_after_interpret,
     build_turn_graph,
+    run_revisit,
     run_turn,
 )
 from openit.domain.types import (
@@ -23,13 +27,16 @@ from openit.domain.types import (
     Action,
     AOutput,
     EnableCondition,
+    Enablement,
     FailureKind,
     ModelErrorRecord,
     Operator,
     SessionState,
     SessionStatus,
     TurnFailure,
+    TurnRecord,
     TurnResult,
+    ValueOut,
 )
 from tests.domain.turn.fakes import (
     CounselorReply,
@@ -538,3 +545,209 @@ def test_routers_ignore_an_explicit_none_failure(
     router: Callable[[TurnState], str], state: TurnState, target: str
 ) -> None:
     assert router(state) == target
+
+
+# --- a revisit (Q97) -------------------------------------------------------------------
+
+BOOK = DataPhraseBook(LOADED)
+PERIOD = "Q4_1.period"
+
+
+def _asking_q7_2(**update: object) -> SessionState:
+    """Asking Q7_2 after Q4 and Q4_1 were answered and Q7_1 was held."""
+    return make_session(
+        MINI,
+        "Q7_2",
+        {SMOKES: True, YEARS: 10, PERIOD: "long"},
+        closed=frozenset({"Q4", "Q4_1", "Q7_1"}),
+        blank_reasons={"Q7_1[soju].amount": "UNCERTAIN"},
+    ).model_copy(update=update)
+
+
+def _ended(**update: object) -> SessionState:
+    ended = {"closed": frozenset({"Q4", "Q4_1", "Q7_1", "Q7_2"}), "status": SessionStatus.ENDED}
+    return _asking_q7_2(**{**ended, **update})
+
+
+async def _revisit(
+    session: SessionState,
+    item_id: str,
+    replies: tuple[CounselorReply, ...] = (["다시", " 여쭐게요"],),
+    ports_book: DataPhraseBook | None = None,
+) -> tuple[TurnResult, FakeInterpreter, FakeCounselor, list[Mapping[str, object]]]:
+    interpreter = FakeInterpreter()
+    counselor = FakeCounselor(*replies)
+    ports = make_ports(LOADED, interpreter, counselor)
+    if ports_book is not None:
+        ports = replace(ports, phrase_book=ports_book)
+    events: list[Mapping[str, object]] = []
+    result = await run_revisit(session, item_id, ports, events.append)
+    return result, interpreter, counselor, events
+
+
+@pytest.mark.asyncio
+async def test_revisit_asks_the_item_again_through_b_without_a() -> None:
+    start = _asking_q7_2(failure_streak=1)
+    result, interpreter, counselor, events = await _revisit(start, "Q4_1")
+
+    assert interpreter.calls == []
+    (b_input,) = counselor.calls
+    assert b_input == build_revisit_input("Q4_1", start.saved, BOOK, MINI)
+    assert set(b_input) == {"action", "ask", "known", "next", "reason", "topic", "user_utterance"}
+    assert (b_input["action"], b_input["reason"]) == ("REASK", "MISSING")
+    assert b_input["next"] == {
+        "question_id": "Q4_1",
+        "text": BOOK.question("Q4_1"),
+        "type": "SAME",
+    }
+    assert b_input["ask"] == b_input["topic"] == BOOK.topic("Q4_1")
+    assert b_input["known"] == BOOK.known(
+        [
+            ValueOut(key=YEARS, value=10, approximate=False),
+            ValueOut(key=PERIOD, value="long", approximate=False),
+        ]
+    )
+    assert b_input["user_utterance"] == BOOK.revisit_utterance("Q4_1")
+
+    assert result.failure is None
+    assert result.reply == "다시 여쭐게요"
+    assert result.state == reopen(start, MINI, "Q4_1").model_copy(
+        update={"last_reply": "다시 여쭐게요", "failure_streak": 0}
+    )
+    assert result.record == TurnRecord(
+        a_input=None, a_output_raw=None, b_input=dict(b_input), reply="다시 여쭐게요"
+    )
+    assert result.model_errors == ()
+    assert events == [token_event("다시"), token_event(" 여쭐게요")]
+
+
+@pytest.mark.asyncio
+async def test_revisit_of_an_ended_session_makes_it_active() -> None:
+    result, _, _, _ = await _revisit(_ended(), "Q4")
+
+    assert result.failure is None
+    assert result.state.status is SessionStatus.ACTIVE
+    assert result.state.current_item == "Q4"
+    assert "Q4" not in result.state.closed
+
+
+@pytest.mark.asyncio
+async def test_revisit_refuses_an_item_that_is_not_revisitable() -> None:
+    with pytest.raises(ItemNotRevisitable) as caught:
+        await _revisit(_asking_q7_2(), "Q7_2", replies=())
+    assert caught.value.item_id == "Q7_2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [SessionStatus.ABORTED, SessionStatus.CLOSED])
+async def test_revisit_needs_an_active_or_ended_session(status: SessionStatus) -> None:
+    with pytest.raises(ValueError, match="active or ended"):
+        await _revisit(_ended(status=status), "Q4", replies=())
+
+
+@pytest.mark.asyncio
+async def test_after_answering_the_revisited_item_the_first_open_item_comes_next() -> None:
+    revisited, _, _, _ = await _revisit(_asking_q7_2(), "Q4_1")
+    answer = a_output(Action.CORRECT, a_value(YEARS, 12))
+    result, interpreter, counselor, _ = await _turn(revisited.state, ((answer, RAW),), (["네"],))
+
+    assert interpreter.calls[0].question_id == "Q4_1"
+    assert interpreter.calls[0].current_question == revisited.reply
+    assert result.failure is None
+    assert result.state.saved[YEARS] == 12
+    assert result.state.current_item == "Q7_2"
+    assert counselor.calls[0]["next"] == {
+        "question_id": "Q7_2",
+        "text": BOOK.question("Q7_2"),
+        "type": "NEXT",
+    }
+
+
+@pytest.mark.asyncio
+async def test_after_answering_the_revisited_item_an_ended_session_ends_again() -> None:
+    revisited, _, _, _ = await _revisit(_ended(), "Q4_1")
+    answer = a_output(Action.NEXT, a_value(YEARS, 12), a_value(PERIOD, "short"))
+    result, _, counselor, _ = await _turn(revisited.state, ((answer, RAW),), (["감사합니다"],))
+
+    assert result.failure is None
+    assert counselor.calls[0]["next"] == {"type": "END"}
+    assert result.state.status is SessionStatus.ENDED
+    assert result.state.closed == {"Q4", "Q4_1", "Q7_1", "Q7_2"}
+
+
+@pytest.mark.asyncio
+async def test_a_child_item_turned_off_by_the_new_answer_keeps_its_values_hidden() -> None:
+    """R12, Q79: Q4_1 no longer applies; its values stay stored and it is not asked."""
+    revisited, _, _, _ = await _revisit(_asking_q7_2(), "Q4")
+    answer = a_output(Action.NEXT, a_value(SMOKES, False))
+    result, _, _, _ = await _turn(revisited.state, ((answer, RAW),), (["네"],))
+
+    state = result.state
+    assert state.saved == {SMOKES: False, YEARS: 10, PERIOD: "long"}
+    assert enablement(MINI.item("Q4_1"), MINI, state.saved) is Enablement.NOT_APPLICABLE
+    assert state.current_item == "Q7_2"
+    assert revisitable_items(state, MINI) == {"Q4", "Q7_1"}
+
+
+@pytest.mark.asyncio
+async def test_re_asks_after_a_revisit_count_from_the_start() -> None:
+    """The other item's re-ask count is dropped (spec item 2): the revisited item's first
+    REASK counts 1, and only its third skips it (Q21)."""
+    revisited, _, _, _ = await _revisit(_asking_q7_2(reask_item="Q7_2", reask_count=2), "Q4_1")
+    state = revisited.state
+    counts = []
+    for _ in range(2):
+        result, _, _, _ = await _turn(state, (_reask(YEARS),), (["다시"],))
+        state = result.state
+        counts.append((state.reask_item, state.reask_count, state.current_item))
+
+    assert counts == [("Q4_1", 1, "Q4_1"), ("Q4_1", 2, "Q4_1")]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_revisit_of_an_ended_session_keeps_it_ended_and_uncounted() -> None:
+    start = _ended(failure_streak=2)
+    error = CounselorError(FailureKind.SERVER_ERROR)
+    result, _, counselor, _ = await _revisit(start, "Q4", replies=([error],))
+
+    assert result.failure == TurnFailure(kind=FailureKind.SERVER_ERROR)
+    assert result.state == start  # not reopened, still ended, streak unchanged
+    assert result.reply is None
+    assert result.record is None
+    assert result.model_errors == (
+        ModelErrorRecord(
+            kind=FailureKind.SERVER_ERROR, raw_output=None, model_input=dict(counselor.calls[0])
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_revisit_of_an_active_session_is_counted() -> None:
+    start = _asking_q7_2(failure_streak=1)
+    error = CounselorError(FailureKind.TRUNCATED)
+    result, _, _, _ = await _revisit(start, "Q4_1", replies=(["앞", error],))
+
+    _failed(result, start, FailureKind.TRUNCATED)
+    assert result.state.failure_streak == 2
+    assert "Q4_1" in result.state.closed
+
+
+class _NoRevisitBook(DataPhraseBook):
+    def revisit_utterance(self, item_id: str) -> str:
+        raise PhraseRenderError(item_id)
+
+
+@pytest.mark.asyncio
+async def test_a_revisit_without_its_phrase_is_unbuildable() -> None:
+    start = _asking_q7_2()
+    result, _, counselor, _ = await _revisit(
+        start, "Q4_1", replies=(), ports_book=_NoRevisitBook(LOADED)
+    )
+
+    _failed(result, start, FailureKind.UNBUILDABLE)
+    assert counselor.calls == []
+    assert result.model_errors == (
+        ModelErrorRecord(
+            kind=FailureKind.UNBUILDABLE, raw_output=None, model_input={}, detail="Q4_1"
+        ),
+    )

@@ -1,4 +1,5 @@
-"""The turn graph (design §5) and `run_turn`, which runs one turn and packs its result."""
+"""The turn graph (design §5), `run_turn`, which runs one turn and packs its result, and
+`run_revisit`, which runs a revisit (Q97) the same way."""
 
 import operator
 from collections.abc import Callable, Mapping
@@ -11,6 +12,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 from openit.domain.ports import PhraseRenderError, Ports
+from openit.domain.revisit import reopen
 from openit.domain.turn.account_failure import (
     AccountFailureIn,
     account_failure_node,
@@ -52,6 +54,7 @@ class TurnState(TypedDict, total=False):
     reask_item: str | None
     limit_skip: bool
     next_item_id: str
+    revisit_item: str
     b_input: dict[str, object] | None
     reply: str | None
 
@@ -117,8 +120,11 @@ def _unbuildable_on_render_error[In](
 
 
 def _route_start(state: TurnState) -> Literal["counselor_input", "interpreter_input"]:
-    # The first turn has no counselor reply yet and goes straight to START (Q76).
-    return "counselor_input" if state["session"].last_reply is None else "interpreter_input"
+    # The first turn has no counselor reply yet and goes straight to START (Q76); a
+    # revisit goes straight to its REASK, A is not called (Q97).
+    if state.get("revisit_item") is not None or state["session"].last_reply is None:
+        return "counselor_input"
+    return "interpreter_input"
 
 
 def _route_after_interpret(state: TurnState) -> Literal["account_failure", "apply_values"]:
@@ -213,7 +219,38 @@ async def run_turn(
     if not first_turn and utterance is None:
         raise ValueError("a turn after the first needs the patient utterance")
 
-    turn_input: TurnState = {"session": state, "utterance": utterance}
+    return await _run({"session": state, "utterance": utterance}, ports, emit)
+
+
+async def run_revisit(
+    state: SessionState,
+    item_id: str,
+    ports: Ports,
+    emit: Callable[[Mapping[str, object]], None] | None = None,
+) -> TurnResult:
+    """Ask the finished item `item_id` again: one turn without A (Q97).
+
+    The session must be ACTIVE or ENDED (ValueError otherwise), and `item_id` one of
+    `revisitable_items` (ItemNotRevisitable otherwise, before anything runs). The item
+    is reopened (`reopen`) and B gets its REASK input (`build_revisit_input`), whose
+    `user_utterance` is the data's revisit phrase. Success, failure, `emit` and the
+    model-error records are as in `run_turn`; the record has no A input or output. A
+    failed revisit returns the turn-start state: the item stays closed, an ended
+    session stays ended, and its failure is not counted there (spec item 3).
+    """
+    if state.status not in (SessionStatus.ACTIVE, SessionStatus.ENDED):
+        raise ValueError(f"a revisit needs an active or ended session, not {state.status.value}")
+    reopened = reopen(state, ports.questionnaire, item_id)
+    turn_input: TurnState = {"session": state, "updated_session": reopened, "revisit_item": item_id}
+    return await _run(turn_input, ports, emit)
+
+
+async def _run(
+    turn_input: TurnState,
+    ports: Ports,
+    emit: Callable[[Mapping[str, object]], None] | None,
+) -> TurnResult:
+    """Run the graph on `turn_input` and pack its result (see `run_turn`)."""
     final: dict[str, Any] = {}
     async for mode, chunk in _turn_graph().astream(
         turn_input, context=ports, stream_mode=["custom", "values"]

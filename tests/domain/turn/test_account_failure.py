@@ -51,6 +51,14 @@ def test_no_response_neither_counts_nor_resets() -> None:
     assert account_failure(state, TurnFailure(kind=FailureKind.NO_RESPONSE)) == state
 
 
+@pytest.mark.parametrize("kind", COUNTED)
+def test_failure_on_an_ended_session_is_not_counted(kind: FailureKind) -> None:
+    """Only a revisit runs on an ended session; failing it must not abort the finished
+    questionnaire (revisit spec item 3)."""
+    ended = _session(2).model_copy(update={"status": SessionStatus.ENDED})
+    assert account_failure(ended, TurnFailure(kind=kind)) == ended
+
+
 def test_success_resets_streak() -> None:
     result = reset_failures(_session(2))
     assert result.failure_streak == 0

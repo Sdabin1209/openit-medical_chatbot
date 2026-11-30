@@ -7,8 +7,10 @@ from openit.adapters.questionnaire.phrase_book import DataPhraseBook
 from openit.domain.ports import PhraseRenderError
 from openit.domain.progress import values_to_save
 from openit.domain.turn.counselor_input import (
+    REVISIT_REASON,
     CounselorInputIn,
     build_b_input,
+    build_revisit_input,
     build_start_input,
     counselor_input_node,
 )
@@ -17,10 +19,19 @@ from openit.domain.types import (
     Action,
     AOutput,
     PendingReask,
+    SavedValue,
     SessionState,
     ValueOut,
 )
-from tests.domain.turn.fakes import a_output, a_value, load_mini, make_ports, make_session, run_node
+from tests.domain.turn.fakes import (
+    a_output,
+    a_value,
+    load_mini,
+    load_national,
+    make_ports,
+    make_session,
+    run_node,
+)
 
 LOADED = load_mini()
 MINI = LOADED.questionnaire
@@ -382,6 +393,7 @@ class _State(TypedDict, total=False):
     reask_item: str | None
     limit_skip: bool
     next_item_id: str
+    revisit_item: str
     b_input: dict[str, object] | None
     reply: str | None
     unrelated: str
@@ -461,3 +473,92 @@ async def test_limit_then_end_uses_closing_and_no_b_input() -> None:
     assert final["b_input"] is None
     assert final["reply"] == BOOK.closing()
     assert final["updated_session"] == updated.model_copy(update={"pending": None})
+
+
+# --- a revisit (Q97; revisit spec "설계 확인 뒤 정한 것" 1) ------------------------------
+
+NATIONAL_LOADED = load_national()
+NATIONAL = NATIONAL_LOADED.questionnaire
+NATIONAL_BOOK = DataPhraseBook(NATIONAL_LOADED)
+# The keys of every trained REASK input (9,991 rows of lora_b_train).
+REASK_KEYS = {"action", "ask", "known", "next", "reason", "topic", "user_utterance"}
+
+
+def test_revisit_input_is_the_trained_reask_shape_from_data_phrases() -> None:
+    saved = {"Q1.D03.diagnosed": True, "Q1.D03.on_medication": False, "Q4.answer": True}
+    b_input = build_revisit_input("Q1.D03", saved, NATIONAL_BOOK, NATIONAL)
+
+    assert set(b_input) == REASK_KEYS
+    assert REVISIT_REASON == "MISSING"
+    assert b_input == {
+        "action": "REASK",
+        "ask": NATIONAL_BOOK.topic("Q1.D03"),
+        "known": NATIONAL_BOOK.known(
+            [
+                ValueOut(key="Q1.D03.diagnosed", value=True, approximate=False),
+                ValueOut(key="Q1.D03.on_medication", value=False, approximate=False),
+            ]
+        ),
+        "next": {
+            "question_id": "Q1.D03",
+            "text": NATIONAL_BOOK.question("Q1.D03"),
+            "type": "SAME",
+        },
+        "reason": "MISSING",
+        "topic": NATIONAL_BOOK.topic("Q1.D03"),
+        "user_utterance": NATIONAL_BOOK.revisit_utterance("Q1.D03"),
+    }
+
+
+def test_revisit_known_takes_the_items_saved_values_in_field_order() -> None:
+    # Saved out of field order and beside another item's value: only Q4_1's, in its order.
+    saved: dict[str, SavedValue] = {
+        "Q4_1.years_since_quit": 2,
+        "Q4.answer": True,
+        "Q4_1.status": "former",
+    }
+    b_input = build_revisit_input("Q4_1", saved, NATIONAL_BOOK, NATIONAL)
+
+    assert b_input["known"] == NATIONAL_BOOK.known(
+        [
+            ValueOut(key="Q4_1.status", value="former", approximate=False),
+            ValueOut(key="Q4_1.years_since_quit", value=2, approximate=False),
+        ]
+    )
+
+
+def test_revisit_known_is_empty_for_an_item_without_saved_values() -> None:
+    """A held or skipped item: trained REASK rows have an empty `known` (8,533 of 9,991,
+    1,888 of them MISSING), so no blank-reason phrase is needed (spec item 1)."""
+    b_input = build_revisit_input("Q3", {"Q4.answer": True}, NATIONAL_BOOK, NATIONAL)
+    assert b_input["known"] == ""
+
+
+def test_revisit_input_needs_the_items_phrases() -> None:
+    with pytest.raises(PhraseRenderError):
+        build_revisit_input("Q4", {}, _NoRevisitBook(LOADED), MINI)
+
+
+class _NoRevisitBook(DataPhraseBook):
+    def revisit_utterance(self, item_id: str) -> str:
+        raise PhraseRenderError(item_id)
+
+
+@pytest.mark.asyncio
+async def test_revisit_node_writes_the_revisit_input_and_keeps_the_reopened_session() -> None:
+    start = make_session(
+        MINI, "Q7_1", {"Q4.answer": True, "Q4_1.years": 10}, closed=frozenset({"Q4", "Q4_1"})
+    )
+    reopened = start.model_copy(update={"closed": frozenset({"Q4"}), "current_item": "Q4_1"})
+    final, events = await run_node(
+        _State,
+        counselor_input_node,
+        CounselorInputIn,
+        {"session": start, "updated_session": reopened, "revisit_item": "Q4_1"},
+        make_ports(LOADED),
+    )
+
+    assert final["b_input"] == build_revisit_input("Q4_1", reopened.saved, BOOK, MINI)
+    assert final["updated_session"] == reopened
+    assert "reply" not in final
+    assert events == []
