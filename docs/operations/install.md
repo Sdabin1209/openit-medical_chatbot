@@ -1,0 +1,418 @@
+# 설치
+
+이 문서는 서버 한 대에 문진 서비스를 처음 세우는 순서다. 운영 중의 일(갱신, 백업과 복원, 사고 대응, 출시 점검)은 [운영 절차서](runbook.md)에 있다. 설치 묶음은 `compose.yaml` 하나와 `deploy/` 아래 파일이고, 표준 명령 `docker compose` 하나로 띄운다(ADR 0003, 요구사항 §9 Q59).
+
+각 절에 무엇을 시험했고 무엇을 시험하지 않았는지 적는다. "시험하지 않음"이라고 적은 것은 문서와 동작 원리로 정한 권장이며, 확인된 것이 아니다.
+
+## 1. 준비물
+
+### 1.1 지원 구성(Q91)
+
+둘 가운데 하나다.
+
+- **GPU가 있는 일반 리눅스 서버의 Docker Engine.** Docker Engine 28 이상이어야 한다. 그 전 판에서는 같은 네트워크의 다른 기기가 127.0.0.1에 게시한 포트에 닿아, 서버 자신만 쓰는 8443(master 관리 화면, 6절)이 서버 밖에 열린다(ADR 0015).
+- **Windows의 Docker Desktop이 WSL2에 Docker를 넘겨주는 구성(WSL 통합).** Docker Desktop이 127.0.0.1에 게시한 포트를 127.0.0.1에만 여는 것은 확인했다. WSL2 안에 Docker Engine을 따로 설치하는 구성은 대상이 아니다.
+
+판을 확인한다.
+
+```
+docker version
+docker compose version
+```
+
+Compose는 **2.40.3 이상**을 쓴다. 묶음을 돌려 본 판은 둘뿐이다.
+
+| 구성 | Engine | Compose | 무엇을 돌렸나 |
+|---|---|---|---|
+| Docker Desktop 4.50.0, WSL2(개발 PC) | 28.5.1 | 2.40.3 | 묶음 시험 전체(가짜 모델) |
+| 일반 리눅스 GPU 서버(Ubuntu 24.04.5, 2026-11-30) | 29.9.3 | v5.7.1 | 묶음과 실제 모델, 실제 문진 한 번(`docs/research/gpu-real-model-e2e.md`) |
+
+이보다 낮은 판은 시험하지 않았다. 하한을 찾은 것이 아니라, 시험한 판 가운데 낮은 쪽을 요구한다.
+
+실제 모델로 묶음 전체를 띄운 것은 일반 리눅스 GPU 서버뿐이다. Docker Desktop에서는 개발 PC의 12GB GPU가 모자라 실제 모델로 띄우지 못했다.
+
+### 1.2 GPU
+
+두 모델 서버(vLLM A, B)가 GPU 한 장을 메모리 비율로 나눠 쓴다. 기본은 서버마다 0.45(`OPENIT_VLLM_GPU_MEMORY_UTILIZATION`)이고, 24GB 이상의 카드를 전제로 한다. NVIDIA 드라이버와 NVIDIA Container Toolkit이 있어야 한다(GPU 서버 시험은 Toolkit 1.20.2).
+
+24GB 카드에서는 시험하지 않았다. 48GB 카드(49,140 MiB)에서 비율 0.225로 같은 몫을 흉내 냈다. 그 결과로 추정하면, 카드가 보고하는 크기가 약 24,564 MiB일 때 0.45는 서버당 약 11,050 MiB이고 두 서버가 약 21GB를 쓰며 3GB 남짓이 남는다. 24GB로 팔려도 그보다 적게 보고하는 카드는 서버당 몫이 줄어, KV 캐시가 줄거나 서버가 뜨지 못할 수 있다. 다른 프로그램(데스크톱 화면 등)이 GPU 메모리를 쓰고 있어도 뜨지 못할 수 있다.
+
+0.45를 믿기 전에 서버에서 카드가 보고하는 크기를 본다.
+
+```
+nvidia-smi --query-gpu=memory.total --format=csv
+```
+
+첫 기동 뒤에는 KV 캐시 크기를 로그에서 읽는다. GPU 서버 시험에서는 서버마다 20,992~25,600 토큰이었고, 같은 설정에서도 기동마다 달랐다.
+
+```
+docker compose logs vllm-a vllm-b | grep "GPU KV cache size"
+```
+
+GPU가 없는 서버에서 묶음이 어떻게 시작하는지는 시험하지 않았다.
+
+### 1.3 디스크
+
+GPU 서버 시험에서 잰 값이다. 고정 이미지 7개를 받는 데 약 9분이 걸렸고 대부분이 vLLM 이미지다. 가중치는 두 폴더가 각각 약 5.7GB다. 가중치의 새 판으로 바꿀 때는 받는 동안 옛 판과 새 판이 함께 있어야 한다(`deploy/openit.env.example`의 가중치 절). 백업 디렉터리(4.6절)도 같은 서버에 있다.
+
+## 2. 이름과 인증서
+
+### 2.1 두 이름
+
+이름이 둘 있다.
+
+- 서비스 이름 `OPENIT_DOMAIN`(예: `openit.example.org`): 환자 화면과 API.
+- 로그인 서버 이름 `OPENIT_AUTH_DOMAIN`(예: `auth.openit.example.org`): Keycloak의 로그인과 계정 화면, openit 관리 화면.
+
+두 이름 모두 서버의 IPv4 주소를 가리키게 한다. 프록시는 IPv4에만 포트를 게시한다(nginx의 제한이 IPv6 /64를 한 주소로 세지 못하기 때문이다). AAAA 기록을 두면 IPv6로 오는 접속이 닿지 않을 것이다(시험하지 않음).
+
+서버 방화벽에서 80과 443을 연다. 8443은 열지 않는다. 묶음이 127.0.0.1에만 게시한다.
+
+**상위 도메인 주의(Q87 항목 1).** 로그인 서버 이름의 상위 도메인(위 예에서 `openit.example.org`, 그 위의 `example.org`)에는 믿지 못하는 서비스를 두지 않는다. Keycloak의 쿠키에는 `__Host-` 접두어가 없어서, 같은 상위 도메인의 다른 하위 도메인이 같은 이름의 쿠키를 심을 수 있다.
+
+### 2.2 TLS 인증서(ASVS 12.2.2)
+
+- 공인 인증 기관이 낸 인증서를 쓴다. 묶음은 공인 인증서인지 확인하지 않는다.
+- 인증서 하나에 두 이름이 모두 들어 있어야 한다. 프록시는 두 이름에 같은 파일을 쓴다.
+- 파일은 PEM이다. `OPENIT_TLS_CERT_FILE`은 중간 인증서까지 든 전체 체인, `OPENIT_TLS_KEY_FILE`은 키다. 키는 그 주인만 읽을 수 있어도 된다(nginx의 root 프로세스가 읽는다).
+
+**갱신.** 포트 80은 화면 주소를 https로 넘기는 일만 하고, 나머지는 거절한다. 그래서 ACME의 HTTP-01 확인은 프록시를 지나지 못한다. 다음 가운데 하나를 쓴다.
+
+- DNS-01 확인. 프록시를 멈추지 않는다.
+- ACME 클라이언트의 standalone 방식. 클라이언트가 직접 80을 받으므로, 갱신 전에 프록시를 멈추고 갱신 뒤에 다시 띄우는 hook을 둔다. 그동안 서비스가 몇 초 끊긴다.
+
+```
+# 갱신 전(hook)
+docker compose stop proxy
+# 갱신 뒤(hook): 새 인증서로 프록시를 다시 만든다. 모델 서버는 다시 띄우지 않는다.
+docker compose up -d --no-deps --force-recreate proxy
+```
+
+새 인증서는 프록시 컨테이너를 다시 만들어야 쓰인다. 마운트한 파일을 컨테이너가 만들어질 때 잡기 때문이다. 갱신 명령(운영 절차서 1절)도 프록시를 다시 만들지만 모델 서버까지 다시 띄운다. 위의 `--no-deps --force-recreate proxy` 명령과 갱신 명령이 새 인증서를 쓰게 하는지는 시험하지 않았다. 갱신 뒤에 브라우저에서 인증서의 만료일을 확인한다.
+
+`docker compose` 명령은 모두 저장소 루트(`compose.yaml`과 `.env`가 있는 곳)에서 실행한다.
+
+## 3. 저장소 받기와 파일 권한
+
+`deploy/`에서 마운트하는 파일은 모든 사용자가 읽을 수 있어야 한다. 컨테이너가 각자 다른 사용자로 돌기 때문이다. umask가 027이나 077인 셸에서 받으면 Keycloak(비밀번호 목록), keycloak-config(realm 파일), PostgreSQL 초기화 스크립트가 파일을 읽지 못해 설치가 멈춘다.
+
+```
+umask 022
+git clone <저장소 주소> openit
+cd openit
+ls -l deploy/keycloak/openit-realm.json   # -rw-r--r-- 이어야 한다
+```
+
+이미 받은 저장소라면 `chmod -R a+rX deploy`로 고친다.
+
+Docker를 쓸 수 있는 사람(root, `docker` 그룹)은 서버의 root와 같다. 모든 컨테이너 로그와 비밀값을 읽을 수 있다. `docker` 그룹에는 운영자만 넣는다(ASVS 16.4.2).
+
+## 4. 설정 파일
+
+### 4.1 파일 만들기
+
+설정은 `.env` 하나다. 견본 `deploy/openit.env.example`에 모든 설정과 그 뜻이 있다. 처음부터 주인만 읽게 만든다.
+
+```
+install -m 600 deploy/openit.env.example .env
+```
+
+`.env`는 커밋하지 않는다(`.gitignore`에 있다). 모든 비밀값이 들어 있다.
+
+`#` 없는 줄은 모두 채운다. 하나라도 비어 있으면 compose가 아무것도 만들지 않고 멈추며, 빠진 이름을 말한다. `# OPENIT_`로 시작하는 줄은 선택이고, 주석인 동안 보이는 값이 쓰인다. 주석을 풀고 비워 두지 않는다.
+
+### 4.2 이름
+
+`OPENIT_DOMAIN`과 `OPENIT_AUTH_DOMAIN`에 2.1절의 두 이름을 `https://` 없이 적는다.
+
+### 4.3 비밀값
+
+`OPENIT_POSTGRES_PASSWORD`, `OPENIT_APP_DB_PASSWORD`, `OPENIT_KEYCLOAK_DB_PASSWORD`, `OPENIT_WEB_CLIENT_SECRET`, `OPENIT_BACKEND_CLIENT_SECRET`, `OPENIT_SESSION_SECRET`, `OPENIT_KEYCLOAK_CONFIG_SECRET`, `OPENIT_VLLM_API_KEY`는 각각 새 무작위 값이다. 영문자와 숫자만 쓴다(`$`, 공백, 따옴표는 안 된다). 설정은 빈 값이 아닌 아무 문자열이나 받으므로, 무작위로 만드는 것은 운영자의 일이다.
+
+```
+openssl rand -hex 32    # 값 하나. 여덟 번 실행해 하나씩 넣는다
+```
+
+DB 비밀번호 셋과 `OPENIT_KEYCLOAK_CONFIG_SECRET`은 첫 시작 때 데이터베이스와 Keycloak에 들어간다. 나중에 `.env`에서만 바꾸면 다음 갱신이 실패한다. 바꾸는 순서는 운영 절차서 4절에 있다.
+
+### 4.4 비밀번호 차단 목록
+
+`OPENIT_PASSWORD_LIST`는 Keycloak이 거절할 비밀번호 목록 파일의 경로다. 파일이 없거나 읽을 수 없거나 비어 있으면 Keycloak이 시작하지 않는다. 모든 사용자가 읽을 수 있어야 한다(`chmod 644`).
+
+저장소의 `deploy/keycloak/openit-common-passwords.txt`는 시험용 다섯 줄이다. 그것으로도 묶음은 시작하지만 운영에 쓰는 목록이 아니다. 운영 목록은 9절대로 만든다.
+
+### 4.5 주소별 제한(Q92, ADR 0014)
+
+`OPENIT_ADDRESS_LIMITS`는 `on` 또는 `off`이고 기본값이 없다. 프록시의 로그인·가입·토큰 제한과 앱의 주소별 제한(로그인, API 토큰)에 함께 적용된다.
+
+- 일반 리눅스: `on`. 프록시가 접속자마다 제 주소를 본다. GPU 서버 시험에서 `on`의 거절(429)을 확인했다. 다만 바깥의 여러 기기에서 오는 실제 접속으로는 시험하지 않았다.
+- Docker Desktop: `off`. 모든 접속이 같은 주소로 보이므로(`docs/research/wsl2-docker-client-ip.md`), `on`으로 두면 공격자 한 사람이 모두의 로그인을 막을 수 있다.
+
+`off`로 두면 다음이 열려 있다.
+
+- 여러 계정에 한 번씩 비밀번호를 넣어 보는 공격과 자동 가입을 늦추는 장치가 없다. ASVS 2.4.1, 6.1.1, 6.3.1은 이 설치에서 예외다.
+- 인증되지 않은 Bearer 시도가 주소별로 막히지 않아, 틀린 토큰을 보내는 만큼 Keycloak 확인 요청이 생긴다.
+- 인증 없는 로그인 시작 요청이 주소별로 막히지 않아, 로그인 캐시(10,000건)를 채워 진행 중인 로그인을 밀어낼 수 있다.
+
+계정별 잠금, 환자별 제한, 비밀번호 규칙은 `off`에서도 그대로다.
+
+`on`의 한도는 `OPENIT_PROXY_LIMIT_PER_MINUTE`(기본 30)와 `OPENIT_PROXY_LIMIT_BURST`(기본 10)로 바꾼다.
+
+### 4.6 백업 디렉터리
+
+`OPENIT_BACKUP_DIR`는 매일 백업이 쌓일 서버의 절대 경로다. 저장소 밖에 둔다. compose보다 먼저, root만 읽는 디렉터리로 만든다. 없는 경로를 적으면 Docker가 누구나 읽는 디렉터리로 만든다.
+
+```
+sudo install -d -m 700 /srv/openit-backups
+```
+
+백업에는 모든 환자의 답과 모든 계정, 세션 토큰이 평문으로 들어 있다. 백업 시각은 `OPENIT_BACKUP_TIME`(기본 03:00, 한국 시간)이다. 백업과 복원은 운영 절차서 2절에 있다.
+
+### 4.7 모델 가중치
+
+둘 가운데 정확히 하나를 채운다. 둘 다 비었거나 둘 다 채우면 `models-fetch`가 멈추고 그 이유를 로그에 남긴다. 그래도 나머지는 먼저 떠서 돌고, 문진 턴만 실패한다.
+
+1. **비공개 Hugging Face 저장소에서 받기:** `OPENIT_HF_REPO`(owner/name), `OPENIT_HF_REVISION`(전체 커밋 해시 40자, 브랜치나 태그가 아님), `OPENIT_HF_TOKEN`(그 저장소를 읽을 수 있는 토큰). 처음 한 번 볼륨 `openit-intake_models`에 받는다. 토큰은 `models-fetch`만 받고, 바깥으로 나가는 것도 그 서비스뿐이다. GPU 서버 시험에서 두 폴더를 받는 데 210초가 걸렸고, 그 뒤 모델 서버는 바깥 연결 없이 떴다.
+2. **이 서버에 이미 있는 폴더:** `OPENIT_MODELS_DIR`에 두 폴더를 담은 디렉터리의 절대 경로를 적는다. 아무것도 받지 않는다.
+
+폴더 이름은 `OPENIT_A_MODEL_FOLDER`, `OPENIT_B_MODEL_FOLDER`이고, 새 모델 한 쌍이 아니면 바꾸지 않는다.
+
+### 4.8 선택 설정과 한도
+
+선택 설정의 뜻과 기본값은 견본에 있다. 바꿀 때 지킬 한도는 다음이다. 앱은 한도를 벗어난 값으로 시작하지 않는다.
+
+- `OPENIT_SESSION_IDLE_MINUTES`는 6 이상이다. 화면이 끝나기 5분 전에 알리므로, 5 이하이면 알림이 계속 떠 있다. `OPENIT_SESSION_MAX_HOURS`는 1 이상이다.
+- `OPENIT_STALE_LOCK_SECONDS`는 `OPENIT_FIRST_TOKEN_BUDGET_SECONDS`와 `OPENIT_AFTER_FIRST_TOKEN_SECONDS`를 더한 것보다 커야 한다.
+- `OPENIT_API_KEY_ISSUE_MAX_SESSION_MINUTES`(기본 10)는 API 키를 발급하려면 웹 로그인이 얼마나 최근이어야 하는지다. 1 이상이다.
+- `OPENIT_SHUTDOWN_GRACE_SECONDS`(기본 70)는 두 턴 예산의 합보다 크게, `OPENIT_STOP_GRACE_PERIOD`(기본 90s)는 그보다 크게 둔다. compose가 둘을 맞춰 주지 않는다.
+- `OPENIT_TURN_CONCURRENCY`, `OPENIT_MODEL_ERROR_RETENTION_DAYS`는 1 이상이다.
+- `OPENIT_EDGE_SUBNET_PREFIX`(기본 `10.213.94`)는 compose가 주소 대역이 겹친다고 하면 바꾼다.
+
+## 5. 처음 띄우기
+
+```
+docker compose up -d --build --force-recreate
+```
+
+갱신할 때도 같은 명령이다(운영 절차서 1절). 순서는 다음과 같다. postgres가 데이터베이스와 계정 둘을 만들고, `db-upgrade`가 앱의 표를 만들고, Keycloak이 뜬다. 그다음 `keycloak-config`가 openit realm을, `keycloak-master`가 master realm의 값을 적용하고, 앱과 프록시가 뜬다. 마지막으로 `models-fetch`가 가중치를 준비하고, 모델 서버 A가 뜬 뒤 B가 뜬다. 앱은 모델 서버를 기다리지 않는다. GPU 서버 시험에서 이 명령은 142초 만에 끝났고, 앱과 프록시가 모델보다 먼저 healthy가 되었다. 모델 서버 A는 그 뒤 약 2분 20초에 준비되었다.
+
+상태를 본다.
+
+```
+docker compose ps --all
+```
+
+정상이면 이렇게 보인다.
+
+- `postgres`, `backup`, `keycloak`, `app`, `proxy`: STATUS가 `Up … (healthy)`.
+- `vllm-a`, `vllm-b`: 가중치를 올리는 동안 `Up … (health: starting)`, 그다음 `(healthy)`. 첫 기동은 컴파일 때문에 더 걸린다.
+- 일회성 서비스 `db-upgrade`, `keycloak-config`, `keycloak-master`, `models-fetch`: `Exited (0)`.
+
+`Exited (0)`이 아닌 일회성 서비스가 있으면 `docker compose logs <서비스>`로 이유를 본다. 하나가 실패하면 그 뒤를 기다리는 서비스는 `Created`에 머문다. 앱이 뜨지 못하면 프록시도 기다리므로 8443도 닫힌다. 그때 쓰는 명령은 운영 절차서 7절에 있다.
+
+**첫 시작에서 postgres가 계속 unhealthy일 때.** 첫 시작이 도중에 실패하면 데이터 디렉터리가 반쯤 만들어진 채 남고, 다시 시작해도 다시 만들어지지 않는다. 데이터가 아직 없을 때만, 볼륨을 지우고 다시 시작한다. 데이터베이스 전체가 지워진다.
+
+```
+docker compose down && docker volume rm openit-intake_postgres-data
+```
+
+볼륨 이름에는 프로젝트 이름 `openit-intake`가 붙는다(`openit-intake_postgres-data`, `openit-intake_models`, `openit-intake_vllm-cache`).
+
+## 6. 첫 관리자(Q59, Q83, Q87 항목 16)
+
+첫 `up -d`가 끝나고 Keycloak이 떠 있을 때 한 번 실행한다.
+
+```
+docker compose run --rm --no-deps keycloak-master /opt/openit/first-admin.sh <username>
+```
+
+- `--no-deps`를 빼지 않는다. 빼면 compose가 먼저 `keycloak-config`를 다시 돌려 realm 파일을 다시 적용하고, 그동안 관리자가 손으로 바꾼 것을 되돌린다.
+- `<username>`은 3~64자의 `a-z`, `0-9`, `.`, `_`, `-`이고 영문 소문자나 숫자로 시작한다. 대문자는 바꾸지 않고 거절한다.
+- openit realm에 새 계정을 만들어 `openit-admins` 그룹에 넣고, 임시 비밀번호(영문자와 숫자 24자)와 필수 동작 "비밀번호 변경", "OTP 설정"을 건다. 계정, 그룹, 비밀번호, 필수 동작은 요청 하나로 함께 만들어지거나 하나도 만들어지지 않는다.
+- 성공하면 표준 출력에 한 번만 이렇게 나온다. 비밀번호는 명령줄, 컨테이너 환경, 셸 기록에 없고, `run --rm`이 끝나면 컨테이너와 그 로그가 지워진다. 터미널 화면에는 남으므로, 받아 적은 뒤 화면 기록을 지운다.
+
+  ```
+  username: <username>
+  temporary password: <24자>
+  Log in at https://<OPENIT_AUTH_DOMAIN>/admin/openit/console/ to set a new password and OTP.
+  ```
+
+종료 코드:
+
+| 코드 | 뜻 |
+|---|---|
+| 0 | 만들었다. 아이디와 임시 비밀번호가 표준 출력에 있다 |
+| 1 | 실패했다. Keycloak이 답하지 않았거나 거절했다(메시지는 표준 오류) |
+| 2 | 사용법: 아이디가 없거나, 둘 이상이거나, 규칙에 맞지 않는다 |
+| 3 | 거절: `openit-admins`에 이미 구성원(꺼진 계정 포함)이나 하위 그룹이 있다 |
+| 4 | 거절: openit realm에 같은 아이디가 있다 |
+
+`service-account-`로 시작하는 아이디처럼 Keycloak의 서비스 계정과 겹치는 이름은 4가 아니라 1로 끝날 수 있다. 두 사람이 동시에 실행하면 둘 다 빈 그룹 확인을 지날 수 있으므로, 한 사람이 한 번만 실행한다.
+
+첫 로그인:
+
+1. 관리자 전용 브라우저 프로필을 연다. 같은 브라우저에 다른 계정이 로그인해 있으면 관리 화면이 로그인을 거절한다("You are already authenticated as different user").
+2. 출력의 주소(`https://<OPENIT_AUTH_DOMAIN>/admin/openit/console/`)에서 아이디와 임시 비밀번호로 로그인한다.
+3. Keycloak이 새 비밀번호와 OTP 설정(인증 앱)을 요구한다. 둘을 마치면 관리 화면이 열린다.
+
+이 흐름은 묶음 시험으로 확인했다(`tests/deploy/test_first_admin.py`: 첫 로그인의 두 요구, 그 뒤 환자 승인, 로그와 컨테이너 목록에 비밀번호 없음, 두 번째 실행의 거절).
+
+관리자 화면은 열 때와 새로 고칠 때마다 비밀번호와 OTP를 다시 묻는다(ADR 0010). 그다음 관리자는 이 관리 화면에서 관리자가 만든다. 관리자는 언제나 새 전용 계정이다(운영 절차서 6절).
+
+## 7. master 관리 화면(Q94, ADR 0015)
+
+master realm과 그 관리 화면은 인터넷에서 열리지 않는다. 프록시가 서버 자신의 `127.0.0.1:8443`에만 연다. 주소는 `https://<OPENIT_AUTH_DOMAIN>:8443/admin/master/console/`이다.
+
+- 서버에서 브라우저를 쓰면 서버의 hosts 파일에 `127.0.0.1 <OPENIT_AUTH_DOMAIN>`을 적고 연다.
+- 다른 컴퓨터에서 쓰면 SSH 터널로 8443을 넘기고, 그 컴퓨터의 hosts 파일에 같은 줄을 적는다.
+
+  ```
+  ssh -L 8443:127.0.0.1:8443 <운영자>@<서버>
+  ```
+
+  hosts 줄이 있는 동안 그 컴퓨터에서는 로그인 서버 이름의 443(환자와 openit 관리 화면)이 열리지 않는다. 다 쓰면 그 줄을 지운다.
+
+평소 master에는 사람 관리자가 없다. 묶음은 서비스 계정 client `openit-config`로만 master를 다룬다. 사람 master 관리자가 필요할 때 만드는 법은 운영 절차서 6.3절에 있다.
+
+master realm과 그 관리 화면은 영어다. 한국어 화면(Q39)은 openit realm까지다. openit의 계정 화면에도 Keycloak 26.8.2가 번역하지 않은 영어가 남는다: 페이지 제목 "Account Management", client 이름 "Account Console"(기기 활동, 애플리케이션 화면), 접근성 이름 "navigation", "Global", "credential list", "device-sessions-content", "Details"(2026-11-29 확인).
+
+master에도 openit realm과 같은 로그인 잠금이 걸린다(틀린 비밀번호 5번부터 늘어나는 대기, 영구 잠금 없음). 설치와 갱신마다 `keycloak-master`가 다시 건다(`tests/deploy/test_realm_apply.py`). 8443에는 주소별 제한이 없다.
+
+## 8. 시계(NTP, ASVS 16.2.2)
+
+로그 시각은 UTC이고, 앱과 Keycloak은 같은 서버의 시계를 쓴다. 앱은 로그인의 인증 시각을 5초 오차까지만 받는다. Keycloak의 시계가 앱보다 5초 넘게 늦으면 모든 로그인이 거절된다(`auth:callback:StaleAuthentication`). 한 서버에서는 같은 시계라 어긋나지 않지만, 로그의 시각이 맞으려면 서버 시계를 맞춰 둔다.
+
+일반 리눅스에서는 NTP 동기를 켜고 확인한다(systemd-timesyncd 또는 chrony).
+
+```
+timedatectl set-ntp true
+timedatectl status    # "System clock synchronized: yes"
+```
+
+Docker Desktop에서는 WSL2의 시계가 Windows의 시계를 따른다. Windows의 시간 동기를 켜 둔다. 절전에서 깨어난 뒤 WSL2의 시계가 늦는 일이 알려져 있으므로, `date -u`를 믿을 만한 시계와 견주어 본다. 이 절은 시험하지 않았다.
+
+Keycloak을 다른 서버로 옮기면 두 서버 모두 NTP로 맞춰야 한다. 이 묶음은 한 서버를 전제로 한다.
+
+## 9. 운영용 비밀번호 차단 목록(ASVS 6.2.4, 6.2.11, 6.2.12)
+
+목록 파일은 저장소에 넣지 않는다. 바깥 자료는 잠시 받아 읽기만 한다(요구사항 §14). 만든 파일은 서버의 저장소 밖에 두고(예: `/srv/openit/password-list.txt`), 그 경로를 `OPENIT_PASSWORD_LIST`에 적는다.
+
+### 9.1 담을 것
+
+- **흔한 비밀번호:** 공개된 흔한 비밀번호 목록에서, 정책에 맞는 것(15자 이상) 가운데 상위 3,000개 이상(6.2.4). 15자보다 짧은 것은 길이 규칙이 이미 막으므로 넣지 않아도 된다.
+- **유출된 비밀번호:** 오프라인으로 받은 유출 비밀번호 목록(평문)에서 15자 이상인 것(6.2.12). 외부 조회 서비스(SaaS)는 쓰지 않는다. 해시만 배포되는 목록은 Keycloak이 평문으로 대조하므로 쓸 수 없다.
+- **맥락 낱말:** `openit`, `문진`, `문진표`, `건강검진`, `국가건강검진`, `screening`, `healthcheck`, `patient`, `환자`, `admin`, `관리자`, `keycloak`, 설치처의 기관 이름과 두 도메인(ASVS 점검표 부록 C, 6.2.11). 낱말 자체는 15자가 안 되므로, 15자 이상이 되는 변형(반복, 숫자나 연도 덧붙임, 도메인 전체)을 넣는다.
+
+파일 형식(Keycloak 문서): UTF-8 평문, 유닉스 줄 끝, 한 줄에 하나. Keycloak은 대소문자를 가리지 않고 견주며, 목록은 소문자로 쓴다.
+
+### 9.2 만드는 법
+
+저장소 밖의 빈 작업 디렉터리에서 한다. 받은 목록은 신뢰하지 않는 자료로 다룬다.
+
+```
+mkdir -m 700 /tmp/pwlist && cd /tmp/pwlist
+# 공개 목록을 이 디렉터리에 받는다(흔한 비밀번호 목록, 유출 비밀번호 목록).
+# 맥락 낱말의 15자 이상 변형은 context.txt에 손으로 적는다.
+cat <받은 목록들> context.txt \
+  | tr -d '\r' \
+  | LC_ALL=C.UTF-8 awk 'length($0) >= 15' \
+  | LC_ALL=C.UTF-8 tr '[:upper:]' '[:lower:]' \
+  | LC_ALL=C sort -u > password-list.txt
+wc -l password-list.txt
+sudo install -m 644 password-list.txt /srv/openit/password-list.txt
+cd / && rm -rf /tmp/pwlist
+```
+
+흔한 비밀번호 목록은 많이 쓰이는 순서로 되어 있는 것을 골라, 15자 이상인 것이 3,000개 넘게 남는지 `wc -l`로 본다. 위 명령은 시험하지 않았다.
+
+목록을 바꾼 뒤에는 Keycloak 컨테이너를 다시 만든다(갱신 명령). 묶음의 "파일이 있고 비어 있지 않다" 검사는 Keycloak이 시작할 때만 돈다. 바꾼 파일을 Keycloak 26.8.2가 시작 없이 다시 읽는지는 확인하지 않았다.
+
+### 9.3 거짓 거절 확인
+
+Keycloak은 목록을 Bloom 필터로 읽는다. 목록에 없는 비밀번호도 거절될 수 있다. Keycloak 문서는 기본 거짓 양성 확률을 0.01%라고 한다(2026-11-30 읽음, 최신 판 문서). 그런데 시험용 다섯 줄 목록으로는 평범한 문장 하나("a brand new long passphrase")와 무작위 문자열 300개 가운데 2개가 거절되었다. 그래서 운영 목록을 넣은 뒤 직접 확인한다.
+
+openit realm에 확인용 계정을 하나 만들고, 목록에 없는 15자 이상의 무작위 비밀번호 수백 개를 차례로 설정해 거절된 수를 센다. 다 하면 그 계정을 지운다. kcadm으로 하는 예는 다음과 같다(시험하지 않음).
+
+```
+docker compose run --rm --no-deps --entrypoint /bin/bash keycloak-master
+# 컨테이너 안에서. kcadm은 서비스 계정의 비밀을 환경에서 읽는다.
+kc=/opt/keycloak/bin/kcadm.sh
+$kc config credentials --server http://keycloak:8080 --realm master --client openit-config
+$kc create users -r openit -s username=fp-check -s enabled=true
+refused=0
+for i in $(seq 300); do
+  p=$(tr -dc 'a-z0-9' </dev/urandom | head -c 20)
+  $kc set-password -r openit --username fp-check --new-password "$p" >/dev/null 2>&1 || refused=$((refused + 1))
+done
+echo "refused $refused of 300"
+$kc delete users/$($kc get users -r openit -q exact=true -q username=fp-check --fields id --format csv --noquotes) -r openit
+exit
+```
+
+비밀번호를 바꿀 때마다 관리 이벤트가 하나씩 남는다(기한 없이 보관). 거절이 몇 개를 넘으면 목록 형식(소문자, 줄 끝)부터 확인한다. 결과는 설치 기록에 남긴다.
+
+## 10. Prometheus 붙이기(요구사항 §9, Q53, Q57)
+
+Prometheus 서버는 묶음에 없다. 지표는 둘뿐이다. 앱의 표준 HTTP 지표(`app:8000/metrics`)와 vLLM의 기본 지표(`vllm-a:8000/metrics`, `vllm-b:8000/metrics`)다. 셋 다 묶음 안쪽 망 `openit-intake_internal`에만 있고, 프록시는 바깥에서 오는 `/metrics`를 막는다. 이 절은 시험하지 않았다.
+
+운영자의 Prometheus를 별도 compose 프로젝트로 두고 그 망에 붙인다. 이미지는 판과 digest로 고정한다.
+
+```yaml
+# 저장소 밖, 운영자의 Prometheus 프로젝트의 compose.yaml
+services:
+  prometheus:
+    image: prom/prometheus:<판>@sha256:<digest>
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [openit, default]
+networks:
+  openit:
+    external: true
+    name: openit-intake_internal
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: openit-app
+    static_configs:
+      - targets: ["app:8000"]
+  - job_name: openit-vllm
+    static_configs:
+      - targets: ["vllm-a:8000", "vllm-b:8000"]
+```
+
+- 안쪽 망에만 붙은 서비스에는 Docker가 포트를 게시하지 않으므로 `default` 망을 함께 둔다. 화면은 127.0.0.1에만 게시한다.
+- Prometheus는 안쪽 망의 다른 서비스(PostgreSQL 등)에도 닿는다. 비밀값은 주지 않는다.
+- vLLM은 `/v1` 경로에만 키를 요구한다. `/metrics`가 키 없이 답하는지는 확인하지 않았다. 401이면 scrape 설정에 `OPENIT_VLLM_API_KEY`의 값을 Bearer로 준다(값은 파일로, 권한 0600).
+- 이 망에 붙은 컨테이너가 있으면 `docker compose down`이 망을 지우지 못한다. 묶음을 내리기 전에 Prometheus를 먼저 멈춘다.
+
+## 11. 로그 드라이버 바꾸기(Q87 항목 13)
+
+모든 서비스가 Docker `local` 드라이버를 쓴다(컨테이너마다 10MB × 5개). 컨테이너를 지우면 그 로그도 지워지고, 갱신 명령은 모든 컨테이너를 새로 만든다. 서버 밖에 사본을 두는 것은 운영자의 일이다(ASVS 16.4.3). 외부 SaaS로 보내지 않는다.
+
+드라이버를 바꾸려면 저장소 루트에 `compose.override.yaml`을 둔다. `docker compose`는 이 파일을 `compose.yaml`과 자동으로 합친다. 갱신 명령과 `deploy/restore.sh`도 저장소 루트에서 compose를 부르므로 같이 읽는다. `compose.yaml`의 `x-logging` 블록은 그 파일 안에서만 쓰이므로, 서비스마다 바꾼다. journald 예(시험하지 않음):
+
+```yaml
+services:
+  postgres:        {logging: !override {driver: journald}}
+  backup:          {logging: !override {driver: journald}}
+  db-upgrade:      {logging: !override {driver: journald}}
+  keycloak:        {logging: !override {driver: journald}}
+  keycloak-config: {logging: !override {driver: journald}}
+  keycloak-master: {logging: !override {driver: journald}}
+  app:             {logging: !override {driver: journald}}
+  models-fetch:    {logging: !override {driver: journald}}
+  vllm-a:          {logging: !override {driver: journald}}
+  vllm-b:          {logging: !override {driver: journald}}
+  proxy:           {logging: !override {driver: journald}}
+```
+
+- `!override`는 Compose 2.24.4 이상이 읽는다. 이 묶음은 2.40.3 이상을 요구한다.
+- journald나 syslog를 쓰려면 서버에 그 데몬이 있어야 한다. syslog 서버로 보내려면 `options`에 `syslog-address`를 준다.
+- 합친 결과를 `docker compose config`로, 갱신 뒤의 실제 드라이버를 `docker inspect --format '{{.HostConfig.LogConfig.Type}}' <컨테이너>`로 확인한다.
+- 이 파일은 설치처의 파일이다. 저장소에 커밋하지 않는다.
+
+로그 처리기와 Keycloak·nginx·PostgreSQL 로그의 형식(앱 로그만 JSON이고 나머지는 텍스트)은 정하지 않았다. 고르는 것은 서버 밖 사본과 함께 운영자의 일이다(ASVS 16.2.4). 로그마다 무엇이 들어 있는지는 운영 절차서 10절에 있다.
