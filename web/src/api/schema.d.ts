@@ -129,6 +129,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/sessions/{session_id}/revisit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Revisit
+         * @description Answer a finished item again (Q97): the counselor asks the item `item_id` again.
+         *
+         *     Body: `item_id`, an item the questionnaire page marks `revisitable`, and `after_seq`
+         *     (required), the seq of the last message the page showed, 0 when there is none.
+         *     The reply streams as the same `token` and `done` or `error` events as a turn, and
+         *     counts against the same turn limit.
+         *
+         *     A revisit on an `ended` session turns it back to `active`; the session ends again
+         *     when the remaining items are done. A failed revisit on an `ended` session leaves it
+         *     `ended` and is not counted (`counted` false).
+         *
+         *     Refusals (problem details): 409 `/problems/item-not-revisitable` with the `item_id`
+         *     when the item cannot be answered again now (current, turned off, not reached yet,
+         *     or the session's questionnaire version is no longer active); 409
+         *     `/problems/turn-out-of-date` when the conversation has moved past `after_seq`; 409
+         *     `/problems/session-busy` while a turn runs; 409 `/problems/session-not-active` when
+         *     the session is neither active nor ended; 404 `/problems/session-not-found` when the
+         *     session is not the caller's; 422 `/problems/invalid-request` for a body without
+         *     `item_id` (1 to 100 characters) or `after_seq` (0 or more); 429 over the turn limit.
+         */
+        post: operations["post_revisit_account_sessions__session_id__revisit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account/sessions/{session_id}/turns": {
         parameters: {
             query?: never;
@@ -210,6 +248,44 @@ export interface paths {
         get: operations["get_questionnaire_api_v1_sessions__session_id__questionnaire_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/revisit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Revisit
+         * @description Answer a finished item again (Q97): the counselor asks the item `item_id` again.
+         *
+         *     Body: `item_id`, an item the questionnaire page marks `revisitable`, and `after_seq`
+         *     (required), the seq of the last message the page showed, 0 when there is none.
+         *     The reply streams as the same `token` and `done` or `error` events as a turn, and
+         *     counts against the same turn limit.
+         *
+         *     A revisit on an `ended` session turns it back to `active`; the session ends again
+         *     when the remaining items are done. A failed revisit on an `ended` session leaves it
+         *     `ended` and is not counted (`counted` false).
+         *
+         *     Refusals (problem details): 409 `/problems/item-not-revisitable` with the `item_id`
+         *     when the item cannot be answered again now (current, turned off, not reached yet,
+         *     or the session's questionnaire version is no longer active); 409
+         *     `/problems/turn-out-of-date` when the conversation has moved past `after_seq`; 409
+         *     `/problems/session-busy` while a turn runs; 409 `/problems/session-not-active` when
+         *     the session is neither active nor ended; 404 `/problems/session-not-found` when the
+         *     session is not the caller's; 422 `/problems/invalid-request` for a body without
+         *     `item_id` (1 to 100 characters) or `after_seq` (0 or more); 429 over the turn limit.
+         */
+        post: operations["post_revisit_api_v1_sessions__session_id__revisit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -353,7 +429,9 @@ export interface components {
         };
         /**
          * ErrorData
-         * @description The `error` event's data.
+         * @description The `error` event's data. `retryable`: the same request may be sent again (a turn
+         *     while the session is active, a revisit while it is active or ended). `counted`: the
+         *     failure raised `failure_streak` (a failed revisit on an ended session does not).
          */
         ErrorData: {
             /** Counted */
@@ -437,6 +515,10 @@ export interface components {
             id: string;
             /** Prefix */
             prefix: string;
+            /** Revisit Utterance */
+            revisit_utterance: string | null;
+            /** Revisitable */
+            revisitable: boolean;
             /** Text */
             text: string;
         };
@@ -497,6 +579,16 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Title */
             title: string;
+        };
+        /**
+         * RevisitRequest
+         * @description Answer the finished item `item_id` again (Q97).
+         */
+        RevisitRequest: {
+            /** After Seq */
+            after_seq: number;
+            /** Item Id */
+            item_id: string;
         };
         /** SectionView */
         SectionView: {
@@ -862,6 +954,41 @@ export interface operations {
             };
         };
     };
+    post_revisit_account_sessions__session_id__revisit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_turn_account_sessions__session_id__turns_post: {
         parameters: {
             query?: never;
@@ -1046,6 +1173,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionnairePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_revisit_api_v1_sessions__session_id__revisit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */

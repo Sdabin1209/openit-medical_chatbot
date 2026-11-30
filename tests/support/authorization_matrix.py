@@ -36,6 +36,7 @@ EXPECTED: dict[tuple[str, str], tuple[int, int, int, int]] = {
     ("GET", "/api/v1/sessions/{session_id}/questionnaire"): (401, 404, 403, 401),
     ("GET", "/api/v1/sessions/{session_id}/messages"): (401, 404, 403, 401),
     ("POST", "/api/v1/sessions/{session_id}/turns"): (401, 404, 403, 401),
+    ("POST", "/api/v1/sessions/{session_id}/revisit"): (401, 404, 403, 401),
     ("POST", "/account/sessions"): (401, 201, 403, 403),
     ("GET", "/account/sessions"): (401, 200, 403, 403),
     ("GET", "/account/sessions/{session_id}"): (401, 404, 403, 403),
@@ -43,15 +44,19 @@ EXPECTED: dict[tuple[str, str], tuple[int, int, int, int]] = {
     ("GET", "/account/sessions/{session_id}/questionnaire"): (401, 404, 403, 403),
     ("GET", "/account/sessions/{session_id}/messages"): (401, 404, 403, 403),
     ("POST", "/account/sessions/{session_id}/turns"): (401, 404, 403, 403),
+    ("POST", "/account/sessions/{session_id}/revisit"): (401, 404, 403, 403),
     ("GET", "/account/session"): (401, 200, 403, 403),
     ("POST", "/account/api-keys"): (401, 201, 403, 403),
     ("GET", "/account/api-keys"): (401, 200, 403, 403),
     ("DELETE", "/account/api-keys/{client_id}"): (401, 404, 403, 403),
     ("GET", "/auth/session"): (401, 200, 200, 200),
 }
-_BODIES: dict[tuple[str, str], dict[str, str]] = {
+_REVISIT: dict[str, object] = {"item_id": "Q1.D01", "after_seq": 0}
+_BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("POST", "/api/v1/sessions/{session_id}/turns"): {},
     ("POST", "/account/sessions/{session_id}/turns"): {},
+    ("POST", "/api/v1/sessions/{session_id}/revisit"): _REVISIT,
+    ("POST", "/account/sessions/{session_id}/revisit"): _REVISIT,
     ("POST", "/account/api-keys"): {"label": "matrix"},
 }
 

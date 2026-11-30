@@ -41,8 +41,10 @@ class Done:
 
 @dataclass(frozen=True)
 class Failed:
-    """The turn failed and was discarded. `retryable`: the same utterance may be sent
-    again, which holds while the session stays active (Q20, design §15.7)."""
+    """The turn failed and was discarded. `retryable`: the same request may be sent
+    again: a turn's utterance while the session stays active (Q20, design §15.7), a
+    revisit while the session is active or ended (Q97). `counted`: the failure raised
+    the session's failure streak; a failed revisit on an ended session does not."""
 
     kind: TurnErrorKind
     counted: bool

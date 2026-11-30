@@ -154,3 +154,24 @@ async def test_node_writes_only_the_a_input() -> None:
         "a_input": build_a_input(session, "u", MINI),
     }
     assert events == []
+
+
+def test_a_turned_off_reference_items_kept_values_still_reach_a() -> None:
+    """Revisit spec item 5 (R12), recorded, not changed: after a revisit turns Q4 to "no",
+    Q4_1 no longer applies but keeps its values, and Q5_1 shows them as its reference
+    item (`reference_items: Q5_1: [Q4_1]`)."""
+    saved: dict[str, SavedValue] = {
+        "Q4.answer": False,
+        "Q4_1.status": "former",
+        "Q4_1.total_years": 10,
+        "Q5.answer": True,
+    }
+    state = make_session(NATIONAL, "Q5_1", saved, closed=frozenset({"Q4", "Q4_1", "Q5"}))
+
+    a_input = build_a_input(state, "patient said this", NATIONAL)
+
+    assert a_input.state == {
+        "Q4_1.status": _answered("former"),
+        "Q4_1.total_years": _answered(10),
+        "Q5.answer": _answered(True),
+    }

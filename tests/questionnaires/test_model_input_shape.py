@@ -34,8 +34,10 @@ from openit.domain.progress import first_open_item, values_to_save
 from openit.domain.turn.apply_values import apply_values
 from openit.domain.turn.counselor_input import (
     LIMIT_REASON,
+    REVISIT_REASON,
     START_ACTION,
     build_b_input,
+    build_revisit_input,
     build_start_input,
 )
 from openit.domain.turn.count_reasks import REASK_LIMIT_COUNT, count_reasks
@@ -51,6 +53,7 @@ from openit.domain.types import (
     Questionnaire,
     SavedValue,
     SessionState,
+    ValueKind,
 )
 from tests.domain.turn.fakes import load_national
 
@@ -497,6 +500,56 @@ def test_a_input_shape_matches_training(
     _show(capsys, tally)
     assert tally.counts["same shape"], tally.report()
     assert not tally.outside, tally.report()
+
+
+def _forms(rows: Iterable[Json]) -> list[Json]:
+    """One row of each shape among `rows`: shapes compare by `_differences` alone."""
+    forms: list[Json] = []
+    for row in rows:
+        if all(_differences(row, form) for form in forms):
+            forms.append(row)
+    return forms
+
+
+def _any_value(kind: ValueKind, choices: tuple[str, ...]) -> SavedValue:
+    """A saved value of the field's kind; its content does not matter for the shape."""
+    values: dict[ValueKind, SavedValue] = {
+        ValueKind.BOOLEAN: True,
+        ValueKind.INTEGER: 2,
+        ValueKind.DECIMAL: 2.0,
+        ValueKind.CHOICE: choices[0] if choices else "",
+    }
+    return values[kind]
+
+
+@pytest.mark.dataset
+@pytest.mark.parametrize("split", SPLITS)
+def test_revisit_input_shape_matches_training(
+    dataset_dir: Path, loaded: LoadedQuestionnaire, split: str
+) -> None:
+    """Q97: the revisit input of every item, with all its fields saved and with none
+    saved (a held or skipped item), has the shape of a trained REASK MISSING input,
+    `next.type` SAME included (revisit spec item 1)."""
+    questionnaire = loaded.questionnaire
+    book = DataPhraseBook(loaded)
+    trained = _forms(
+        training
+        for _, training in _b_rows(dataset_dir, split)
+        if training["action"] == Action.REASK and training.get("reason") == REVISIT_REASON
+    )
+    assert trained
+
+    unmatched: list[str] = []
+    for item in questionnaire.items:
+        all_saved = {
+            field.key: _any_value(field.kind, tuple(choice.code for choice in field.choices))
+            for field in item.fields
+        }
+        for saved in (all_saved, {}):
+            ours = build_revisit_input(item.id, saved, book, questionnaire)
+            if all(_differences(ours, form) for form in trained):
+                unmatched.append(f"{item.id} ({len(saved)} saved): {ours}")
+    assert not unmatched, "\n".join(unmatched)
 
 
 # --- the comparison helpers themselves (model-free) ----------------------------------

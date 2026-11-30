@@ -1,6 +1,7 @@
 """RFC 9457 problem details. The UI is Korean only, so titles and details are Korean."""
 
 import logging
+from collections.abc import Mapping
 from typing import Final
 
 import structlog
@@ -26,6 +27,7 @@ from openit.application.errors import (
     SessionNotFound,
     TurnOutOfDate,
 )
+from openit.domain.revisit import ItemNotRevisitable
 from openit.interfaces.api.auth import WebNotAuthenticated, delete_session_cookie
 from openit.interfaces.api.login import LoginCallbackFailed
 
@@ -37,11 +39,24 @@ LOGIN_ERROR_PATH: Final = "/login-error"
 _PROBLEM_TYPE_PREFIX: Final = "/problems/"
 
 
-def problem(status: int, title: str, detail: str, kind: str = "about:blank") -> JSONResponse:
-    """`kind` is a short name the screen can branch on; it becomes the type `/problems/<kind>`."""
+def problem(
+    status: int,
+    title: str,
+    detail: str,
+    kind: str = "about:blank",
+    extensions: Mapping[str, object] | None = None,
+) -> JSONResponse:
+    """`kind` is a short name the screen can branch on; it becomes the type `/problems/<kind>`.
+    `extensions` are the type's own members (RFC 9457 §3.2)."""
     type_uri = kind if kind == "about:blank" else f"{_PROBLEM_TYPE_PREFIX}{kind}"
     return JSONResponse(
-        content={"type": type_uri, "title": title, "status": status, "detail": detail},
+        content={
+            **(extensions or {}),
+            "type": type_uri,
+            "title": title,
+            "status": status,
+            "detail": detail,
+        },
         status_code=status,
         media_type="application/problem+json",
     )
@@ -169,6 +184,19 @@ async def _out_of_date(_request: Request, _exc: Exception) -> JSONResponse:
     )
 
 
+async def _not_revisitable(_request: Request, exc: Exception) -> JSONResponse:
+    # Named by its id, as the request sent it: the page the patient chose it on was not
+    # the session's (an item now current, turned off or not reached yet).
+    assert isinstance(exc, ItemNotRevisitable)
+    return problem(
+        409,
+        "다시 답할 수 없는 문항",
+        "이 문항은 지금 다시 답할 수 없습니다. 문진표를 다시 읽고 확인하세요.",
+        "item-not-revisitable",
+        {"item_id": exc.item_id},
+    )
+
+
 async def _invalid_utterance(_request: Request, _exc: Exception) -> JSONResponse:
     _refused("invalid_input")
     return problem(422, "보낼 수 없는 말", "입력한 내용을 처리할 수 없습니다.", "invalid-utterance")
@@ -223,6 +251,7 @@ def register_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SessionBusy, _busy)
     app.add_exception_handler(SessionNotActive, _not_active)
     app.add_exception_handler(TurnOutOfDate, _out_of_date)
+    app.add_exception_handler(ItemNotRevisitable, _not_revisitable)
     app.add_exception_handler(InvalidUtterance, _invalid_utterance)
     app.add_exception_handler(RequestValidationError, _validation)
     app.add_exception_handler(NoActiveQuestionnaire, _no_questionnaire)

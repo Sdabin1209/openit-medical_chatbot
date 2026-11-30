@@ -21,6 +21,7 @@ from openit.domain.types import (
     QuestionnaireVersion,
     SavedValue,
     SessionState,
+    SessionStatus,
     StoredApiKey,
     StoredModelError,
     StoredSession,
@@ -54,6 +55,11 @@ class PhraseBook(Protocol):
 
     def closing(self) -> str:
         """The data's fixed closing sentence, as written."""
+        ...
+
+    def revisit_utterance(self, item_id: str) -> str:
+        """What the patient is taken to say when revisiting the item: the data's
+        template with the item's label in its one `{label}` slot."""
         ...
 
     def value_phrase(self, value: ValueOut) -> str:
@@ -214,10 +220,18 @@ class SessionRepository(Protocol):
         ...
 
     async def try_lock(
-        self, session_id: UUID, owner: PatientId, token: UUID, now: datetime, stale_before: datetime
+        self,
+        session_id: UUID,
+        owner: PatientId,
+        token: UUID,
+        now: datetime,
+        stale_before: datetime,
+        *,
+        statuses: frozenset[SessionStatus] = frozenset({SessionStatus.ACTIVE}),
     ) -> bool:
-        """Take the lease when the owner matches, the state is ACTIVE, and there is no
-        lease or it is stale. Sets `processing_token=token`, `processing_since=now`."""
+        """Take the lease when the owner matches, the state is one of `statuses` (a turn:
+        ACTIVE; a revisit: ACTIVE or ENDED), and there is no lease or it is stale. Sets
+        `processing_token=token`, `processing_since=now`."""
         ...
 
     async def refresh_lock(self, session_id: UUID, token: UUID, now: datetime) -> bool:

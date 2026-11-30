@@ -1,20 +1,40 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuestionnairePage } from "../api/types";
 import madeUp from "./fixtures/made-up.json";
-import { QuestionnaireForm } from "./QuestionnaireForm";
+import { QuestionnaireForm, type Revisits } from "./QuestionnaireForm";
 
 const page = madeUp as unknown as QuestionnairePage;
 
-function show(overrides: Partial<{ page: QuestionnairePage; highlight: Set<string>; showCurrent: boolean }> = {}) {
+function show(
+  overrides: Partial<{
+    page: QuestionnairePage;
+    highlight: Set<string>;
+    showCurrent: boolean;
+    revisits: Revisits;
+  }> = {},
+) {
   return render(
     <QuestionnaireForm
       page={overrides.page ?? page}
       highlight={overrides.highlight ?? new Set()}
       showCurrent={overrides.showCurrent ?? false}
+      {...(overrides.revisits === undefined ? {} : { revisits: overrides.revisits })}
     />,
   );
+}
+
+/** The made-up page with these items open to a revisit, as the server marks them. */
+function revisitable(...ids: string[]): QuestionnairePage {
+  const copy = structuredClone(page);
+  for (const item of copy.items) {
+    if (!ids.includes(item.id)) continue;
+    item.revisitable = true;
+    item.revisit_utterance = `${item.text} 다시 답할게요`;
+  }
+  return copy;
 }
 
 const originalScroll = Element.prototype.scrollIntoView;
@@ -101,7 +121,8 @@ describe("QuestionnaireForm", () => {
   });
 
   it("has no input element: the check boxes are marks, not controls", () => {
-    const { container } = show();
+    // Not even for an item open to a revisit, where nobody asked for revisits (the result screen).
+    const { container } = show({ page: revisitable("a1", "c1") });
     expect(container.querySelector("input, select, textarea, button")).toBeNull();
   });
 
@@ -179,6 +200,176 @@ describe("QuestionnaireForm", () => {
 
   it("has no accessibility violations", async () => {
     const { container } = show();
+    const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(result.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+});
+
+describe("QuestionnaireForm: revisiting a finished item", () => {
+  function offer(enabled = true, ids: string[] = ["a1", "c1", "g1"]) {
+    const onRevisit = vi.fn(() => true);
+    const view = show({ page: revisitable(...ids), revisits: { enabled, onRevisit } });
+    return { onRevisit, ...view };
+  }
+
+  const form = (shown: QuestionnairePage, enabled: boolean, onRevisit: () => boolean) => (
+    <QuestionnaireForm page={shown} highlight={new Set()} showCurrent={false} revisits={{ enabled, onRevisit }} />
+  );
+  const toggle = (name: string) => screen.getByRole("button", { name: `${name} 다시 답하기` });
+  const confirmation = () => screen.queryByRole("group", { name: /이 문항을 다시 답할까요/ });
+  const confirmButton = () => screen.getByRole("button", { name: "이 문항 다시 답하기" });
+
+  it("offers a button only on the rows of revisitable items, named with the item", () => {
+    offer();
+    expect(toggle("1번 Apple")).toBeVisible();
+    expect(toggle("3번 Length")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Banana/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pick one/ })).not.toBeInTheDocument();
+    // One button for an item drawn in several rows, on its first row.
+    expect(screen.getAllByRole("button", { name: /Mixed rows/ })).toHaveLength(1);
+    const first = screen.getByRole("rowheader", { name: "Apple" }).closest("tr")!;
+    expect(within(first).getByRole("button")).toBe(toggle("1번 Apple"));
+    expect(toggle("1번 Apple")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the row headers' names and the table's columns", () => {
+    offer();
+    expect(screen.getByRole("rowheader", { name: "Apple" })).toBeVisible();
+    const table = screen.getAllByRole("table")[0]!;
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Seen", "Taken"]);
+    // Every row of the table has the same cells.
+    const counts = within(table)
+      .getAllByRole("row")
+      .map((row) => [...row.children].reduce((n, cell) => n + Number(cell.getAttribute("colspan") ?? 1), 0));
+    expect(new Set(counts).size).toBe(1);
+  });
+
+  it("opens a confirmation beside the row with the current answer, and sends nothing", async () => {
+    const { onRevisit } = offer();
+    expect(confirmation()).toBeNull();
+    await userEvent.click(toggle("1번 Apple"));
+    const box = confirmation()!;
+    expect(box).toBeVisible();
+    expect(toggle("1번 Apple")).toHaveAttribute("aria-expanded", "true");
+    expect(box).toHaveTextContent("1번 Apple");
+    expect(box).toHaveTextContent("지금 답");
+    expect(box).toHaveTextContent("Seen☑Yes");
+    expect(box).toHaveTextContent("Taken☐Yes☑No");
+    expect(within(box).getByRole("button", { name: "이 문항 다시 답하기" })).toBeVisible();
+    expect(within(box).getByRole("button", { name: "닫기" })).toBeVisible();
+    // It is the row right after the item's own.
+    const row = screen.getByRole("rowheader", { name: "Apple" }).closest("tr")!;
+    expect(row.nextElementSibling).toContainElement(box);
+    expect(box).toHaveFocus();
+    expect(onRevisit).not.toHaveBeenCalled();
+  });
+
+  it("shows the blank reason of an item answered without a value", async () => {
+    offer(true, ["e1"]);
+    await userEvent.click(toggle("5번 Unsure row"));
+    expect(confirmation()).toHaveTextContent("Unsure noted");
+  });
+
+  it("closes with 닫기 and with Escape, sends nothing, and gives the focus back", async () => {
+    const { onRevisit } = offer();
+    await userEvent.click(toggle("1번 Apple"));
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(confirmation()).toBeNull();
+    expect(toggle("1번 Apple")).toHaveFocus();
+    expect(toggle("1번 Apple")).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.keyboard("{Enter}");
+    expect(confirmation()).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(confirmation()).toBeNull();
+    expect(toggle("1번 Apple")).toHaveFocus();
+
+    // The button closes what it opened.
+    await userEvent.click(toggle("1번 Apple"));
+    await userEvent.click(toggle("1번 Apple"));
+    expect(confirmation()).toBeNull();
+    expect(onRevisit).not.toHaveBeenCalled();
+  });
+
+  it("keeps one confirmation open at a time", async () => {
+    offer();
+    await userEvent.click(toggle("1번 Apple"));
+    await userEvent.click(toggle("3번 Length"));
+    expect(screen.getAllByRole("group", { name: /이 문항을 다시 답할까요/ })).toHaveLength(1);
+    expect(confirmation()).toHaveTextContent("3번 Length");
+  });
+
+  it("asks for the revisit once, on the confirmation button only, and closes", async () => {
+    const { onRevisit } = offer();
+    await userEvent.click(toggle("3번 Length"));
+    expect(onRevisit).not.toHaveBeenCalled();
+    await userEvent.click(confirmButton());
+    expect(onRevisit).toHaveBeenCalledTimes(1);
+    expect(onRevisit).toHaveBeenCalledWith("c1");
+    expect(confirmation()).toBeNull();
+  });
+
+  it("gives the focus back to the row's button when the revisit does not start", async () => {
+    const onRevisit = vi.fn(() => false);
+    show({ page: revisitable("a1"), revisits: { enabled: true, onRevisit } });
+    await userEvent.click(toggle("1번 Apple"));
+    await userEvent.click(confirmButton());
+    expect(onRevisit).toHaveBeenCalledTimes(1);
+    expect(toggle("1번 Apple")).toHaveFocus();
+  });
+
+  it("works with the keyboard alone, and a held Enter on the row's button sends nothing", async () => {
+    const { onRevisit } = offer(true, ["a1"]);
+    await userEvent.tab();
+    expect(toggle("1번 Apple")).toHaveFocus();
+    await userEvent.keyboard("{Enter}{Enter}{Enter}");
+    expect(onRevisit).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard(" ");
+    expect(confirmation()).toHaveFocus();
+    await userEvent.tab();
+    expect(confirmButton()).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Enter}");
+    expect(onRevisit).toHaveBeenCalledWith("a1");
+  });
+
+  it("waits while it may not revisit: neither button sends", async () => {
+    const onRevisit = vi.fn(() => true);
+    const { rerender } = render(form(revisitable("a1"), true, onRevisit));
+    await userEvent.click(toggle("1번 Apple"));
+    rerender(form(revisitable("a1"), false, onRevisit));
+    expect(toggle("1번 Apple")).toHaveAttribute("aria-disabled", "true");
+    expect(confirmButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(confirmButton());
+    expect(onRevisit).not.toHaveBeenCalled();
+    // Closing still works, and the focus has somewhere to go.
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(toggle("1번 Apple")).toHaveFocus();
+    await userEvent.click(toggle("1번 Apple"));
+    expect(confirmation()).toBeNull();
+  });
+
+  it("closes a confirmation whose item is no longer revisitable", async () => {
+    const onRevisit = vi.fn(() => true);
+    const { rerender } = render(form(revisitable("a1"), true, onRevisit));
+    await userEvent.click(toggle("1번 Apple"));
+    rerender(form(revisitable(), true, onRevisit));
+    expect(confirmation()).toBeNull();
+    rerender(form(revisitable("a1"), true, onRevisit));
+    expect(confirmation()).toBeNull();
+  });
+
+  it.each([
+    ["a column table", "1번 Apple"],
+    ["plain rows", "3번 Length"],
+    ["an item of several rows", "7번 Mixed rows"],
+  ])("has no accessibility violations with a confirmation open in %s", async (_, name) => {
+    const { container } = offer();
+    expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    await userEvent.click(toggle(name));
     const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(result.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });

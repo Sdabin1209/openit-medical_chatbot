@@ -10,8 +10,12 @@ MAX_FAILURE_STREAK: Final = 3
 
 
 def account_failure(state: SessionState, failure: TurnFailure) -> SessionState:
-    """Add a counted failure to the streak (the third aborts); other failures change nothing."""
-    if not failure.counted:
+    """Add a counted failure to the streak (the third aborts); other failures change nothing.
+
+    A failure on an ended session is not counted either: only a revisit runs on one, and
+    failing it must not abort the finished questionnaire (revisit spec item 3).
+    """
+    if not failure.counted or state.status is SessionStatus.ENDED:
         return state
     streak = state.failure_streak + 1
     update: dict[str, object] = {"failure_streak": streak}

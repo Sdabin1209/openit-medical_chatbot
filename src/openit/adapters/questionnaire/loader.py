@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from openit.adapters.questionnaire.body import parse_body
 from openit.adapters.questionnaire.errors import ContractProblem, QuestionnaireContractError
 from openit.adapters.questionnaire.phrase_models import (
+    LABEL_SLOT,
     VALUE_SLOT,
     Phrases,
     PhraseTables,
@@ -231,6 +232,15 @@ class _Checker:
                 for reason, text in phrases.ask_by_reason.items()
             ]
         slot = "{" + VALUE_SLOT + "}"
+        template = self.phrases.revisit_utterance
+        label_slot = "{" + LABEL_SLOT + "}"
+        if template.count(label_slot) != 1:
+            self.problem(
+                "revisit_utterance",
+                f"{label_slot}가 하나 있어야 한다({template.count(label_slot)}개): {template}",
+            )
+        elif slot in template:
+            self.problem("revisit_utterance", f"{slot}는 number 문구에만 쓸 수 있다")
         for file, location, text in texts:
             if not text:
                 self.problem(location, "비어 있다", file)

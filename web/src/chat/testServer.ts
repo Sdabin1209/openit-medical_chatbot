@@ -13,9 +13,11 @@ export function message(seq: number, utterance: string | null, reply: string): M
   return { seq, utterance, reply, created_at: "2026-11-29T00:00:00Z" };
 }
 
-/** One POST to the turn route. */
+/** One POST to the turn route, or to the revisit route (`itemId` set). */
 export interface SentTurn {
   utterance: string | null;
+  /** The item a revisit asked for; null for a turn. */
+  itemId: string | null;
   afterSeq: number | undefined;
   csrf: string | null;
   signal: AbortSignal | undefined;
@@ -48,7 +50,7 @@ function problem({ status, type, retryAfter }: Refusal): Response {
 }
 
 function openStream(
-  sent: { utterance: string | null; after_seq?: number },
+  sent: { utterance: string | null; after_seq?: number; item_id?: string },
   init: RequestInit,
   save: (reply: string, status: SessionStatus) => void,
 ): { turn: SentTurn; response: Response } {
@@ -62,6 +64,7 @@ function openStream(
     controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
   const turn: SentTurn = {
     utterance,
+    itemId: sent.item_id ?? null,
     afterSeq: sent.after_seq,
     csrf: new Headers(init.headers).get("X-CSRF-Token"),
     signal,
@@ -88,7 +91,11 @@ function openStream(
   return { turn, response: new Response(body, { headers: { "content-type": "text/event-stream" } }) };
 }
 
-/** Like the real one, it saves a turn that is done and refuses one sent from an older reading. */
+/**
+ * Like the real one, it saves a turn that is done and refuses one sent from an older reading. A
+ * revisit is a turn whose words are the item's phrase on the page; it refuses an item the page does
+ * not offer.
+ */
 export function fakeServer(
   initial: { status?: SessionStatus; messages?: Message[]; page?: QuestionnairePage } = {},
 ) {
@@ -111,17 +118,27 @@ export function fakeServer(
           server.created += 1;
           return json({ id: "s2" }, 201);
         }
-        if (url !== `${BASE}/turns`) return problem({ status: 404, type: "about:blank" });
+        const revisit = url === `${BASE}/revisit`;
+        if (url !== `${BASE}/turns` && !revisit) return problem({ status: 404, type: "about:blank" });
         if (server.deleted) return problem({ status: 404, type: "/problems/session-not-found" });
-        const sent = JSON.parse(init.body as string) as { utterance: string | null; after_seq?: number };
+        const body = JSON.parse(init.body as string) as {
+          utterance?: string | null;
+          after_seq?: number;
+          item_id?: string;
+        };
         const refusal = server.refuse;
         if (refusal !== null) {
           server.refuse = null;
           return problem(refusal);
         }
-        if (sent.after_seq !== undefined && sent.after_seq !== lastSeq()) {
+        if (body.after_seq !== undefined && body.after_seq !== lastSeq()) {
           return problem({ status: 409, type: "/problems/turn-out-of-date" });
         }
+        const item = revisit ? server.page.items.find((i) => i.id === body.item_id) : undefined;
+        if (revisit && item?.revisitable !== true) {
+          return problem({ status: 409, type: "/problems/item-not-revisitable" });
+        }
+        const sent = { ...body, utterance: revisit ? item!.revisit_utterance : (body.utterance ?? null) };
         const { turn, response } = openStream(sent, init, (reply, status) => {
           server.messages = [...server.messages, message(lastSeq() + 1, sent.utterance, reply)];
           server.status = status;

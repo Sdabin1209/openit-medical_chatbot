@@ -54,6 +54,7 @@ def test_loads_without_contract_errors(loaded: LoadedQuestionnaire) -> None:
         assert book.topic(item.id)
         assert book.question(item.id)
         assert book.label(item.id)
+        assert book.label(item.id) in book.revisit_utterance(item.id)
 
 
 def test_identity(loaded: LoadedQuestionnaire) -> None:

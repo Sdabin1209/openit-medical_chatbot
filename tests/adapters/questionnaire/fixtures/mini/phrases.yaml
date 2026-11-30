@@ -4,6 +4,7 @@ questionnaire:
 join: ", "
 approximate_marker: 쯤
 closing: 문진이 끝났습니다.
+revisit_utterance: '{label} 다시 답할게요'
 questions:
   Q4: 현재 담배를 피우십니까?
   Q4_1: 흡연 기간은 몇 년입니까?

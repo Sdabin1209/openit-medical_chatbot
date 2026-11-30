@@ -8,7 +8,7 @@ const turns: Turn[] = [
   { seq: 1, utterance: null, reply: "첫 인사" },
   { seq: 2, utterance: "내 말", reply: "둘째 답" },
 ];
-const pending = (reply: string): PendingTurn => ({ utterance: "셋째 말", reply, waiting: false });
+const pending = (reply: string): PendingTurn => ({ utterance: "셋째 말", item: null, reply, waiting: false });
 
 /** jsdom does no layout: give the log a height and a scroll position. */
 function sizeLog(scrollTop: number) {

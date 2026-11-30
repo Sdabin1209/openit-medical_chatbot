@@ -16,6 +16,8 @@ interface Props {
   chat(visible: boolean): ReactNode;
   form(visible: boolean): ReactNode;
   news: News;
+  /** Counts the requests to show the conversation (a revisit was sent from the form). */
+  chatRequests: number;
 }
 
 /** The mark for what came since `seen`, or null. */
@@ -26,10 +28,16 @@ function markOf(news: News, seen: News): string | null {
 }
 
 /** The narrow screen. Both panels stay mounted, so changing the tab never stops a stream. */
-export function SessionTabs({ chat, form, news }: Props) {
+export function SessionTabs({ chat, form, news, chatRequests }: Props) {
   const [side, setSide] = useState<Side>("chat");
   /** What the conversation side showed when it was last left. */
   const [seen, setSeen] = useState(news);
+  // Switched in this render, not after it: the conversation is visible when its focus moves.
+  const [requests, setRequests] = useState(chatRequests);
+  if (requests !== chatRequests) {
+    setRequests(chatRequests);
+    setSide("chat");
+  }
   const mark = side === "form" ? markOf(news, seen) : null;
 
   return (

@@ -47,6 +47,7 @@ __all__ = [
     "test_contract_status_follows_state_writes",
     "test_contract_try_lock_busy_then_stale_takeover",
     "test_contract_try_lock_refuses_other_owner_and_inactive",
+    "test_contract_try_lock_takes_the_statuses_it_is_given",
     "test_contract_turns_ordered_and_seq_unique",
     "test_contract_uncommitted_changes_roll_back",
     "test_contract_web_session_purge_by_idle_and_age",
@@ -210,6 +211,35 @@ async def test_contract_try_lock_refuses_other_owner_and_inactive(
 
     for session in (active, *inactive):
         assert await _get(uow_factory, session.id) == session
+
+
+@pytest.mark.asyncio
+async def test_contract_try_lock_takes_the_statuses_it_is_given(
+    uow_factory: UnitOfWorkFactory,
+) -> None:
+    """A revisit locks an ended session too (Q97); an aborted one stays refused."""
+    version_id = await _add_version(uow_factory)
+    ended = _session(version_id, status=SessionStatus.ENDED)
+    aborted = _session(version_id, status=SessionStatus.ABORTED)
+    await _add_sessions(uow_factory, ended, aborted)
+    statuses = frozenset({SessionStatus.ACTIVE, SessionStatus.ENDED})
+    token = uuid4()
+
+    async with uow_factory() as uow:
+        stale_before = T0 - STALE
+        assert not await uow.sessions.try_lock(ended.id, OWNER, uuid4(), T0, stale_before)
+        assert await uow.sessions.try_lock(
+            ended.id, OWNER, token, T0, stale_before, statuses=statuses
+        )
+        assert not await uow.sessions.try_lock(
+            aborted.id, OWNER, uuid4(), T0, stale_before, statuses=statuses
+        )
+        await uow.commit()
+
+    locked = await _get(uow_factory, ended.id)
+    assert locked is not None
+    assert (locked.processing_token, locked.processing_since) == (token, T0)
+    assert await _get(uow_factory, aborted.id) == aborted
 
 
 @pytest.mark.asyncio

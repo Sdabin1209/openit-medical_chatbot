@@ -58,12 +58,17 @@ describe("SessionsPage", () => {
     expect(router.state.location.search).toBe("");
   });
 
-  it("offers to continue and to view the form on an active row, only the form on the others", async () => {
+  it("offers to continue and to view the form on an active row, the conversation too on an ended one, only the form on the others", async () => {
     show([summary("a"), summary("b", { status: "ended" }), summary("c", { status: "aborted" }), summary("d", { status: "closed" })]);
     await screen.findAllByRole("listitem");
     const [active, ended, aborted, closed] = rows();
     expect(within(active!).getByRole("link", { name: /이어 하기/ })).toHaveAttribute("href", "/sessions/a");
     expect(within(active!).getByRole("link", { name: /문진표 보기/ })).toHaveAttribute("href", "/sessions/a/form");
+    expect(within(active!).queryByRole("link", { name: /대화 보기·다시 답하기/ })).not.toBeInTheDocument();
+    expect(within(ended!).getByRole("link", { name: /대화 보기·다시 답하기/ })).toHaveAttribute("href", "/sessions/b");
+    for (const row of [aborted, closed]) {
+      expect(within(row!).queryByRole("link", { name: /대화 보기·다시 답하기/ })).not.toBeInTheDocument();
+    }
     for (const [row, id, word] of [[ended, "b", "끝남"], [aborted, "c", "중단"], [closed, "d", "닫힘"]] as const) {
       expect(within(row!).getByText(word)).toBeVisible();
       expect(within(row!).queryByRole("link", { name: /이어 하기/ })).not.toBeInTheDocument();

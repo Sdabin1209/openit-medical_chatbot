@@ -1,10 +1,11 @@
-"""Counselor (B) input: the training shape, filled from the phrase book and A's output.
+"""Counselor (B) input: the training shape, filled from the phrase book and A's output,
+or on a revisit from the session's saved values.
 
 The keys follow the training data's B input forms (design 6.6). Every string comes from
 the PhraseBook or from A's output as given (Q80); nothing here reads what it means.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 from langgraph.runtime import Runtime
@@ -20,6 +21,7 @@ from openit.domain.types import (
     AValue,
     PendingReask,
     Questionnaire,
+    SavedValue,
     SessionState,
     ValueOut,
 )
@@ -31,6 +33,9 @@ LIMIT_ACTION: Final = Action.SKIP.value
 LIMIT_REASON: Final = "LIMIT_REACHED"
 # A's precision code for an approximate value; the phrase book marks it.
 APPROXIMATE: Final = "approximate"
+# A revisit asks the item again as the training data's REASK with reason MISSING, the
+# needed answer not received (Q97; revisit spec item 1).
+REVISIT_REASON: Final = "MISSING"
 
 _SAME: Final = "SAME"
 _NEXT: Final = "NEXT"
@@ -41,7 +46,8 @@ _HOLDING = frozenset({Action.HOLD, Action.SKIP})
 class CounselorInputIn(BaseModel):
     """The turn-start `session`, and on a normal turn what the earlier nodes wrote.
 
-    The first turn (`session.last_reply` is None) has only `session` (design §5).
+    The first turn (`session.last_reply` is None) has only `session` (design §5). A
+    revisit has `revisit_item` and the reopened session as `updated_session` (Q97).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -53,6 +59,7 @@ class CounselorInputIn(BaseModel):
     reask_item: str | None = None
     limit_skip: bool | None = None
     next_item_id: str | None = None
+    revisit_item: str | None = None
 
 
 class CounselorInputOut(BaseModel):
@@ -71,6 +78,37 @@ def build_start_input(first_item: str, book: PhraseBook) -> dict[str, object]:
         "action": START_ACTION,
         "topic": book.topic(first_item),
         "next": _next(first_item, same=False, book=book),
+    }
+
+
+def build_revisit_input(
+    item_id: str,
+    saved: Mapping[str, SavedValue],
+    book: PhraseBook,
+    questionnaire: Questionnaire,
+) -> dict[str, object]:
+    """B's REASK input asking `item_id` again (Q97; revisit spec item 1).
+
+    `ask` is the item's topic phrase, `reason` MISSING, and `known` the item's saved values
+    by the usual known rule, in field order. Saved values carry no precision, so they get
+    no approximate marker. An item with nothing saved has an empty `known`, as trained
+    REASK rows do. The patient's utterance is the data's revisit phrase. Raises
+    PhraseRenderError when the data has no phrase for the item.
+    """
+    topic = book.topic(item_id)
+    values = [
+        ValueOut(key=field.key, value=saved[field.key], approximate=False)
+        for field in questionnaire.item(item_id).fields
+        if field.key in saved
+    ]
+    return {
+        "action": Action.REASK.value,
+        "ask": topic,
+        "known": book.known(values),
+        "next": _next(item_id, same=True, book=book),
+        "reason": REVISIT_REASON,
+        "topic": topic,
+        "user_utterance": book.revisit_utterance(item_id),
     }
 
 
@@ -190,6 +228,15 @@ def counselor_input_node(state: CounselorInputIn, runtime: Runtime[Ports]) -> Co
     book = runtime.context.phrase_book
     questionnaire = runtime.context.questionnaire
     session = state.session
+    if state.revisit_item is not None:
+        if state.updated_session is None:
+            raise ValueError("a revisit needs the reopened session")
+        return CounselorInputOut(
+            updated_session=state.updated_session,
+            b_input=build_revisit_input(
+                state.revisit_item, state.updated_session.saved, book, questionnaire
+            ),
+        )
     if session.last_reply is None:
         first_item = first_open_item(session, questionnaire)
         return CounselorInputOut(

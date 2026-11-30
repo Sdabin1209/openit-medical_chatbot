@@ -1,8 +1,15 @@
 import { QuestionnaireForm } from "../questionnaire/QuestionnaireForm";
 import type { Conversation } from "./useConversation";
 
+interface Props {
+  talk: Conversation;
+  visible: boolean;
+  /** Asks to answer a finished item again; true when it was sent. */
+  onRevisit(itemId: string): boolean;
+}
+
 /** The form side: the questionnaire as the server holds it now. */
-export function FormPanel({ talk, visible }: { talk: Conversation; visible: boolean }) {
+export function FormPanel({ talk, visible, onRevisit }: Props) {
   if (talk.page === null) return null;
   return (
     <>
@@ -14,7 +21,12 @@ export function FormPanel({ talk, visible }: { talk: Conversation; visible: bool
           </button>
         </div>
       )}
-      <QuestionnaireForm page={talk.page} highlight={talk.changed} showCurrent={visible} />
+      <QuestionnaireForm
+        page={talk.page}
+        highlight={talk.changed}
+        showCurrent={visible}
+        revisits={{ enabled: talk.canRevisit, onRevisit }}
+      />
     </>
   );
 }

@@ -244,7 +244,8 @@ async def _served(tmp_path: Path, api: ApiSetup) -> AsyncIterator[Served]:
     state_path = tmp_path / "visit.json"
     save_state(state_path, State(key.client_id, key.secret))
     app = api.authenticating_app(
-        FakeInterpreter(next_no()), FakeCounselor(["안녕", "하세요"], ["다음 ", "질문"])
+        FakeInterpreter(next_no()),
+        FakeCounselor(["안녕", "하세요"], ["다음 ", "질문"], ["다시 ", "여쭐게요"]),
     )
     async with serving(app) as (_server, port):
         yield Served(api, port, state_path, lambda: api.idp.key_token(key.client_id))
@@ -575,3 +576,59 @@ def test_requests_go_to_the_configured_names(
     ):
         web_login(client, "u", "pw", NAMES.app)
     assert [u.host for u in seen] == ["openit.localhost"]
+
+
+@pytest.mark.asyncio
+async def test_revisit_asks_a_finished_item_again_against_the_app(
+    tmp_path: Path, api: ApiSetup
+) -> None:
+    async with _served(tmp_path, api) as served:
+        await served.run("start")
+        await served.run("turn", "아니요, 없어요")
+        code, shown = await served.run("revisit", "Q1.D01")
+
+    assert code == 0, shown
+    lines = shown.splitlines()
+    assert lines[0] == "reply: 다시 여쭐게요"
+    assert lines[1].startswith("first_text_s (client-side, upper bound): ")
+    assert lines[2].startswith("total_s: ")
+    assert lines[3].startswith("item: Q1.D01 ")
+    assert lines[-2:] == ["status: active", "ended: no"]
+    assert load_state(served.state_path).last_seq == 3
+
+
+@pytest.mark.asyncio
+async def test_revisit_of_the_current_item_prints_its_problem_type(
+    tmp_path: Path, api: ApiSetup
+) -> None:
+    async with _served(tmp_path, api) as served:
+        await served.run("start")
+        code, shown = await served.run("revisit", "Q1.D01")
+
+    assert code != 0
+    assert "failure: /problems/item-not-revisitable (409)" in shown
+    assert "reply:" not in shown
+
+
+def test_revisit_posts_the_item_and_the_last_seq(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            409,
+            headers={"content-type": "application/problem+json"},
+            json={"type": "/problems/turn-out-of-date", "status": 409},
+        )
+
+    path = tmp_path / "visit.json"
+    save_state(path, State("key-1", SECRET, "s-1", 7))
+    out = io.StringIO()
+    with httpx.Client(transport=httpx.MockTransport(answer), base_url="http://test") as client:
+        code = real_visit.run_command("revisit", ["Q4"], client, "token", path, out)
+
+    assert code == 1
+    post = next(r for r in seen if r.method == "POST")
+    assert post.url.path == "/api/v1/sessions/s-1/revisit"
+    assert json.loads(post.content) == {"item_id": "Q4", "after_seq": 7}
+    assert "failure: /problems/turn-out-of-date (409)" in out.getvalue()

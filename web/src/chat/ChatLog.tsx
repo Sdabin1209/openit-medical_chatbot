@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isAtBottom } from "./follow";
 import type { PendingTurn, Turn } from "./useConversation";
 
@@ -16,13 +16,14 @@ interface Props {
   pending: PendingTurn | null;
   /** False while the log is in a hidden panel: it cannot scroll then. */
   visible: boolean;
+  logRef?: RefObject<HTMLDivElement | null>;
 }
 
 /**
  * The bubbles. The log follows new text only while the patient reads its end; otherwise a button
  * offers the new answer. It is not a live region: the whole reply is announced elsewhere, once.
  */
-export function ChatLog({ turns, pending, visible }: Props) {
+export function ChatLog({ turns, pending, visible, logRef }: Props) {
   const box = useRef<HTMLDivElement>(null);
   /** How much the counselor had said when the patient scrolled up; null while following. */
   const [left, setLeft] = useState<number | null>(null);
@@ -48,7 +49,10 @@ export function ChatLog({ turns, pending, visible }: Props) {
   return (
     <div className="chat-log-frame">
       <div
-        ref={box}
+        ref={(element) => {
+          box.current = element;
+          if (logRef !== undefined) logRef.current = element;
+        }}
         className="chat-log"
         role="region"
         aria-label="대화 내용"

@@ -6,13 +6,13 @@ import { useSession } from "../auth";
 import { NewSessionButton } from "../chat/NewSessionButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { PageTitle } from "../PageTitle";
-import { STATUS_TEXT } from "../sessionStatus";
+import { REVISIT_LINK_TEXT, STATUS_TEXT } from "../sessionStatus";
 import { kst } from "../time";
 import "./pages.css";
 
 type Load = { kind: "loading" } | { kind: "ready"; sessions: SessionSummary[] } | { kind: "failed" };
 
-/** The patient's sessions: start a new one, continue, look at the form, delete. */
+/** The patient's sessions: start a new one, continue, go back to an ended one's conversation, look at the form, delete. */
 export function SessionsPage() {
   const { csrf } = useSession();
   const [load, setLoad] = useState<Load>({ kind: "loading" });
@@ -89,6 +89,12 @@ export function SessionsPage() {
                   {session.status === "active" && (
                     <Link className="button" to={`/sessions/${encodeURIComponent(session.id)}`}>
                       이어 하기{hidden}
+                    </Link>
+                  )}
+                  {session.status === "ended" && (
+                    <Link className="button button--quiet" to={`/sessions/${encodeURIComponent(session.id)}`}>
+                      {REVISIT_LINK_TEXT}
+                      {hidden}
                     </Link>
                   )}
                   <Link className="button button--quiet" to={`/sessions/${encodeURIComponent(session.id)}/form`}>

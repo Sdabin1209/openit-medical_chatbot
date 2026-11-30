@@ -1,13 +1,40 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { ChatLog } from "./ChatLog";
 import { Composer } from "./Composer";
 import { SessionOver } from "./SessionOver";
 import type { Conversation } from "./useConversation";
 import "./chat.css";
 
+interface Props {
+  talk: Conversation;
+  visible: boolean;
+  /** Counts the requests to bring the focus here (a revisit was sent from the form); 0: none yet. */
+  focusRequests: number;
+}
+
 /** The conversation side: the log, what went wrong, and the box or why there is none. */
-export function ChatPanel({ talk, visible }: { talk: Conversation; visible: boolean }) {
+export function ChatPanel({ talk, visible, focusRequests }: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+
+  /** A focus request went to the log because there was no box yet: the box takes it when it comes. */
+  const awaitingBox = useRef(false);
+
+  // To the box, where the answer goes; to the log while there is no box (an ended session).
+  useEffect(() => {
+    if (focusRequests === 0) return;
+    awaitingBox.current = box.current === null;
+    (box.current ?? log.current)?.focus();
+  }, [focusRequests]);
+
+  // A revisit made an ended session active again: the box has just come, and the answer goes there.
+  const active = talk.status === "active";
+  useEffect(() => {
+    if (!active || !awaitingBox.current) return;
+    awaitingBox.current = false;
+    box.current?.focus();
+  }, [active]);
+
   /** These buttons go away (or are disabled) once pressed: the focus goes to the box. */
   const then = (act: () => void) => () => {
     box.current?.focus();
@@ -16,7 +43,7 @@ export function ChatPanel({ talk, visible }: { talk: Conversation; visible: bool
 
   return (
     <div className="chat">
-      <ChatLog turns={talk.turns} pending={talk.pending} visible={visible} />
+      <ChatLog turns={talk.turns} pending={talk.pending} visible={visible} logRef={log} />
       {talk.notice !== null && (
         <div className="chat-notice">
           <p role="alert">{talk.notice.text}</p>
