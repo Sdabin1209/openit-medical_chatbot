@@ -68,7 +68,7 @@ realm 파일에서 뺀 것이 설치된 realm에서 빠지지 않는 경우가 �
 
 인증서는 서버의 certbot이 예약 실행으로 갱신하고, deploy hook `deploy/tls-renewed.sh`가 두 파일을 바꿔 넣고 프록시에 다시 읽게 한다(설치 문서 2.2절). 프록시는 멈추지도 다시 만들어지지도 않는다. 운영자가 할 일은 확인이다.
 
-**갱신이 될지 미리 본다.** Let's Encrypt의 시험 서버로 갱신 전체를 해 보되, 인증서를 저장하지 않는다. deploy hook은 돌지 않는다. 설치 직후와 서버나 방화벽을 바꾼 뒤에 실행한다.
+**갱신이 될지 미리 본다.** Let's Encrypt의 시험 서버로 갱신 전체를 해 보되, 인증서를 저장하지 않는다. deploy hook은 돌지 않는다. 첫 인증서를 받은 뒤와 서버나 방화벽을 바꾼 뒤에 실행한다. 첫 인증서 전에는 certbot에 갱신할 인증서가 없어, 시도한 갱신이 없다고만 한다.
 
 ```
 sudo certbot renew --dry-run
@@ -104,7 +104,7 @@ sudo install -m 600 <키> <OPENIT_TLS_DIR>/tls.key
 docker compose exec -T proxy nginx -s reload
 ```
 
-두 파일은 같은 짝이어야 한다. 짝이 맞지 않거나 PEM이 아니면 nginx는 다시 읽지 않고 옛 인증서로 계속 돈다(`docker compose logs proxy`에 이유가 남는다). Let's Encrypt에서 옮겨 온 경우에는 certbot의 다음 갱신이 이 파일들을 덮어쓰므로 `sudo certbot delete --cert-name <이름>`으로 certbot의 인증서를 지운다. 이 항목의 명령은 시험하지 않았다. 폴더의 파일을 바꾸고 다시 읽게 하면 새 인증서가 쓰이는 것은 시험했다(`tests/deploy/test_proxy.py`).
+두 파일은 같은 짝이어야 한다. `nginx -s reload`는 신호를 보내기 전에 설정과 인증서를 먼저 읽어 본다. 짝이 맞지 않거나 PEM이 아니면 그 명령이 0이 아닌 값으로 끝나며 이유(`[emerg] … key values mismatch` 같은 줄)를 자기 오류 출력에 보이고, nginx는 아무것도 다시 읽지 않고 옛 인증서로 계속 돈다. `docker compose logs proxy`에는 이유가 남지 않는다. 두 파일을 맞는 짝으로 고칠 때까지 프록시를 다시 시작하지 않는다. 다시 시작하면 같은 까닭으로 뜨지 못한다. 짝이 맞지 않는 키로 이 동작을 묶음의 nginx 이미지에서 손으로 한 번 확인했다(2026-12-01). 시험으로 고정하지는 않았다. Let's Encrypt에서 옮겨 온 경우에는 certbot의 다음 갱신이 이 파일들을 덮어쓰므로 `sudo certbot delete --cert-name <이름>`으로 certbot의 인증서를 지운다. 이 항목의 명령은 시험하지 않았다. 폴더의 파일을 바꾸고 다시 읽게 하면 새 인증서가 쓰이는 것은 시험했다(`tests/deploy/test_proxy.py`).
 
 ## 2. 백업과 복원(Q27, ASVS 14.2.4)
 
@@ -394,7 +394,7 @@ Trivy의 YAML 무시 파일 형식은 Trivy 문서에서 실험 기능이다. Tr
 **그 밖.**
 
 - `OPENIT_HF_TOKEN`: Hugging Face에서 옛 토큰을 폐기하고 새 토큰을 넣는다. 가중치를 받을 때만 쓰인다.
-- TLS 키: certbot의 인증서면 `sudo certbot renew --force-renewal`로 새 키의 인증서를 받는다. hook이 바꿔 넣고 프록시에 다시 읽게 한다. 다른 곳의 인증서면 새 인증서와 키를 받아 1.1절의 "다른 곳의 인증서로 바꾼다"대로 넣는다. 키가 샜으면 옛 인증서를 발급 기관에서 폐기한다(시험하지 않음).
+- TLS 키: certbot의 인증서면 `sudo certbot renew --force-renewal --cert-name <이름>`으로 새 키의 인증서를 받는다. `<이름>`은 인증서 이름(보통 첫 `-d` 이름, `sudo certbot certificates`의 `Certificate Name`)이다. `--cert-name` 없이는 이 서버의 모든 인증서를 다시 받는다. hook이 바꿔 넣고 프록시에 다시 읽게 한다. 다른 곳의 인증서면 새 인증서와 키를 받아 1.1절의 "다른 곳의 인증서로 바꾼다"대로 넣는다. 키가 샜으면 옛 인증서를 발급 기관에서 폐기한다(시험하지 않음).
 
 **client 변경 확인.** `openit-backend`의 비밀이 새면 아무 client나 고칠 수 있다(ADR 0010 남은 위험 3). 교체 때와 의심될 때 openit realm의 관리 이벤트에서 client 변경을 본다. 관리자 그룹에는 이벤트를 볼 권한이 없으므로 kcadm으로 본다(시험하지 않음). 앱이 키를 발급할 때마다 `openit-backend`가 `key-` client를 만드는 기록은 정상이다. `openit-web`, `openit-backend`, `security-admin-console`, `admin-cli`가 바뀐 기록을 찾는다.
 
