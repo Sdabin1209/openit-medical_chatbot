@@ -33,8 +33,9 @@
 - 입력칸에 쓰던 글이 있으면 칩을 누를 수 없다(`aria-disabled`, 이유 "입력칸을 비우면 누를 수 있습니다."). 글을 지우면 다시 누를 수 있다. 쓰던 글을 잃지 않고, 보내기 버튼의 동작(`useConversation`의 `send`)은 바꾸지 않는다. 칩은 같은 턴 경로(`run`)로 보낸다.
 - 상담원 답을 기다리는 동안(다시 읽는 중, 저장 여부를 모를 때, 요청 제한으로 기다릴 때도) 칩을 누를 수 없다. 이유 "지금은 누를 수 없습니다."는 화면 낭독기에만 읽힌다. 화면에는 대기 점이 이미 보인다.
 - 빠르게 두 번 누르면 한 번만 보낸다. 턴이 도는 동안 막는 기존 장치(`busy`)를 그대로 쓴다.
-- 칩을 누르면 포커스는 입력칸으로 간다. 다음 답을 쓸 곳이고, 누른 칩은 다음 문항의 칩으로 바뀌어 사라진다.
-- 턴이 저장된 뒤 문진표를 다시 읽기 전까지는 지난 문항의 칩을 보이지 않는다. 그동안 대화가 다음 문항으로 넘어갔을 수 있기 때문이다. 늦게 온 추천도 그 추천을 부른 문진표 읽기가 지금 것일 때만 쓴다.
+- 칩을 누르면 포커스는 입력칸으로 간다. 다음 답을 쓸 곳이고, 누른 칩은 다음 문항의 칩으로 바뀌어 사라진다. 기다리는 칩에 포커스가 있던 채로(화면 낭독기 사용자, 마우스로 두 번 누른 경우) 칩이 사라지면 포커스를 입력칸으로 옮긴다. 포커스가 페이지로 떨어지지 않게 하려는 것이다(`ChatPanel.tsx`).
+- 칩으로 보낸 턴이 실패하면 그 문장은 쓴 말과 똑같이 입력칸으로 돌아오고, "다시 보내 주세요." 알림이 뜬다. 입력칸에 글이 있으므로 칩은 칸을 비울 때까지 누를 수 없다. 환자는 보내기 버튼으로 다시 보내거나 칸을 비운다.
+- 턴이 저장된 뒤 문진표를 다시 읽기 전까지는 지난 문항의 칩을 보이지 않는다. 그동안 대화가 다음 문항으로 넘어갔을 수 있기 때문이다. 추천을 요청할 때 그 요청을 부른 문진표 읽기와 그때의 마지막 턴 번호를 추천 상태(`suggested`)에 적어 두고, 둘 다 지금과 같을 때만 칩을 보인다. 늦게 온 추천도 이 규칙을 따른다.
 - 파일 구현은 세션의 문진표 `url`·`version`이 파일과 같을 때만 문구를 낸다. 옛 판으로 진행 중인 문진에는 칩이 없다.
 
 ## 걷어내기와 바꾸기
@@ -53,7 +54,15 @@ docker compose up -d --build --force-recreate
 
 ### (나) 뼈대까지 지우기
 
-모두 더하기만 한 것이라 기존 코드와 얽힌 곳이 없다. `git grep -il suggest`로 찾는다. 지울 것은 다음과 같다.
+기존 동작을 바꾼 곳은 없다. 대화 상태의 다른 값(문진표, 턴, 입력칸, 보내기)은 추천을 모르고, 추천 상태만 그것들을 읽는다. 기존 줄을 고친 곳은 다음뿐이고, 나머지는 모두 더한 줄이다.
+
+- `openit.adapters.questionnaire.loader`의 `_parse_yaml`을 공개 이름 `parse_yaml`로 바꿨다(정의와 부르는 곳 두 곳). 그대로 두어도 된다.
+- `tests/interfaces/api/conftest.py`: `services()`와 `authenticating_app()`의 서명에 `suggester` 인자가 붙었고, import에 `Suggester`, `SuggestionInput`이 늘었다.
+- `tests/interfaces/api/test_create_app.py`: `_start_without_database`가 만든 factory를 돌려주고, import 한 줄이 바뀌었다.
+- import 줄에 이름 하나씩 더했다: `web/src/chat/testServer.ts`, `web/src/mocks/handlers.ts`, `web/src/pages/SessionPage.test.tsx`.
+- `web/src/chat/useConversation.ts`: `Action` 합의 마지막 줄(`formStale`)이 세미콜론을 잃었다.
+
+`git grep -il suggest`로 찾는다. 이 명령은 설계 문서(`docs/superpowers/specs/2026-12-01-answer-suggestions-design.md`), 계획(`docs/superpowers/plans/2026-12-01-answer-suggestions.md`)과 관계없는 `docs/agents/domain.md`(영어 낱말 "suggest")도 찾는다. 앞의 둘은 기록으로 남기고, 마지막은 지우지 않는다. 지울 것은 다음과 같다.
 
 - 새 파일
   - 서버: `src/openit/adapters/questionnaire/file_suggestions.py`, `src/openit/application/suggestions.py`, `src/openit/interfaces/api/suggestions.py`
@@ -65,12 +74,12 @@ docker compose up -d --build --force-recreate
   - `src/openit/interfaces/api/app.py`(조립 지점): import 세 줄(`FileSuggester`, `SuggestionService`, `suggestions_router`), `_BROKEN_SUGGESTIONS`, `FileSuggester.load`를 부르는 블록, `include_router(suggestions_router)`, `Services(...)`의 `suggestions=` 인자
   - `src/openit/interfaces/api/services.py`: import와 `suggestions` 필드
   - 시험 준비물: `tests/interfaces/api/conftest.py`의 `NoSuggestions`와 `suggester` 인자, `tests/interfaces/api/test_base.py`의 `suggestions=MagicMock()`, `tests/interfaces/api/test_create_app.py`의 시작 시험 세 개, `tests/support/authorization_matrix.py`의 경로 한 줄
-  - 화면: `web/src/api/types.ts`의 `Suggestions`, `web/src/chat/useConversation.ts`의 `suggested` 상태·`suggested` 동작·추천 요청 effect·`suggestions`·`suggestionBlock`·`suggest`, `web/src/chat/ChatPanel.tsx`의 `<Suggestions>`, `web/src/styles/tokens.css`의 칩 토큰(`--chip-…`, `--font-size-chip…`, `--radius-chip`)
-  - 가짜 API: `web/src/mocks/handlers.ts`의 경로, `web/src/mocks/scenarios.ts`의 `SUGGESTIONS`, `web/src/chat/testServer.ts`의 경로, `web/src/mocks/mockApp.test.tsx`와 `web/src/pages/SessionPage.test.tsx`의 추천 시험
+  - 화면: `web/src/api/types.ts`의 `Suggestions`, `web/src/chat/useConversation.ts`의 `suggested` 상태(`State`와 `START`), `suggesting`·`suggested` 동작과 그 처리, `NO_SUGGESTIONS`, 추천 요청 effect, 돌려주는 `suggestions`·`suggestionBlock`·`suggest`, `web/src/chat/ChatPanel.tsx`의 import, `chipsHadFocus`와 그 effect, `<Suggestions>`를 감싼 div, `web/src/styles/tokens.css`의 칩 토큰(`--chip-…`, `--font-size-chip…`, `--radius-chip`)
+  - 가짜 API: `web/src/mocks/handlers.ts`의 경로와 import, `web/src/mocks/scenarios.ts`의 `SUGGESTIONS`
+  - 화면 시험의 가짜 서버 `web/src/chat/testServer.ts`: `Suggestions` 타입 import, `hang` 도우미, `suggestions`·`asked` 필드, `/suggestions` 경로 분기
+  - 화면 시험: `web/src/mocks/mockApp.test.tsx`의 추천 시험 둘, `web/src/pages/SessionPage.test.tsx`의 "SessionPage: suggested answers" 묶음과 접근성 시험 하나, `Suggestions` 타입 import
   - 기록: `docs/research/gpu-real-model-e2e.md`의 다음 실행 항목, `GLOSSARY.md`의 "추천 응답", `docs/operations/runbook.md` 7절의 한 문단, `web/README.md`의 `SUGGESTIONS` 한 줄
 - 경로를 지운 뒤 `uv run python -m openit.interfaces.export_openapi web/openapi.json`과 `npm --prefix web run gen:api`로 API 문서와 생성 타입을 다시 만든다.
-
-남겨도 되는 것도 있다. `useConversation.ts`의 `pageSeq`(문진표를 어느 턴 뒤에 읽었는지)는 칩 때문에 생겼지만 다른 것을 바꾸지 않는다. `withPage`의 `seq` 인자도 같다. `openit.adapters.questionnaire.loader.parse_yaml`은 이 일로 공개 이름이 되었고, 그대로 두어도 된다.
 
 ### (다) LLM으로 바꾸기
 

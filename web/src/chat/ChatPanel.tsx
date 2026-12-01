@@ -36,6 +36,16 @@ export function ChatPanel({ talk, visible, focusRequests }: Props) {
     box.current?.focus();
   }, [active]);
 
+  // A chip that waits keeps the focus, so its reason can be heard; the chips go when the turn is
+  // saved. The focus they had goes to the box, where the answer goes, not to the page.
+  const chipsHadFocus = useRef(false);
+  const { suggestions } = talk;
+  useEffect(() => {
+    if (!chipsHadFocus.current || document.activeElement !== document.body) return;
+    chipsHadFocus.current = false;
+    box.current?.focus();
+  }, [suggestions]);
+
   /** These buttons go away (or are disabled) once pressed: the focus goes to the box. */
   const then = (act: () => void) => () => {
     box.current?.focus();
@@ -69,11 +79,19 @@ export function ChatPanel({ talk, visible, focusRequests }: Props) {
       {/* One child of the column, so the empty end region adds no gap under the box. */}
       <div>
         {talk.status === "active" && (
-          <Suggestions
-            texts={talk.suggestions}
-            blocked={talk.suggestionBlock}
-            onPick={(text) => then(() => talk.suggest(text))()}
-          />
+          <div
+            onFocus={() => (chipsHadFocus.current = true)}
+            // Focus that moves elsewhere is no longer theirs; focus lost with a removed chip still is.
+            onBlur={(event) => {
+              if (event.relatedTarget !== null) chipsHadFocus.current = false;
+            }}
+          >
+            <Suggestions
+              texts={talk.suggestions}
+              blocked={talk.suggestionBlock}
+              onPick={(text) => then(() => talk.suggest(text))()}
+            />
+          </div>
         )}
         {talk.status === "active" && (
           <Composer

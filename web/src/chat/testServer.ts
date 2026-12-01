@@ -113,8 +113,11 @@ export function fakeServer(
     /** While true the session is no longer there: every request for it is a 404. */
     deleted: false,
     gets: [] as string[],
-    /** What the suggestions route answers: these, a failure, or nothing until the request is left. */
-    suggestions: { item_id: null, suggestions: [] } as Suggestions | "fail" | "hang",
+    /**
+     * What the suggestions route answers: these, these once the promise settles, a failure, or
+     * nothing until the request is left.
+     */
+    suggestions: { item_id: null, suggestions: [] } as Suggestions | Promise<Suggestions> | "fail" | "hang",
     /** The suggestions requests, apart from `gets`: they are no reading of the session. */
     asked: 0,
     created: 0,
@@ -157,7 +160,7 @@ export function fakeServer(
         const { suggestions } = server;
         if (suggestions === "fail") return problem({ status: 500, type: "about:blank" });
         if (suggestions === "hang") return hang(init.signal);
-        return json(structuredClone(suggestions));
+        return json(structuredClone(await suggestions));
       }
       server.gets.push(url);
       if (server.down) throw new TypeError("network");

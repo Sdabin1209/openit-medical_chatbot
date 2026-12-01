@@ -8,7 +8,7 @@ import indexHtml from "../../index.html?raw";
 import baseCss from "../styles/base.css?raw";
 import { SessionContext } from "../auth";
 import { fakeServer, madeUpPage, message, SESSION, stubWidth, type SentTurn } from "../chat/testServer";
-import type { QuestionnairePage } from "../api/types";
+import type { QuestionnairePage, Suggestions } from "../api/types";
 import { routes } from "../routes";
 import { SessionPage } from "./SessionPage";
 
@@ -1269,6 +1269,45 @@ describe("SessionPage: suggested answers", () => {
     await emit(() => turn.done("답"));
     await waitFor(() => expect(server.asked).toBe(2));
     expect(chipGroup()).toBeNull();
+  });
+
+  it("never shows an answer asked before a turn once the turn is saved, even if the form is not read again", async () => {
+    const server = fakeServer();
+    let answer!: (value: Suggestions) => void;
+    server.suggestions = new Promise<Suggestions>((resolve) => (answer = resolve));
+    await open(server);
+    await waitFor(() => expect(server.asked).toBe(1));
+    const turn = await say(server, "말");
+    server.down = true;
+    await emit(() => turn.done("답"));
+    expect(await screen.findByText("문진표를 새로 읽지 못했습니다.")).toBeVisible();
+    await act(async () => answer({ item_id: madeUpPage().current_item, suggestions: TEXTS }));
+    await settle();
+    expect(chipGroup()).toBeNull();
+  });
+
+  it("puts the focus in the box when the chips go away under it", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    const turn = await say(server, "말");
+    // A waiting chip keeps its focus, so that its reason can be heard.
+    chip("네, 있어요").focus();
+    server.suggestions = "hang";
+    await emit(() => turn.done("답"));
+    expect(chipGroup()).toBeNull();
+    expect(box()).toHaveFocus();
+  });
+
+  it("leaves the focus alone when the chips go away while it is elsewhere", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    chip("네, 있어요").focus();
+    const turn = await say(server, "말");
+    log().focus();
+    server.suggestions = "hang";
+    await emit(() => turn.done("답"));
+    expect(chipGroup()).toBeNull();
+    expect(log()).toHaveFocus();
   });
 
   it("shows no chips for another item than the one asked", async () => {
