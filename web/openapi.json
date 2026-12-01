@@ -666,6 +666,34 @@
         "title": "SessionSummary",
         "type": "object"
       },
+      "Suggestions": {
+        "properties": {
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "suggestions"
+        ],
+        "title": "Suggestions",
+        "type": "object"
+      },
       "TokenData": {
         "description": "The `token` event's data: a piece of the reply.",
         "properties": {
@@ -1154,6 +1182,46 @@
           }
         },
         "summary": "Post Revisit"
+      }
+    },
+    "/account/sessions/{session_id}/suggestions": {
+      "get": {
+        "operationId": "get_suggestions_account_sessions__session_id__suggestions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Suggestions"
       }
     },
     "/account/sessions/{session_id}/turns": {

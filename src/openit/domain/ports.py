@@ -172,6 +172,27 @@ class QuestionnaireReader(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class SuggestionInput:
+    """The item being asked in one session: its questionnaire, the item and the session's
+    state. A file implementation looks only at the first three; the state is there for an
+    implementation that writes the answers for this patient."""
+
+    questionnaire_url: str
+    questionnaire_version: str
+    item_id: str
+    state: SessionState
+
+
+class Suggester(Protocol):
+    """Ready-made answers the patient may give to the item being asked (Q102). A screen
+    help only: nothing here reaches the models."""
+
+    async def suggest(self, request: SuggestionInput) -> tuple[str, ...]:
+        """The answers in the order shown; empty when there are none for the request."""
+        ...
+
+
 class Clock(Protocol):
     def now(self) -> datetime:
         """The current time, timezone-aware in UTC."""

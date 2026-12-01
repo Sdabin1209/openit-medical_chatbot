@@ -58,9 +58,11 @@ def _content_hash(files: QuestionnaireFiles) -> str:
     return hashlib.sha256(b"\0".join(part.encode("utf-8") for part in parts)).hexdigest()
 
 
-def _parse_yaml[M: BaseModel](
+def parse_yaml[M: BaseModel](
     text: str, model: type[M], file: str, problems: list[ContractProblem]
 ) -> M | None:
+    """The YAML text as `model`; None, with the problems added under `file`, when it
+    does not parse or fit."""
     try:
         data: Any = yaml.safe_load(text)
     except yaml.YAMLError as error:
@@ -340,8 +342,8 @@ def load_questionnaire(files: QuestionnaireFiles) -> LoadedQuestionnaire:
         questionnaire = parse_body(files.questionnaire_json, file=BODY_FILE)
     except QuestionnaireContractError as error:
         problems.extend(error.problems)
-    phrases = _parse_yaml(files.phrases_yaml, Phrases, PHRASES_FILE, problems)
-    tables = _parse_yaml(files.phrase_tables_yaml, PhraseTables, TABLES_FILE, problems)
+    phrases = parse_yaml(files.phrases_yaml, Phrases, PHRASES_FILE, problems)
+    tables = parse_yaml(files.phrase_tables_yaml, PhraseTables, TABLES_FILE, problems)
     if questionnaire is not None and phrases is not None and tables is not None:
         checker = _Checker(questionnaire, phrases, tables)
         checker.check_refs()

@@ -6,6 +6,7 @@ OpenAI-compatible servers, the real questionnaire and the real system prompts.
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -28,13 +29,15 @@ from openit.adapters.keycloak.provider import KeycloakIdentityProvider
 from openit.adapters.llm.client_policy import apply_client_policy
 from openit.adapters.llm.counselor import VllmCounselor
 from openit.adapters.llm.interpreter import VllmInterpreter
-from openit.adapters.questionnaire.loader import read_questionnaire_dir
+from openit.adapters.questionnaire.errors import QuestionnaireContractError
+from openit.adapters.questionnaire.loader import load_questionnaire, read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.application.api_keys import ApiKeyService
 from openit.application.auth import AuthService
 from openit.application.errors import QuestionnaireVersionConflict, RateLimited
 from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
+from openit.application.suggestions import Suggestions
 from openit.domain.ports import UnitOfWorkFactory
 from openit.domain.types import (
     FailureKind,
@@ -440,11 +443,13 @@ async def test_other_startup_failure_logs_its_class_only(
     } in [{key: line.get(key) for key in ("level", "event", "error_kind")} for line in lines]
 
 
-def _start_without_database(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Let the lifespan finish over the in-memory unit of work: no database is reached."""
+def _start_without_database(monkeypatch: pytest.MonkeyPatch) -> UnitOfWorkFactory:
+    """Let the lifespan finish over the in-memory unit of work, which is returned: no
+    database is reached."""
     factory = memory_uow_factory()
     monkeypatch.setattr(app_module, "is_at_head", _at_head)
     monkeypatch.setattr(app_module, "sql_uow_factory", lambda _engine: factory)
+    return factory
 
 
 @pytest.mark.asyncio
@@ -696,3 +701,90 @@ async def test_app_readiness_sends_the_model_key_from_settings(
 
     assert checks["vllm_a"] is True
     assert checks["vllm_b"] is True
+
+
+_ASKED_ITEM = "Q1.D01"
+
+
+def _questionnaire_folder(tmp_path: Path, suggestions: str | None) -> Path:
+    """The real questionnaire's three files, with the given suggestions file or none."""
+    folder = tmp_path / "questionnaire"
+    folder.mkdir()
+    for name in ("questionnaire.json", "phrases.yaml", "phrase-tables.yaml"):
+        shutil.copy(QUESTIONNAIRE_DIR / name, folder / name)
+    if suggestions is not None:
+        (folder / "suggestions.yaml").write_text(suggestions, encoding="utf-8")
+    return folder
+
+
+def _suggestions_yaml(item_id: str, version: str | None = None) -> str:
+    questionnaire = load_questionnaire(read_questionnaire_dir(QUESTIONNAIRE_DIR)).questionnaire
+    return (
+        f"questionnaire:\n  url: {questionnaire.url}\n"
+        f"  version: '{version or questionnaire.version}'\n"
+        f"items:\n  {item_id}: [first answer, second answer]\n"
+    )
+
+
+async def _suggestions_at_start(monkeypatch: pytest.MonkeyPatch, folder: Path) -> Suggestions:
+    """What the started app suggests for a session asking `_ASKED_ITEM`."""
+    factory = _start_without_database(monkeypatch)
+    app = create_app(offline_settings().model_copy(update={"questionnaire_dir": folder}))
+    async with app.router.lifespan_context(app):
+        services = app.state.services
+        started = await services.sessions.start(PatientId("p1"))
+        async with factory() as uow:
+            stored = await uow.sessions.get(started.id)
+            assert stored is not None
+            state = stored.state.model_copy(update={"current_item": _ASKED_ITEM})
+            await uow.sessions.replace_state(
+                stored.id, state, stored.questionnaire_version_id, stored.updated_at
+            )
+            await uow.commit()
+        suggestions: Suggestions = await services.suggestions.for_session(
+            PatientId("p1"), started.id
+        )
+    return suggestions
+
+
+@pytest.mark.asyncio
+async def test_app_starts_without_a_suggestions_file_and_suggests_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = _questionnaire_folder(tmp_path, None)
+
+    got = await _suggestions_at_start(monkeypatch, folder)
+
+    assert got == Suggestions(item_id=_ASKED_ITEM, suggestions=[])
+
+
+@pytest.mark.asyncio
+async def test_app_suggests_from_the_questionnaire_folders_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = _questionnaire_folder(tmp_path, _suggestions_yaml(_ASKED_ITEM))
+
+    got = await _suggestions_at_start(monkeypatch, folder)
+
+    assert got == Suggestions(item_id=_ASKED_ITEM, suggestions=["first answer", "second answer"])
+
+
+@pytest.mark.asyncio
+async def test_startup_refuses_a_broken_suggestions_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    folder = _questionnaire_folder(tmp_path, _suggestions_yaml("Q99.D99"))
+    _start_without_database(monkeypatch)
+    app = create_app(offline_settings().model_copy(update={"questionnaire_dir": folder}))
+
+    with pytest.raises(StartupRefused) as refused:
+        async with app.router.lifespan_context(app):
+            pass
+
+    assert "suggestions.yaml" in str(refused.value)
+    assert isinstance(refused.value.__cause__, QuestionnaireContractError)
+    assert "items.Q99.D99" in str(refused.value.__cause__)
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    assert {"level": "error", "event": str(refused.value)} in [
+        {"level": line["level"], "event": line["event"]} for line in lines
+    ]
