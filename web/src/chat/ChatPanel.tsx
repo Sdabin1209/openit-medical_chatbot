@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChatLog } from "./ChatLog";
 import { Composer } from "./Composer";
 import { SessionOver } from "./SessionOver";
+import { Suggestions } from "./Suggestions";
 import type { Conversation } from "./useConversation";
 import "./chat.css";
 
@@ -67,6 +68,13 @@ export function ChatPanel({ talk, visible, focusRequests }: Props) {
       )}
       {/* One child of the column, so the empty end region adds no gap under the box. */}
       <div>
+        {talk.status === "active" && (
+          <Suggestions
+            texts={talk.suggestions}
+            blocked={talk.suggestionBlock}
+            onPick={(text) => then(() => talk.suggest(text))()}
+          />
+        )}
         {talk.status === "active" && (
           <Composer
             boxRef={box}

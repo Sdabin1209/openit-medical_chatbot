@@ -1,0 +1,77 @@
+/* Ready answers above the box (mockup .sug, .lb, .chips, .chip): a quiet label, then navy-edged
+   pills that fill with navy under the pointer. */
+.suggestions {
+  /* Keeps the label's hidden box (below 560px) inside the chat column. */
+  position: relative;
+  margin-bottom: var(--space-2);
+}
+
+.suggestions-label {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.suggestions-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion {
+  padding: var(--chip-padding-block) var(--chip-padding-inline);
+  border: 1.5px solid var(--color-accent);
+  border-radius: var(--radius-chip);
+  background: var(--color-background);
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--font-size-chip);
+  cursor: pointer;
+}
+
+.suggestion:not([aria-disabled="true"]):hover {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+/* A waiting chip keeps its focus (aria-disabled), so it is drawn as a disabled button. */
+.suggestion[aria-disabled="true"] {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* Why the chips wait, when the patient can do something about it. */
+.suggestions-why {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* 900px: tokens.css. */
+@media (width < 900px) {
+  .suggestion {
+    padding: var(--chip-padding-block-narrow) var(--chip-padding-inline-narrow);
+    font-size: var(--font-size-chip-narrow);
+  }
+}
+
+/* 560px: tokens.css. The label is still the group's name, for screen readers alone. */
+@media (width < 560px) {
+  .suggestions-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .suggestion {
+    padding: var(--chip-padding-block-phone) var(--chip-padding-inline-phone);
+  }
+}

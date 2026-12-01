@@ -53,6 +53,14 @@ function revisitable(): MockSession {
   return found;
 }
 
+/**
+ * The ready answers (추천 응답) the fake server offers, by item of the made-up form, as the server's
+ * suggestions file would; an item not here gets none.
+ */
+export const SUGGESTIONS: Record<string, string[]> = {
+  b1: ["네, 그래요", "아니요, 그렇지 않아요", "다른 걸로 할게요"],
+};
+
 /** The app warns of the login's end five minutes before it (`sessionExpiry.ts`). */
 const WARNED_S = 5 * 60;
 

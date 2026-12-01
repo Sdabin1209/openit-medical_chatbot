@@ -17,11 +17,12 @@ import type {
   RevisitRequest,
   SessionInfo,
   SessionSummary,
+  Suggestions,
   TokenData,
   TurnRequest,
   WaitingData,
 } from "../api/types";
-import { session } from "./scenarios";
+import { session, SUGGESTIONS } from "./scenarios";
 import type { MockSession, MockState, TurnWay } from "./state";
 import { loadState, saveState } from "./store";
 
@@ -255,6 +256,14 @@ export const handlers: RequestHandler[] = [
     withSession(request, params.id, (found) =>
       json<QuestionnairePage>({ ...found.page, status: found.summary.status }),
     ),
+  ),
+
+  // As the server: only an active session's asked item has any, and an unknown one has none.
+  http.get<Params>(`${base}/suggestions`, ({ request, params }) =>
+    withSession(request, params.id, (found) => {
+      const item = found.summary.status === "active" ? found.page.current_item : null;
+      return json<Suggestions>({ item_id: item, suggestions: item === null ? [] : (SUGGESTIONS[item] ?? []) });
+    }),
   ),
 
   http.post<Params>(`${base}/turns`, async ({ request, params }) => {
