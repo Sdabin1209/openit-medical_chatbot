@@ -101,3 +101,12 @@ async def test_no_text_is_a_training_sentence(dataset_dir: Path) -> None:
     utterances = map(_bare, _training_utterances(dataset_dir))
     copied = {texts[bare] for bare in utterances if bare in texts}
     assert not copied, sorted(copied)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item_id", ["Q8_1", "Q9_1"])
+async def test_the_activity_day_items_offer_no_zero_day_answer(item_id: str) -> None:
+    # On the real model (2026-12-01), any "0 days" answer to Q8_1 also saved Q9_1 and Q10
+    # as 0, which the patient never said. Those two items keep only answers with days.
+    for text in await texts_of(item_id):
+        assert not any(word in text for word in ("안 해요", "0일", "한 번도")), text
