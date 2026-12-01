@@ -71,10 +71,10 @@ docker compose up -d --build --force-recreate
   - 화면: `web/src/chat/Suggestions.tsx`, `web/src/chat/suggestions.css`, `web/src/chat/Suggestions.test.tsx`
 - 기존 파일에 더한 줄
   - `src/openit/domain/ports.py`: 포트 클래스 `SuggestionInput`, `Suggester`
-  - `src/openit/interfaces/api/app.py`(조립 지점): import 세 줄(`FileSuggester`, `SuggestionService`, `suggestions_router`), `_BROKEN_SUGGESTIONS`, `FileSuggester.load`를 부르는 블록, `include_router(suggestions_router)`, `Services(...)`의 `suggestions=` 인자
+  - `src/openit/interfaces/api/app.py`(조립 지점): import 네 줄(`QuestionnaireContractError`, `FileSuggester`, `SuggestionService`, `suggestions_router`), `_BROKEN_SUGGESTIONS`, `FileSuggester.load`를 부르는 블록, `include_router(suggestions_router)`, `Services(...)`의 `suggestions=` 인자
   - `src/openit/interfaces/api/services.py`: import와 `suggestions` 필드
   - 시험 준비물: `tests/interfaces/api/conftest.py`의 `NoSuggestions`와 `suggester` 인자, `tests/interfaces/api/test_base.py`의 `suggestions=MagicMock()`, `tests/interfaces/api/test_create_app.py`의 시작 시험 세 개, `tests/support/authorization_matrix.py`의 경로 한 줄
-  - 화면: `web/src/api/types.ts`의 `Suggestions`, `web/src/chat/useConversation.ts`의 `suggested` 상태(`State`와 `START`), `suggesting`·`suggested` 동작과 그 처리, `NO_SUGGESTIONS`, 추천 요청 effect, 돌려주는 `suggestions`·`suggestionBlock`·`suggest`, `web/src/chat/ChatPanel.tsx`의 import, `chipsHadFocus`와 그 effect, `<Suggestions>`를 감싼 div, `web/src/styles/tokens.css`의 칩 토큰(`--chip-…`, `--font-size-chip…`, `--radius-chip`)
+  - 화면: `web/src/api/types.ts`의 `Suggestions`, `web/src/chat/useConversation.ts`의 import(`Suggestions` 타입, `SuggestionBlock`)와 `suggested` 상태(`State`와 `START`), `suggesting`·`suggested` 동작과 그 처리, `NO_SUGGESTIONS`, 추천 요청 effect(`const { page, status } = state;`), `const { suggested } = state;` 두 줄(처리와 돌려주는 값), 돌려주는 `suggestions`·`suggestionBlock`·`suggest`, `web/src/chat/ChatPanel.tsx`의 import, `chipsHadFocus`와 그 effect, `<Suggestions>`를 감싼 div, `web/src/styles/tokens.css`의 칩 토큰(`--chip-…`, `--font-size-chip…`, `--radius-chip`)
   - 가짜 API: `web/src/mocks/handlers.ts`의 경로와 import, `web/src/mocks/scenarios.ts`의 `SUGGESTIONS`
   - 화면 시험의 가짜 서버 `web/src/chat/testServer.ts`: `Suggestions` 타입 import, `hang` 도우미, `suggestions`·`asked` 필드, `/suggestions` 경로 분기
   - 화면 시험: `web/src/mocks/mockApp.test.tsx`의 추천 시험 둘, `web/src/pages/SessionPage.test.tsx`의 "SessionPage: suggested answers" 묶음과 접근성 시험 하나, `Suggestions` 타입 import
@@ -92,6 +92,7 @@ docker compose up -d --build --force-recreate
 ## 운영
 
 - `suggestions.yaml`은 문진표의 내용 해시(`loader._content_hash`: `phrase-tables.yaml`, `phrases.yaml`, `questionnaire.json`)에 들어가지 않는다. 그래서 문구만 고칠 때는 문진표 판(`version`)을 올리지 않아도 된다. 반대로 문구가 바뀐 기록은 데이터베이스의 문진표 판에 남지 않고 저장소 이력에만 남는다.
+- 문진표의 `version`을 올리면 `suggestions.yaml`의 `version`도 같이 올려야 한다. 아니면 앱이 아래의 로그 줄을 남기고 시작하지 않는다.
 - 파일이 문진표와 맞지 않으면 앱이 시작하지 않는다. 다른 이름이나 판, 없는 문항 번호, 빈 목록, 빈 문구, 읽을 수 없는 YAML이 그런 경우다. 오타가 조용히 묻히지 않게 하려는 것이다. 로그에는 `suggestions.yaml in the questionnaire folder breaks its contract; fix it, or delete it to show no suggestions`가 남고, 파일 이름은 나오지만 문항 번호는 나오지 않는다. 어느 문항인지는 개발 쪽에서 `uv run pytest -q tests/questionnaires/test_national_health_screening_suggestions.py`를 실행해 본다. 실패 메시지가 문항과 이유를 댄다. 급하면 파일을 지우고 갱신 명령을 실행한다(`docs/operations/runbook.md` 7절).
 
 ## 대가
