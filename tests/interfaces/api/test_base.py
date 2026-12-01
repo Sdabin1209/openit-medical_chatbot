@@ -43,6 +43,7 @@ def _services(readiness: Callable[[], Awaitable[dict[str, bool]]] | None = None)
         readiness=readiness or ok,
         rate_limits=RateLimits(MemoryStorage()),
         api_key_issue_max_session=timedelta(minutes=10),
+        suggestions=MagicMock(),
     )
 
 

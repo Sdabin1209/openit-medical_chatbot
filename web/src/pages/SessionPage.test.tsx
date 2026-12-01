@@ -8,7 +8,7 @@ import indexHtml from "../../index.html?raw";
 import baseCss from "../styles/base.css?raw";
 import { SessionContext } from "../auth";
 import { fakeServer, madeUpPage, message, SESSION, stubWidth, type SentTurn } from "../chat/testServer";
-import type { QuestionnairePage } from "../api/types";
+import type { QuestionnairePage, Suggestions } from "../api/types";
 import { routes } from "../routes";
 import { SessionPage } from "./SessionPage";
 
@@ -1173,6 +1173,186 @@ describe("SessionPage: the progress strip", () => {
   });
 });
 
+describe("SessionPage: suggested answers", () => {
+  const TEXTS = ["아니요, 없어요", "네, 있어요"];
+  const chipGroup = () => screen.queryByRole("group", { name: "이렇게 답해 볼 수 있어요" });
+  const chip = (name: string) => within(chipGroup()!).getByRole("button", { name });
+  const chipTexts = () => within(chipGroup()!).getAllByRole("button").map((each) => each.textContent);
+  const posts = (server: Server) => server.fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+
+  /** A server whose suggestions answer the made-up form's current item. */
+  function suggesting(texts = TEXTS): Server {
+    const server = fakeServer();
+    server.suggestions = { item_id: madeUpPage().current_item, suggestions: texts };
+    return server;
+  }
+
+  it("shows the asked item's suggestions as chips above the box", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    expect(chipTexts()).toEqual(TEXTS);
+    expect(server.asked).toBe(1);
+    // Above the box: the chips come first in the page's order.
+    expect(chipGroup()!.compareDocumentPosition(box())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("sends the pressed chip's words as the patient's turn, once for a double press", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    await userEvent.dblClick(chip("네, 있어요"));
+    const turn = await turnNumber(server, 0);
+    await settle();
+    expect(posts(server)).toHaveLength(1);
+    expect(turn.utterance).toBe("네, 있어요");
+    expect(turn.afterSeq).toBe(1);
+    expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 네, 있어요"]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("takes the focus to the box when a chip is pressed, where the next answer goes", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    chip("아니요, 없어요").focus();
+    await userEvent.keyboard("{Enter}");
+    expect((await turnNumber(server, 0)).utterance).toBe("아니요, 없어요");
+    expect(box()).toHaveFocus();
+  });
+
+  it("sends once when two presses land before the screen redraws", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    const button = chip("네, 있어요");
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await settle();
+    expect(server.turns).toHaveLength(1);
+  });
+
+  it("cannot be pressed while a turn waits, and works again when it is done", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    const turn = await say(server, "말");
+    expect(chip("네, 있어요")).toHaveAttribute("aria-disabled", "true");
+    expect(chip("네, 있어요")).toHaveAccessibleDescription("지금은 누를 수 없습니다.");
+    await userEvent.click(chip("네, 있어요"));
+    expect(server.turns).toHaveLength(1);
+    server.suggestions = { item_id: madeUpPage().current_item, suggestions: ["다음 답"] };
+    await emit(() => turn.done("답"));
+    await waitFor(() => expect(chipTexts()).toEqual(["다음 답"]));
+    expect(chip("다음 답")).not.toHaveAttribute("aria-disabled", "true");
+    expect(server.asked).toBe(2);
+  });
+
+  it("cannot be pressed while the box holds words, and works again when it is empty", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    await userEvent.type(box(), "쓰던 말");
+    expect(chip("네, 있어요")).toHaveAttribute("aria-disabled", "true");
+    expect(chip("네, 있어요")).toHaveAccessibleDescription("입력칸을 비우면 누를 수 있습니다.");
+    await userEvent.click(chip("네, 있어요"));
+    await settle();
+    expect(server.turns).toHaveLength(0);
+    expect(box()).toHaveValue("쓰던 말");
+    await userEvent.clear(box());
+    expect(chip("네, 있어요")).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(chip("네, 있어요"));
+    expect((await turnNumber(server, 0)).utterance).toBe("네, 있어요");
+  });
+
+  it("hides the chips of the item just answered until the next item's come", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    const turn = await say(server, "말");
+    server.suggestions = "hang";
+    await emit(() => turn.done("답"));
+    await waitFor(() => expect(server.asked).toBe(2));
+    expect(chipGroup()).toBeNull();
+  });
+
+  it("never shows an answer asked before a turn once the turn is saved, even if the form is not read again", async () => {
+    const server = fakeServer();
+    let answer!: (value: Suggestions) => void;
+    server.suggestions = new Promise<Suggestions>((resolve) => (answer = resolve));
+    await open(server);
+    await waitFor(() => expect(server.asked).toBe(1));
+    const turn = await say(server, "말");
+    server.down = true;
+    await emit(() => turn.done("답"));
+    expect(await screen.findByText("문진표를 새로 읽지 못했습니다.")).toBeVisible();
+    await act(async () => answer({ item_id: madeUpPage().current_item, suggestions: TEXTS }));
+    await settle();
+    expect(chipGroup()).toBeNull();
+  });
+
+  it("puts the focus in the box when the chips go away under it", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    const turn = await say(server, "말");
+    // A waiting chip keeps its focus, so that its reason can be heard.
+    chip("네, 있어요").focus();
+    server.suggestions = "hang";
+    await emit(() => turn.done("답"));
+    expect(chipGroup()).toBeNull();
+    expect(box()).toHaveFocus();
+  });
+
+  it("leaves the focus alone when the chips go away while it is elsewhere", async () => {
+    const { server } = await open(suggesting());
+    await waitFor(() => expect(chipGroup()).not.toBeNull());
+    chip("네, 있어요").focus();
+    const turn = await say(server, "말");
+    log().focus();
+    server.suggestions = "hang";
+    await emit(() => turn.done("답"));
+    expect(chipGroup()).toBeNull();
+    expect(log()).toHaveFocus();
+  });
+
+  it("shows no chips for another item than the one asked", async () => {
+    const server = fakeServer();
+    server.suggestions = { item_id: "a1", suggestions: TEXTS };
+    await open(server);
+    await waitFor(() => expect(server.asked).toBe(1));
+    await settle();
+    expect(chipGroup()).toBeNull();
+  });
+
+  it("draws nothing for an empty list", async () => {
+    const { server } = await open();
+    await waitFor(() => expect(server.asked).toBe(1));
+    await settle();
+    expect(chipGroup()).toBeNull();
+  });
+
+  it.each(["fail", "hang"] as const)("leaves the chat working when the suggestions %s", async (way) => {
+    const server = fakeServer();
+    server.suggestions = way;
+    await open(server);
+    await waitFor(() => expect(server.asked).toBe(1));
+    await settle();
+    expect(chipGroup()).toBeNull();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const turn = await say(server, "말");
+    await emit(() => turn.done("답"));
+    expect(bubbles()).toEqual(["상담원: 첫 인사", "나: 말", "상담원: 답"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(sendButton()).toBeDisabled();
+    await userEvent.type(box(), "또");
+    expect(sendButton()).toBeEnabled();
+  });
+
+  it("asks for none on a session that takes no answers", async () => {
+    const server = suggesting();
+    server.status = "ended";
+    await open(server);
+    await settle();
+    expect(server.asked).toBe(0);
+    expect(chipGroup()).toBeNull();
+  });
+});
+
 describe("SessionPage: accessibility", () => {
   async function violations(container: HTMLElement) {
     const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
@@ -1198,6 +1378,16 @@ describe("SessionPage: accessibility", () => {
     await emit(() => turn.token("답"));
     expect(await violations(container)).toEqual([]);
     await emit(() => turn.error());
+    expect(await violations(container)).toEqual([]);
+  });
+
+  it("has no axe violations with the suggested answers showing, pressable or not", async () => {
+    const server = fakeServer();
+    server.suggestions = { item_id: madeUpPage().current_item, suggestions: ["아니요, 없어요", "네, 있어요"] };
+    const { container } = await open(server);
+    await screen.findByRole("group", { name: "이렇게 답해 볼 수 있어요" });
+    expect(await violations(container)).toEqual([]);
+    await userEvent.type(box(), "말");
     expect(await violations(container)).toEqual([]);
   });
 });

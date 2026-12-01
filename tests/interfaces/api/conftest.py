@@ -11,7 +11,8 @@ from openit.adapters.queue.local import LocalTurnSlots
 from openit.application.api_keys import ApiKeyService
 from openit.application.auth import AuthService
 from openit.application.sessions import SessionService
-from openit.domain.ports import Counselor, Interpreter
+from openit.application.suggestions import SuggestionService
+from openit.domain.ports import Counselor, Interpreter, Suggester, SuggestionInput
 from openit.domain.types import PatientId, SessionState, StoredSession
 from openit.interfaces.api.app import create_api
 from openit.interfaces.api.rate_limit import RateLimits
@@ -21,6 +22,11 @@ from tests.support.fake_identity import FakeIdentityProvider
 
 OWNER = PatientId("p1")
 ROLE = "patient"
+
+
+class NoSuggestions:
+    async def suggest(self, request: SuggestionInput) -> tuple[str, ...]:
+        return ()
 
 
 class ApiSetup:
@@ -38,7 +44,10 @@ class ApiSetup:
         return await self.setup.put(state, owner=kw.pop("owner", OWNER), **kw)
 
     def services(
-        self, interpreter: Interpreter | None = None, counselor: Counselor | None = None
+        self,
+        interpreter: Interpreter | None = None,
+        counselor: Counselor | None = None,
+        suggester: Suggester | None = None,
     ) -> Services:
         s = self.setup
 
@@ -53,6 +62,7 @@ class ApiSetup:
             readiness=ready,
             rate_limits=RateLimits(MemoryStorage()),
             api_key_issue_max_session=timedelta(minutes=10),
+            suggestions=SuggestionService(s.factory, suggester or NoSuggestions()),
         )
 
     def app(
@@ -66,10 +76,13 @@ class ApiSetup:
         return create_api(self.services(interpreter, counselor), patient_dependency=patient)
 
     def authenticating_app(
-        self, interpreter: Interpreter | None = None, counselor: Counselor | None = None
+        self,
+        interpreter: Interpreter | None = None,
+        counselor: Counselor | None = None,
+        suggester: Suggester | None = None,
     ) -> FastAPI:
         """The API with its real credential checks against the fake identity provider."""
-        return create_api(self.services(interpreter, counselor))
+        return create_api(self.services(interpreter, counselor, suggester))
 
 
 @pytest_asyncio.fixture

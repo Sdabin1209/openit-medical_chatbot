@@ -1,0 +1,10 @@
+questionnaire:
+  url: https://openit.local/fhir/Questionnaire/mini
+  version: 1.0.0
+items:
+  Q4:
+    - 네, 피우고 있어요
+    - 아니요, 안 피워요
+  Q4_1:
+    - 10년쯤 피웠어요
+    - 3년 피웠어요

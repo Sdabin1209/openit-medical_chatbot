@@ -44,6 +44,7 @@ Vite가 알려 주는 주소(보통 `http://localhost:5173`)를 브라우저에�
 
 - `handlers.ts`: 경로마다의 가짜 응답. 대화의 실시간 전송(SSE)과 거절(401, 403, 404, 409)도 여기 있다.
 - `scenarios.ts`: 상황 목록. 각 상황은 이름(`label`)과 처음 자료(`seed()`)다. 상황을 더하려면 여기에 하나 더한다.
+- `scenarios.ts`의 `SUGGESTIONS`: 가짜 서버가 문항마다 내주는 추천 응답(칩) 문구. 진행 중인 문진의 현재 문항에만 나온다.
 - `state.ts`: 가짜 서버 상태의 모양. 모양을 바꾸면 `VERSION`을 올린다. 그러면 예전 모양으로 저장된 상태는 버리고 새로 시작한다.
 - `store.ts`: 상태를 `sessionStorage`에 읽고 쓴다.
 - `ScenarioPicker.tsx`: 상황 선택 상자. `browser.ts`가 앱과 따로 붙인다.

@@ -520,6 +520,8 @@ docker compose up -d --no-deps proxy
 
 이유는 `docker compose logs <서비스>`로 본다. 고친 뒤 갱신 명령을 실행한다.
 
+앱 로그에 `suggestions.yaml in the questionnaire folder breaks its contract`가 있으면 추천 응답 파일(`questionnaires/national-health-screening/suggestions.yaml`)이 문진표와 맞지 않는 것이다. 로그는 파일만 대고 문항은 대지 않는다. 어느 문항인지는 개발 쪽에서 `uv run pytest -q tests/questionnaires/test_national_health_screening_suggestions.py`로 본다. 급하면 그 파일을 지운 판으로 갱신 명령을 실행한다. 파일은 앱 이미지에 들어가므로 갱신 명령이 있어야 바뀐다. 추천 칩만 사라지고 문진은 그대로다(ADR 0020).
+
 앱이 멈췄거나 다시 만들어지는 동안, 프록시를 지나는 요청은 nginx의 연결 대기 60초를 기다린 뒤 504를 받는다.
 
 비밀번호 목록은 Keycloak이 시작할 때만 확인한다. Keycloak이 도는 동안 목록 파일이 비면, 다음 재시작 때에야 Keycloak이 시작하지 않는 것으로 드러난다.

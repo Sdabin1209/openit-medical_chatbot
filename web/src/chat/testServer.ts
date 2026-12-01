@@ -1,6 +1,6 @@
 /** A stand-in for the web app's session routes, with turn streams the test writes by hand. */
 import { vi } from "vitest";
-import type { DoneData, ErrorData, Message, QuestionnairePage } from "../api/types";
+import type { DoneData, ErrorData, Message, QuestionnairePage, Suggestions } from "../api/types";
 import type { SessionStatus } from "../sessionStatus";
 import { madeUpPage, message, SESSION } from "../testData";
 
@@ -86,6 +86,13 @@ function openStream(
   return { turn, response: new Response(body, { headers: { "content-type": "text/event-stream" } }) };
 }
 
+/** A response that never comes; it fails when the request is left. */
+function hang(signal: AbortSignal | null | undefined): Promise<Response> {
+  return new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+  });
+}
+
 /**
  * Like the real one, it saves a turn that is done and refuses one sent from an older reading. A
  * revisit is a turn whose words are the item's phrase on the page; it refuses an item the page does
@@ -106,6 +113,13 @@ export function fakeServer(
     /** While true the session is no longer there: every request for it is a 404. */
     deleted: false,
     gets: [] as string[],
+    /**
+     * What the suggestions route answers: these, these once the promise settles, a failure, or
+     * nothing until the request is left.
+     */
+    suggestions: { item_id: null, suggestions: [] } as Suggestions | Promise<Suggestions> | "fail" | "hang",
+    /** The suggestions requests, apart from `gets`: they are no reading of the session. */
+    asked: 0,
     created: 0,
     fetch: vi.fn(async (url: string, init: RequestInit = {}): Promise<Response> => {
       if (init.method === "POST") {
@@ -140,6 +154,13 @@ export function fakeServer(
         });
         server.turns.push(turn);
         return response;
+      }
+      if (url === `${BASE}/suggestions`) {
+        server.asked += 1;
+        const { suggestions } = server;
+        if (suggestions === "fail") return problem({ status: 500, type: "about:blank" });
+        if (suggestions === "hang") return hang(init.signal);
+        return json(structuredClone(await suggestions));
       }
       server.gets.push(url);
       if (server.down) throw new TypeError("network");

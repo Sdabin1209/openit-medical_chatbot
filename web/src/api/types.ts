@@ -14,5 +14,6 @@ export type QuestionnairePage = Schemas["QuestionnairePage"];
 export type Progress = Schemas["Progress"];
 export type SessionSummary = Schemas["SessionSummary"];
 export type Message = Schemas["Message"];
+export type Suggestions = Schemas["Suggestions"];
 export type ApiKeyView = Schemas["ApiKeyView"];
 export type IssuedKey = Schemas["IssuedKey"];

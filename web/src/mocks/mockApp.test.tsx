@@ -53,6 +53,23 @@ describe("mock mode: the scenarios", () => {
     expect(screen.getByRole("heading", { name: "Made-up form" })).toBeVisible();
   });
 
+  it("active: suggests answers to the asked item, and a chip sends its words", async () => {
+    open("active", `/sessions/${SESSION}`);
+    const group = await screen.findByRole("group", { name: "이렇게 답해 볼 수 있어요" });
+    const chips = within(group).getAllByRole("button");
+    expect(chips.length).toBeGreaterThan(1);
+    const words = chips[0]!.textContent!;
+    expect(requests).toContain(`GET /account/sessions/${SESSION}/suggestions`);
+    await userEvent.click(chips[0]!);
+    await waitFor(() => expect(saved().at(-1)!.utterance).toBe(words), { timeout: 5000 });
+  });
+
+  it("ended: suggests nothing for a session that takes no answers", async () => {
+    saveState(scenarios.ended!.seed());
+    const response = await fetch(`/account/sessions/${SESSION}/suggestions`);
+    expect(await response.json()).toEqual({ item_id: null, suggestions: [] });
+  });
+
   it("active: a message streams a reply, the dots go, and the form is read again", async () => {
     open("active", `/sessions/${SESSION}`);
     await screen.findByRole("region", { name: "대화 내용" });

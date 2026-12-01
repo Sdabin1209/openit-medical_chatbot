@@ -31,6 +31,8 @@ from openit.adapters.llm.counselor import VllmCounselor
 from openit.adapters.llm.interpreter import VllmInterpreter
 from openit.adapters.llm.prompts import load_system_prompts
 from openit.adapters.llm.timed_counselor import TimedCounselor
+from openit.adapters.questionnaire.errors import QuestionnaireContractError
+from openit.adapters.questionnaire.file_suggestions import FileSuggester
 from openit.adapters.questionnaire.loader import read_questionnaire_dir
 from openit.adapters.questionnaire.reader import DataQuestionnaireReader
 from openit.adapters.queue.local import LocalTurnSlots
@@ -40,6 +42,7 @@ from openit.application.errors import QuestionnaireVersionConflict
 from openit.application.model_errors import ModelErrorService
 from openit.application.questionnaires import QuestionnaireService
 from openit.application.sessions import SessionService
+from openit.application.suggestions import SuggestionService
 from openit.application.turns import TurnService
 from openit.domain.ports import Ports
 from openit.domain.types import PatientId, QuestionnaireContent
@@ -63,6 +66,7 @@ from openit.interfaces.api.request_id import RequestIdMiddleware
 from openit.interfaces.api.security_headers import SecurityHeadersMiddleware
 from openit.interfaces.api.services import Services
 from openit.interfaces.api.sessions import session_router
+from openit.interfaces.api.suggestions import router as suggestions_router
 from openit.interfaces.api.turns import turn_router
 from openit.interfaces.api.web import INDEX_FILE, mount_web
 from openit.interfaces.logging import configure_logging
@@ -92,6 +96,10 @@ _VERSION_CONFLICT: Final = (
     " to change the content, raise the version in all three questionnaire files"
 )
 _NO_WEB_INDEX: Final = "OPENIT_WEB_DIR is set but has no index.html; build the web app first"
+_BROKEN_SUGGESTIONS: Final = (
+    "suggestions.yaml in the questionnaire folder breaks its contract;"
+    " fix it, or delete it to show no suggestions"
+)
 
 
 class StartupRefused(RuntimeError):
@@ -173,6 +181,8 @@ def create_api(
     ):
         app.include_router(session_router(prefix, patient))
         app.include_router(turn_router(prefix, patient))
+    # The web screen's chips only: no /api/v1 mount (Q102).
+    app.include_router(suggestions_router)
     app.include_router(logout_router)
     app.include_router(account_router)
     if oidc is not None:
@@ -293,6 +303,13 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         await uow.sessions.clear_all_locks()
         await uow.commit()
 
+    # The ready-made answers (Q102): from the folder's optional file; a model-written
+    # implementation of the same port would be chosen here instead.
+    try:
+        suggester = FileSuggester.load(settings.questionnaire_dir, active.read.questionnaire)
+    except QuestionnaireContractError as broken:
+        raise StartupRefused(_BROKEN_SUGGESTIONS) from broken
+
     prompts = load_system_prompts(settings.prompts_dir)
     client_a = _vllm_client(settings.vllm_a_url, settings.vllm_api_key)
     stack.push_async_callback(client_a.close)
@@ -361,6 +378,7 @@ async def _start(app: FastAPI, settings: AppSettings, stack: AsyncExitStack) -> 
         ),
         rate_limits=rate_limits,
         api_key_issue_max_session=timedelta(minutes=settings.api_key_issue_max_session_minutes),
+        suggestions=SuggestionService(uow_factory, suggester),
     )
 
     model_errors = ModelErrorService(uow_factory, clock, settings.model_error_retention_days)

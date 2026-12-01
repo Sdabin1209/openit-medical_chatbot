@@ -8,9 +8,11 @@ import type {
   Message,
   QuestionnairePage,
   SessionSummary,
+  Suggestions,
 } from "../api/types";
 import { changedFields } from "../questionnaire/layout";
 import type { SessionStatus } from "../sessionStatus";
+import type { SuggestionBlock } from "./Suggestions";
 
 /** The most characters (code points) one turn takes (Q26). The server has the last word. */
 export const MAX_LENGTH = 1000;
@@ -62,6 +64,11 @@ interface State {
   turns: Turn[];
   pending: PendingTurn | null;
   page: QuestionnairePage | null;
+  /**
+   * Ready answers (ADR 0020): the reading of the form they were asked for after, the last turn then
+   * (a turn saved since may have moved the questionnaire on), and the answer once it comes.
+   */
+  suggested: { page: QuestionnairePage; seq: number; answer: Suggestions | null } | null;
   changed: Set<string>;
   formStale: boolean;
   draft: string;
@@ -84,6 +91,7 @@ const START: State = {
   turns: [],
   pending: null,
   page: null,
+  suggested: null,
   changed: new Set(),
   formStale: false,
   draft: "",
@@ -117,9 +125,14 @@ type Action =
   | { type: "synced"; reading: Reading; sent: Sent | null }
   | { type: "unreachable"; sent: Sent | null }
   | { type: "page"; page: QuestionnairePage }
-  | { type: "formStale" };
+  | { type: "formStale" }
+  | { type: "suggesting"; page: QuestionnairePage }
+  | { type: "suggested"; page: QuestionnairePage; answer: Suggestions };
 
 const lastSeq = (turns: Turn[]): number => turns.at(-1)?.seq ?? 0;
+
+/** One empty list, so that a view keyed on the suggestions sees no change while there are none. */
+const NO_SUGGESTIONS: string[] = [];
 
 /** The first turn: the counselor speaks first, to no words. */
 const FIRST: Sent = { utterance: null, item: null, after: 0 };
@@ -277,6 +290,14 @@ function reduce(state: State, action: Action): State {
       return withPage(state, action.page);
     case "formStale":
       return { ...state, formStale: true };
+    case "suggesting":
+      return { ...state, suggested: { page: action.page, seq: lastSeq(state.turns), answer: null } };
+    case "suggested": {
+      // An answer for an older reading of the form is no longer wanted.
+      const { suggested } = state;
+      if (suggested?.page !== action.page) return state;
+      return { ...state, suggested: { ...suggested, answer: action.answer } };
+    }
   }
 }
 
@@ -434,6 +455,20 @@ export function useConversation(sessionId: string, csrf: string) {
     };
   }, [path, run]);
 
+  // After each reading of the form, a separate request for the asked item's ready answers. Its
+  // failure, or its slowness, leaves everything else as it is: the chips are help only.
+  const { page, status } = state;
+  useEffect(() => {
+    if (page === null || status !== "active" || page.current_item === null) return;
+    const signal = life.current.signal;
+    dispatch({ type: "suggesting", page });
+    api<Suggestions>(`${path}/suggestions`, { signal })
+      .then((answer) => {
+        if (!signal.aborted) dispatch({ type: "suggested", page, answer });
+      })
+      .catch(() => undefined);
+  }, [path, page, status]);
+
   /** Nothing runs and nothing is in doubt: the screen shows what the server holds. */
   const idle = state.pending === null && state.unconfirmed === null && !state.blocked && !state.reading;
   const free = state.status === "active" && idle;
@@ -445,9 +480,26 @@ export function useConversation(sessionId: string, csrf: string) {
   const canRevisit =
     state.phase === "ready" && (state.status === "active" || state.status === "ended") && idle && !needsStart;
   const after = lastSeq(state.turns);
+  /** The ready answers to the item the form shows asked, unless a turn has been saved since they were asked for. */
+  const { suggested } = state;
+  const answer = suggested !== null && suggested.page === page && suggested.seq === after ? suggested.answer : null;
+  const suggestions =
+    status === "active" && answer !== null && answer.item_id !== null && answer.item_id === page?.current_item
+      ? answer.suggestions
+      : NO_SUGGESTIONS;
+  /** A chip sends at once, so only into an empty box: words being written are not lost. */
+  const suggestionBlock: SuggestionBlock = !free || needsStart ? "waiting" : state.draft !== "" ? "typed" : null;
 
   return {
     ...state,
+    suggestions,
+    suggestionBlock,
+    /** Sends a suggested answer's words as the patient's turn, as if typed and sent. */
+    suggest: (text: string) => {
+      if (suggestionBlock === null && text.trim() !== "" && [...text].length <= MAX_LENGTH) {
+        void run({ utterance: text, item: null, after });
+      }
+    },
     needsStart,
     canSend,
     setDraft: (text: string) => dispatch({ type: "draft", text }),
