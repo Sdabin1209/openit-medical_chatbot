@@ -218,15 +218,52 @@ def test_form_wording(loaded: LoadedQuestionnaire) -> None:
     assert actual == EXPECTED_ITEMS
 
 
-def test_questions_are_official_form_sentences(loaded: LoadedQuestionnaire) -> None:
-    # Correction design §9.3: the question is the form's sentence; a Q1/Q2 disease
-    # item is its table's sentence, a space and the disease name.
-    tables = {"1": Q1_SENTENCE, "2": Q2_SENTENCE}
-    expected = {
-        item_id: f"{tables[prefix]} {text}" if prefix in tables else text
-        for item_id, prefix, text in EXPECTED_ITEMS
-    }
-    assert loaded.phrases.questions == expected
+# Q103: B carries the question into its reply nearly verbatim, so the questions are speech
+# with the official form's meaning. Each must still carry the terms that make it that item.
+QUESTION_TERMS: dict[str, tuple[str, ...]] = {
+    "Q1.D01": ("뇌졸중", "진단", "약"),
+    "Q1.D02": ("심근경색", "협심증", "진단", "약"),
+    "Q1.D03": ("고혈압", "진단", "약"),
+    "Q1.D04": ("당뇨병", "진단", "약"),
+    "Q1.D05": ("이상지질혈증", "진단", "약"),
+    "Q1.D06": ("폐결핵", "진단", "약"),
+    "Q1.D07": ("우울증", "진단", "약"),
+    "Q1.D08": ("조기정신증", "진단", "약"),
+    "Q1.D09": ("C형간염", "진단", "약"),
+    "Q1.D10": ("만성폐쇄성폐질환", "진단", "약"),
+    "Q1.D11": ("암", "진단", "약"),
+    "Q2.D01": ("부모", "형제자매", "뇌졸중", "앓", "돌아가신"),
+    "Q2.D02": ("부모", "형제자매", "심근경색", "협심증", "앓", "돌아가신"),
+    "Q2.D03": ("부모", "형제자매", "고혈압", "앓", "돌아가신"),
+    "Q2.D04": ("부모", "형제자매", "당뇨병", "앓", "돌아가신"),
+    "Q2.D05": ("부모", "형제자매", "암", "앓", "돌아가신"),
+    "Q3": ("B형간염", "보유자"),
+    "Q4": ("일반담배", "5갑", "100개비"),
+    "Q4_1": ("지금", "일반담배"),
+    "Q5": ("궐련형 전자담배", "가열담배"),
+    "Q5_1": ("지금", "궐련형 전자담배"),
+    "Q6": ("액상형 전자담배",),
+    "Q6_1": ("최근 한 달", "액상형 전자담배"),
+    "Q7": ("술", "자주"),
+    "Q7_1": ("술", "드시는 날", "보통"),
+    "Q7_2": ("가장 많이",),
+    "Q8_1": ("고강도", "일주일", "며칠"),
+    "Q8_2": ("고강도", "하루", "몇 시간"),
+    "Q9_1": ("중강도", "일주일", "며칠"),
+    "Q9_2": ("중강도", "하루", "몇 시간"),
+    "Q10": ("근력 운동", "며칠"),
+}
+
+
+def test_questions_are_conversational_with_the_form_meaning(loaded: LoadedQuestionnaire) -> None:
+    questions = loaded.phrases.questions
+    assert set(questions) == {item_id for item_id, _, _ in EXPECTED_ITEMS} == set(QUESTION_TERMS)
+    for item_id, question in questions.items():
+        missing = [term for term in QUESTION_TERMS[item_id] if term not in question]
+        assert not missing, f"{item_id}: {question!r} lacks {missing}"
+        assert question.endswith("?"), f"{item_id}: {question!r} is not a question"
+        # Speech, not the form's table sentence (Q103).
+        assert Q1_SENTENCE not in question and Q2_SENTENCE not in question, item_id
 
 
 def test_choice_phrases_are_the_form_displays(loaded: LoadedQuestionnaire) -> None:
