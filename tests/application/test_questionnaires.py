@@ -26,7 +26,7 @@ pytestmark = pytest.mark.asyncio
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 OLD_URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
-OLD_VERSION = "1.3.0"
+OLD_VERSION = "1.4.0"
 
 
 class FixedClock:
