@@ -37,7 +37,7 @@ from tests.questionnaires.expected_form import (
 
 DIRECTORY = Path(__file__).resolve().parents[2] / "questionnaires" / "national-health-screening"
 URL = "https://openit.local/fhir/Questionnaire/national-health-screening"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SPLITS = ("train", "val", "test")
 
 
